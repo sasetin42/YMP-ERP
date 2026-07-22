@@ -1,0 +1,404 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useToast } from '@/hooks/use-toast';
+import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, Cpu } from 'lucide-react';
+import { useCollection, setDocument, updateDocument } from '@/lib/firestore';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Textarea } from '@/components/ui/textarea';
+import { SentryTerminalTab } from '@/components/system-settings/sentry-terminal-tab';
+
+const initialSettings = {
+    id: 'main',
+    systemName: 'Philippine ERP System',
+    timezone: 'Asia/Manila',
+    dateFormat: 'DD/MM/YYYY',
+    currency: 'PHP',
+    decimalPlaces: 2,
+    language: 'English',
+    sessionTimeout: 30,
+    passwordExpiry: 90,
+    maxLoginAttempts: 3,
+    twoFactorAuth: false,
+    ipWhitelist: false,
+    emailNotifications: true,
+    smsNotifications: false,
+    pushNotifications: true,
+    systemAlerts: true,
+    backupFrequency: 'daily',
+    retentionPeriod: 30,
+    autoBackup: true,
+    maintenanceMode: false,
+    companyName: 'Yamashita Mold PH | ERP',
+    invoiceHeaderName: 'Yamashita Mold PH | ERP',
+    companyLogo: 'https://firebasestorage.googleapis.com/v0/b/ymp-erp.appspot.com/o/defaults%2Fymplogo.png?alt=media&token=523c0309-8d72-4654-8c43-323679237951',
+    loadingScreenLogo: '',
+    loadingScreenTitle: 'YAMASHITA MOLD PHILIPPINES CORPORATION',
+    loadingScreenSubtitle: 'Initializing ERP System...',
+    invoiceLogo: '',
+    companyAddress: '',
+    companyPhone: '',
+    companyEmail: '',
+    companyWebsite: '',
+    companyTin: '',
+    // SENTRY Terminal Settings
+    sentryTerminalIp: '192.168.1.150',
+    sentryPort: '8080',
+    sentryApiKey: 'sen_live_98327189427198a',
+    sentryAutoSync: true,
+    sentrySyncInterval: 5,
+    sentryTerminalLocation: 'Main Gate Terminal 01 (Biometric)',
+};
+
+type Settings = typeof initialSettings;
+
+const usePersistentSingleDocState = <T extends object>(collectionName: string, docId: string, defaultValue: T) => {
+    const [state, setState] = useState<T>(defaultValue);
+    const [isInitialized, setIsInitialized] = useState(false);
+    const { data, loading } = useCollection<T>(collectionName);
+
+    useEffect(() => {
+        if (!loading && !isInitialized) {
+            const docData = data.find(d => (d as any).id === docId);
+            if (docData) {
+                setState(prev => ({...defaultValue, ...prev, ...docData}));
+            } else if (data.length === 0) {
+                 setDocument(collectionName, docId, defaultValue);
+            }
+            setIsInitialized(true);
+        }
+    }, [collectionName, docId, loading, data, isInitialized, defaultValue]);
+    
+    const handleSave = useCallback(() => {
+        if (isInitialized) {
+             const { id, ...dataToSave } = state as any;
+             updateDocument(collectionName, docId, dataToSave);
+        }
+    }, [state, collectionName, docId, isInitialized]);
+    
+    return [state, setState, handleSave, isInitialized] as const;
+};
+
+
+export default function SystemSettingsPage() {
+    const [settings, setSettings, saveSettings, isInitialized] = usePersistentSingleDocState<Settings>('settings', 'main', initialSettings);
+    const { toast } = useToast();
+    const logoInputRef = useRef<HTMLInputElement>(null);
+    const invoiceLogoInputRef = useRef<HTMLInputElement>(null);
+    const loadingLogoInputRef = useRef<HTMLInputElement>(null);
+
+    const handleInputChange = (field: keyof Settings | string, value: any) => {
+        setSettings(prev => ({...prev, [field]: value}));
+    };
+    
+    const handleSwitchChange = (field: keyof Settings | string, checked: boolean) => {
+        setSettings(prev => ({...prev, [field]: checked}));
+    };
+    
+    const handleSelectChange = (field: keyof Settings | string, value: any) => {
+        setSettings(prev => ({...prev, [field]: value}));
+    };
+
+    const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>, field: 'companyLogo' | 'invoiceLogo' | 'loadingScreenLogo') => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const img = document.createElement('img');
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                const MAX_WIDTH = 128;
+                const MAX_HEIGHT = 128;
+                let width = img.width;
+                let height = img.height;
+
+                if (width > height) {
+                    if (width > MAX_WIDTH) {
+                        height *= MAX_WIDTH / width;
+                        width = MAX_WIDTH;
+                    }
+                } else {
+                    if (height > MAX_HEIGHT) {
+                        height *= MAX_HEIGHT / height;
+                        height = MAX_HEIGHT;
+                    }
+                }
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                ctx?.drawImage(img, 0, 0, width, height);
+                
+                const webpDataUrl = canvas.toDataURL('image/webp', 0.85);
+                
+                const sizeInBytes = atob(webpDataUrl.split(',')[1]).length;
+                if (sizeInBytes > 50 * 1024) { // 50KB limit
+                    toast({
+                        variant: 'destructive',
+                        title: 'Upload Failed',
+                        description: `Image is too large (${(sizeInBytes / 1024).toFixed(1)}KB). Please use an image under 50KB.`,
+                    });
+                } else {
+                    setSettings(prev => ({ ...prev, [field]: webpDataUrl }));
+                    toast({
+                        title: 'Upload Successful',
+                        description: `Logo optimized to WebP (${(sizeInBytes / 1024).toFixed(1)}KB).`,
+                    });
+                }
+            };
+            img.src = event.target?.result as string;
+        };
+        reader.readAsDataURL(file);
+    };
+
+    const handleSaveConfiguration = () => {
+        saveSettings();
+        toast({
+            title: "Configuration Saved & Stored",
+            description: "All system settings, including SENTRY Terminal configuration, have been saved to Firestore.",
+            action: <CheckCircle className="text-green-500" />,
+        });
+    };
+
+    const handleResetToDefault = () => {
+        setSettings(initialSettings);
+        toast({
+            title: "Settings Reset",
+            description: "All settings have been reset to default values. Click 'Save All Settings' to persist.",
+        });
+    };
+
+
+    return (
+        <div className="space-y-8 pb-10">
+             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div>
+                    <h1 className="text-3xl font-bold tracking-tight">System Configuration</h1>
+                    <p className="text-muted-foreground">Manage ERP branding, hardware terminals, security, and operational parameters.</p>
+                </div>
+                <div className="flex gap-2">
+                    <Button variant="outline" onClick={handleResetToDefault}><RefreshCw className="mr-2 h-4 w-4"/> Reset to Default</Button>
+                    <Button onClick={handleSaveConfiguration}><Save className="mr-2 h-4 w-4"/> Save All Settings</Button>
+                </div>
+            </div>
+            
+            <Tabs defaultValue="sentry" className="space-y-6">
+                <TabsList className="grid w-full grid-cols-2 md:grid-cols-4 lg:w-auto h-auto p-1 gap-1">
+                    <TabsTrigger value="branding" className="flex items-center gap-2 py-2.5">
+                        <Palette className="h-4 w-4" /> Branding & Appearance
+                    </TabsTrigger>
+                    <TabsTrigger value="sentry" className="flex items-center gap-2 py-2.5 font-semibold text-primary">
+                        <Cpu className="h-4 w-4 text-emerald-500" /> SENTRY Terminal
+                    </TabsTrigger>
+                    <TabsTrigger value="general" className="flex items-center gap-2 py-2.5">
+                        <Cog className="h-4 w-4" /> General & Database
+                    </TabsTrigger>
+                    <TabsTrigger value="security" className="flex items-center gap-2 py-2.5">
+                        <Shield className="h-4 w-4" /> Security & Alerts
+                    </TabsTrigger>
+                </TabsList>
+
+                {/* SENTRY TERMINAL TAB */}
+                <TabsContent value="sentry">
+                    <SentryTerminalTab
+                        settings={settings}
+                        onInputChange={handleInputChange}
+                        onSwitchChange={handleSwitchChange}
+                        onSaveConfiguration={handleSaveConfiguration}
+                    />
+                </TabsContent>
+
+                {/* BRANDING TAB */}
+                <TabsContent value="branding" className="space-y-6">
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2"><Palette className="h-5 w-5"/> Branding & Appearance</CardTitle>
+                            <CardDescription>Customize the look and feel of your ERP system.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 items-start">
+                            <div className="space-y-4 lg:col-span-3 grid md:grid-cols-2 gap-6">
+                                 <div className="space-y-2">
+                                   <Label htmlFor="companyName">Company Name (for Sidebar)</Label>
+                                   <Input id="companyName" value={settings.companyName} onChange={e => handleInputChange('companyName', e.target.value)} placeholder="Your Company Name" />
+                                   <p className="text-sm text-muted-foreground">This name will appear in the sidebar.</p>
+                                </div>
+                                 <div className="space-y-2">
+                                   <Label htmlFor="invoiceHeaderName">Invoice Header Name</Label>
+                                   <Input id="invoiceHeaderName" value={settings.invoiceHeaderName} onChange={e => handleInputChange('invoiceHeaderName', e.target.value)} placeholder="Your Company Name" />
+                                   <p className="text-sm text-muted-foreground">This name will appear on printed documents like invoices.</p>
+                                </div>
+                            </div>
+                            <div className="space-y-4">
+                                <Label>Company Logo (for Sidebar)</Label>
+                                <div className="flex items-center gap-4">
+                                    <Avatar className="h-20 w-20 rounded-md">
+                                        <AvatarImage src={settings.companyLogo} />
+                                        <AvatarFallback className="rounded-md">
+                                            {(settings.companyName || '').split(' ').map(n=>n[0]).join('')}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                    <div>
+                                        <Button type="button" variant="outline" onClick={() => logoInputRef.current?.click()}>
+                                            <Upload className="mr-2 h-4 w-4"/> Upload Logo
+                                        </Button>
+                                        <Input ref={logoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'companyLogo')} />
+                                        <p className="text-xs text-muted-foreground mt-2">Recommended: 128x128px, under 50KB.</p>
+                                    </div>
+                                </div>
+                            </div>
+                             <div className="space-y-4">
+                                <Label>Invoice & Purchase Order Logo</Label>
+                                <div className="flex items-center gap-4">
+                                    <Avatar className="h-20 w-20 rounded-md">
+                                        <AvatarImage src={settings.invoiceLogo} />
+                                        <AvatarFallback className="rounded-md">
+                                            {(settings.invoiceHeaderName || '').split(' ').map(n=>n[0]).join('')}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                    <div>
+                                        <Button type="button" variant="outline" onClick={() => invoiceLogoInputRef.current?.click()}>
+                                            <Upload className="mr-2 h-4 w-4"/> Upload Logo
+                                        </Button>
+                                        <Input ref={invoiceLogoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'invoiceLogo')} />
+                                        <p className="text-xs text-muted-foreground mt-2">Recommended: 128x128px, under 50KB.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="space-y-2 md:col-span-full lg:col-span-2">
+                                <Label>Company Address</Label>
+                                <Textarea value={settings.companyAddress || ''} onChange={e => handleInputChange('companyAddress', e.target.value)} placeholder="123 Industrial Park, Laguna, Philippines" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Company Phone</Label>
+                                <Input value={settings.companyPhone || ''} onChange={e => handleInputChange('companyPhone', e.target.value)} placeholder="(049) 541-1234" />
+                            </div>
+                             <div className="space-y-2">
+                                <Label>Company Email</Label>
+                                <Input type="email" value={settings.companyEmail || ''} onChange={e => handleInputChange('companyEmail', e.target.value)} placeholder="contact@yourcompany.ph" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Company Website</Label>
+                                <Input value={settings.companyWebsite || ''} onChange={e => handleInputChange('companyWebsite', e.target.value)} placeholder="www.yourcompany.ph" />
+                            </div>
+                             <div className="space-y-2">
+                                <Label>Company TIN</Label>
+                                <Input value={settings.companyTin || ''} onChange={e => handleInputChange('companyTin', e.target.value)} placeholder="e.g., 000-123-456-789" />
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2"><MonitorPlay className="h-5 w-5"/> System Loading Screen</CardTitle>
+                            <CardDescription>Customize the initial loading screen that users see.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-6 md:grid-cols-2 items-start">
+                             <div className="space-y-4">
+                                <Label>Loading Screen Logo</Label>
+                                <div className="flex items-center gap-4">
+                                    <Avatar className="h-20 w-20 rounded-md">
+                                        <AvatarImage src={settings.loadingScreenLogo} />
+                                        <AvatarFallback className="rounded-md">
+                                            {(settings.companyName || '').split(' ').map(n=>n[0]).join('')}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                    <div>
+                                        <Button type="button" variant="outline" onClick={() => loadingLogoInputRef.current?.click()}>
+                                            <Upload className="mr-2 h-4 w-4"/> Upload Logo
+                                        </Button>
+                                        <Input ref={loadingLogoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'loadingScreenLogo')} />
+                                        <p className="text-xs text-muted-foreground mt-2">Recommended: 128x128px, under 50KB.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="space-y-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="loadingScreenTitle">Loading Screen Title</Label>
+                                    <Input id="loadingScreenTitle" value={settings.loadingScreenTitle} onChange={e => handleInputChange('loadingScreenTitle', e.target.value)} placeholder="e.g., Your Company Name" />
+                                </div>
+                                 <div className="space-y-2">
+                                    <Label htmlFor="loadingScreenSubtitle">Loading Screen Subtitle</Label>
+                                    <Input id="loadingScreenSubtitle" value={settings.loadingScreenSubtitle} onChange={e => handleInputChange('loadingScreenSubtitle', e.target.value)} placeholder="e.g., Initializing System..." />
+                                </div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </TabsContent>
+
+                {/* GENERAL & DATABASE TAB */}
+                <TabsContent value="general" className="space-y-6">
+                    <Card>
+                        <CardHeader><CardTitle className="flex items-center gap-2"><Cog className="h-5 w-5"/> General Settings</CardTitle><CardDescription>Basic system configuration and localization</CardDescription></CardHeader>
+                        <CardContent className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                            <div className="space-y-2"><Label>System Name</Label><Input value={settings.systemName} onChange={e => handleInputChange('systemName', e.target.value)} /></div>
+                            <div className="space-y-2"><Label>Timezone</Label><Select value={settings.timezone} onValueChange={v => handleSelectChange('timezone', v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="Asia/Manila">Asia/Manila (PHT)</SelectItem></SelectContent></Select></div>
+                            <div className="space-y-2"><Label>Date Format</Label><Select value={settings.dateFormat} onValueChange={v => handleSelectChange('dateFormat', v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="DD/MM/YYYY">DD/MM/YYYY</SelectItem><SelectItem value="MM/DD/YYYY">MM/DD/YYYY</SelectItem><SelectItem value="YYYY-MM-DD">YYYY-MM-DD</SelectItem></SelectContent></Select></div>
+                            <div className="space-y-2"><Label>Currency</Label><Select value={settings.currency} onValueChange={v => handleSelectChange('currency', v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="PHP">PHP - Philippine Peso</SelectItem><SelectItem value="USD">USD - US Dollar</SelectItem></SelectContent></Select></div>
+                            <div className="space-y-2">
+                                <Label>Decimal Places</Label>
+                                <Select value={String(settings.decimalPlaces)} onValueChange={v => handleSelectChange('decimalPlaces', Number(v))}>
+                                    <SelectTrigger><SelectValue/></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="2">2 Decimal Places</SelectItem>
+                                        <SelectItem value="3">3 Decimal Places</SelectItem>
+                                        <SelectItem value="4">4 Decimal Places</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-2"><Label>Language</Label><Select value={settings.language} onValueChange={v => handleSelectChange('language', v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="English">English</SelectItem></SelectContent></Select></div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader><CardTitle className="flex items-center gap-2"><Database className="h-5 w-5"/> Database Settings</CardTitle><CardDescription>Configure database backup and maintenance</CardDescription></CardHeader>
+                        <CardContent className="space-y-6">
+                            <div className="grid gap-6 md:grid-cols-2">
+                                 <div className="space-y-2"><Label>Backup Frequency</Label><Select value={settings.backupFrequency} onValueChange={v => handleSelectChange('backupFrequency', v)}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="daily">Daily</SelectItem><SelectItem value="weekly">Weekly</SelectItem><SelectItem value="monthly">Monthly</SelectItem></SelectContent></Select></div>
+                                 <div className="space-y-2"><Label>Retention Period (days)</Label><Input type="number" value={settings.retentionPeriod} onChange={e => handleInputChange('retentionPeriod', e.target.valueAsNumber)} /></div>
+                            </div>
+                            <div className="space-y-4">
+                                 <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">Auto Backup</Label><p className="text-sm text-muted-foreground">Automatically backup database at scheduled intervals</p></div><Switch checked={settings.autoBackup} onCheckedChange={c => handleSwitchChange('autoBackup', c)} /></div>
+                                 <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">Maintenance Mode</Label><p className="text-sm text-muted-foreground">Enable maintenance mode for system updates</p></div><Switch checked={settings.maintenanceMode} onCheckedChange={c => handleSwitchChange('maintenanceMode', c)} /></div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </TabsContent>
+
+                {/* SECURITY & NOTIFICATIONS TAB */}
+                <TabsContent value="security" className="space-y-6">
+                    <Card>
+                        <CardHeader><CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5"/> Security Settings</CardTitle><CardDescription>Configure security policies and authentication</CardDescription></CardHeader>
+                        <CardContent className="space-y-6">
+                            <div className="grid gap-6 md:grid-cols-3">
+                                <div className="space-y-2"><Label>Session Timeout (minutes)</Label><Input type="number" value={settings.sessionTimeout} onChange={e => handleInputChange('sessionTimeout', e.target.valueAsNumber)} /></div>
+                                <div className="space-y-2"><Label>Password Expiry (days)</Label><Input type="number" value={settings.passwordExpiry} onChange={e => handleInputChange('passwordExpiry', e.target.valueAsNumber)} /></div>
+                                <div className="space-y-2"><Label>Max Login Attempts</Label><Input type="number" value={settings.maxLoginAttempts} onChange={e => handleInputChange('maxLoginAttempts', e.target.valueAsNumber)} /></div>
+                            </div>
+                            <div className="space-y-4">
+                                <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">Two-Factor Authentication</Label><p className="text-sm text-muted-foreground">Require additional verification for login</p></div><Switch checked={settings.twoFactorAuth} onCheckedChange={c => handleSwitchChange('twoFactorAuth', c)} /></div>
+                                <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">IP Whitelist</Label><p className="text-sm text-muted-foreground">Restrict access to specific IP addresses</p></div><Switch checked={settings.ipWhitelist} onCheckedChange={c => handleSwitchChange('ipWhitelist', c)} /></div>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader><CardTitle className="flex items-center gap-2"><Bell className="h-5 w-5"/> Notification Settings</CardTitle><CardDescription>Configure system notifications and alerts</CardDescription></CardHeader>
+                        <CardContent className="space-y-4">
+                            <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">Email Notifications</Label><p className="text-sm text-muted-foreground">Send notifications via email</p></div><Switch checked={settings.emailNotifications} onCheckedChange={c => handleSwitchChange('emailNotifications', c)} /></div>
+                            <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">SMS Notifications</Label><p className="text-sm text-muted-foreground">Send notifications via SMS</p></div><Switch checked={settings.smsNotifications} onCheckedChange={c => handleSwitchChange('smsNotifications', c)} /></div>
+                            <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">Push Notifications</Label><p className="text-sm text-muted-foreground">Send browser push notifications</p></div><Switch checked={settings.pushNotifications} onCheckedChange={c => handleSwitchChange('pushNotifications', c)} /></div>
+                            <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">System Alerts</Label><p className="text-sm text-muted-foreground">Show critical system alerts</p></div><Switch checked={settings.systemAlerts} onCheckedChange={c => handleSwitchChange('systemAlerts', c)} /></div>
+                        </CardContent>
+                    </Card>
+                </TabsContent>
+            </Tabs>
+        </div>
+    );
+}

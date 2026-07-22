@@ -1,0 +1,790 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 218 67% 98%;
+    --foreground: 222 47% 11%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+
+    --primary: 217 89% 35%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222 47% 11%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 122 49% 34%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 217 89% 35%;
+
+    --chart-1: 217 89% 35%;
+    --chart-2: 122 49% 34%;
+    --chart-3: 197 37% 24%;
+    --chart-4: 43 74% 66%;
+    --chart-5: 27 87% 67%;
+
+    --sidebar-background: 221 76% 35%;
+    /* Main blue background */
+    --sidebar-foreground: 210 40% 98%;
+    /* White text */
+    --sidebar-primary: 210 40% 98%;
+    /* White text/icons */
+    --sidebar-primary-foreground: 221 76% 35%;
+    /* Blue text on active bg */
+    --sidebar-accent: 221 76% 45%;
+    /* Lighter blue for active/hover */
+    --sidebar-accent-foreground: 210 40% 98%;
+    /* White text on active/hover */
+    --sidebar-border: 221 76% 45%;
+    --sidebar-ring: 210 40% 98%;
+
+    --print-color: hsl(var(--primary));
+  }
+
+  .dark {
+    --background: 222 84% 4.9%;
+    --foreground: 210 40% 98%;
+    --card: 222 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 217.2 91.2% 59.8%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 122 49% 45%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 217.2 91.2% 59.8%;
+
+    --sidebar-background: 222 84% 4.9%;
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-primary: 217.2 91.2% 59.8%;
+    --sidebar-primary-foreground: 222.2 47.4% 11.2%;
+    --sidebar-accent: 217.2 32.6% 17.5%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 217.2 32.6% 17.5%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+
+    --print-color: hsl(var(--primary));
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-semibold;
+  }
+}
+
+/* Custom Scrollbar Styling - System Branding */
+/* WebKit browsers (Chrome, Safari, Edge) */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: hsl(210, 40%, 96%);
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(217, 89%, 35%);
+  border-radius: 10px;
+  border: 2px solid hsl(210, 40%, 96%);
+  transition: background-color 0.2s ease-in-out;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(217, 89%, 30%);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: hsl(217, 89%, 25%);
+}
+
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(217, 89%, 35%) hsl(210, 40%, 96%);
+}
+
+/* Dark mode scrollbar */
+.dark ::-webkit-scrollbar-track {
+  background: hsl(217, 32%, 17%);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: hsl(217, 91%, 60%);
+  border-color: hsl(217, 32%, 17%);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: hsl(217, 91%, 65%);
+}
+
+.dark ::-webkit-scrollbar-thumb:active {
+  background: hsl(217, 91%, 70%);
+}
+
+.dark * {
+  scrollbar-color: hsl(217, 91%, 60%) hsl(217, 32%, 17%);
+}
+
+@layer utilities {
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes fade-in-up {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes pulse-slow {
+
+    0%,
+    100% {
+      transform: scale(1);
+      opacity: 0.5;
+    }
+
+    50% {
+      transform: scale(1.05);
+      opacity: 1;
+    }
+  }
+
+  .animate-fade-in {
+    animation: fade-in 0.8s ease-out forwards;
+  }
+
+  .animate-fade-in-up {
+    animation: fade-in-up 0.5s ease-out;
+  }
+
+  .animate-pulse-slow {
+    animation: pulse-slow 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  .text-navy {
+    color: #0d47a1;
+  }
+
+  .bg-navy {
+    background-color: #0d47a1;
+  }
+
+  .text-orange-highlight {
+    color: #ff9800;
+  }
+
+  .border-orange-highlight {
+    border-color: #ff9800;
+  }
+
+  /* Real-time update animations */
+  @keyframes highlight-update {
+    0% {
+      background-color: hsl(var(--accent) / 0.2);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
+
+  @keyframes pulse-value {
+    0%, 100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.05);
+    }
+  }
+
+  @keyframes scan {
+    0% { top: 0; }
+    50% { top: 100%; }
+    100% { top: 0; }
+  }
+
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    10%, 30%, 50%, 70%, 90% { transform: translateX(-4px); }
+    20%, 40%, 60%, 80% { transform: translateX(4px); }
+  }
+
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-10px); }
+  }
+
+  .animate-scan {
+    animation: scan 2.5s ease-in-out infinite;
+  }
+
+  .animate-shake {
+    animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+  }
+
+  .animate-float {
+    animation: float 3s ease-in-out infinite;
+  }
+
+  .animate-highlight-update {
+    animation: highlight-update 2s ease-out;
+  }
+
+  .animate-pulse-value {
+    animation: pulse-value 0.5s ease-in-out;
+  }
+}
+
+@page {
+  size: letter;
+  margin: 0.5in;
+}
+
+@media print {
+  body {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .printable-area,
+  .printable-area * {
+    visibility: visible;
+  }
+
+  .printable-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    font-size: 10px;
+  }
+
+  .printable-area .card {
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print\:grid-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .printable-area h1,
+  .printable-area h2,
+  .printable-area .card-title {
+    font-size: 14px !important;
+    font-weight: 600;
+  }
+
+  .printable-area p,
+  .printable-area .card-description {
+    font-size: 9px !important;
+  }
+
+  .printable-area h3,
+  .printable-area th {
+    font-size: 10px !important;
+    font-weight: 600;
+  }
+
+  .printable-area div[class*="font-bold"],
+  .printable-area div[class*="font-semibold"][class*="border-t"] {
+    font-size: 10px !important;
+  }
+
+  .printable-area td,
+  .printable-area span {
+    font-size: 9px !important;
+  }
+
+  .printable-area th,
+  .printable-area td {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+}
+
+/* Responsive Design Utilities */
+@layer utilities {
+
+  /* Ensure all containers are responsive */
+  .container {
+    @apply w-full mx-auto px-4 sm:px-6 lg:px-8;
+  }
+
+  /* Responsive grid utilities */
+  .responsive-grid {
+    @apply grid gap-4;
+    @apply grid-cols-1;
+    @apply sm:grid-cols-2;
+    @apply md:grid-cols-3;
+    @apply lg:grid-cols-4;
+    @apply xl:grid-cols-5;
+  }
+
+  /* Responsive text sizing */
+  .responsive-text {
+    @apply text-sm sm:text-base md:text-lg;
+  }
+
+  /* Responsive spacing */
+  .responsive-padding {
+    @apply p-4 sm:p-6 md:p-8;
+  }
+
+  .responsive-margin {
+    @apply m-4 sm:m-6 md:m-8;
+  }
+}
+
+/* Mobile-first responsive breakpoints */
+@media (max-width: 640px) {
+
+  /* Mobile Portrait */
+  body {
+    font-size: 14px;
+  }
+
+  .card {
+    @apply rounded-lg;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 768px) {
+
+  /* Mobile Landscape & Small Tablets */
+  body {
+    font-size: 15px;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+
+  /* Tablets Portrait & Landscape */
+  body {
+    font-size: 16px;
+  }
+}
+
+@media (min-width: 1025px) {
+
+  /* Desktop & Laptop */
+  body {
+    font-size: 16px;
+  }
+}
+
+/* Orientation-specific styles */
+@media (orientation: portrait) {
+  .orientation-portrait-only {
+    display: block;
+  }
+
+  .orientation-landscape-only {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) {
+  .orientation-landscape-only {
+    display: block;
+  }
+
+  .orientation-portrait-only {
+    display: none;
+  }
+}
+
+/* Touch device optimizations */
+@media (hover: none) and (pointer: coarse) {
+
+  /* Increase touch targets for mobile */
+  button,
+  a,
+  input,
+  select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ========================================
+   PRINT STYLES - LANDSCAPE ORIENTATION
+   ======================================== */
+@media print {
+
+  /* Force landscape orientation for all financial reports */
+  @page {
+    size: A4 landscape;
+    margin: 0.5cm 1cm;
+  }
+
+  /* Hide non-printable elements */
+  .no-print,
+  nav,
+  header,
+  footer,
+  .sidebar,
+  button:not(.print-visible),
+  .print-hidden {
+    display: none !important;
+  }
+
+  /* Ensure printable content is visible */
+  .printable-area,
+  .print-visible {
+    display: block !important;
+  }
+
+  /* Reset page layout for print */
+  body {
+    background: white !important;
+    color: black !important;
+    font-size: 10pt;
+    line-height: 1.3;
+  }
+
+  /* Optimize table printing */
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    page-break-inside: avoid;
+    font-size: 9pt;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  /* Ensure all table cells are visible */
+  td,
+  th {
+    padding: 4px 6px !important;
+    border: 1px solid #ddd !important;
+    font-size: 9pt !important;
+  }
+
+  /* Prevent content from being cut off */
+  .card,
+  .report-section {
+    page-break-inside: avoid;
+    margin-bottom: 10px;
+  }
+
+  /* Remove shadows and backgrounds for print */
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Ensure charts and images print properly */
+  img,
+  svg,
+  canvas {
+    max-width: 100% !important;
+    page-break-inside: avoid;
+  }
+
+  /* Optimize grid layouts for landscape */
+  .print\\:grid-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  /* Ensure currency values are visible */
+  .font-mono,
+  .text-right {
+    font-family: 'Courier New', monospace !important;
+  }
+
+  /* Remove interactive elements styling */
+  a {
+    text-decoration: none !important;
+    color: inherit !important;
+  }
+
+  /* Ensure headers are bold and visible */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    page-break-after: avoid;
+    font-weight: 600 !important;
+    color: black !important;
+  }
+
+  /* Optimize card components for print */
+  [class*="card"] {
+    border: 1px solid #ddd !important;
+    background: white !important;
+    padding: 10px !important;
+  }
+
+  /* Ensure all text is black for print */
+  .text-muted-foreground,
+  .text-primary,
+  .text-destructive,
+  .text-blue-900 {
+    color: black !important;
+  }
+
+  /* Make sure negative numbers are visible */
+  .text-destructive {
+    font-weight: 600 !important;
+  }
+
+  /* Optimize spacing for landscape */
+  .space-y-6>*+* {
+    margin-top: 0.5rem !important;
+  }
+
+  /* Ensure full width utilization in landscape */
+  .container,
+  .max-w-7xl,
+  .max-w-full {
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+
+  /* Reset layout constraints on ancestors to prevent narrow squeezing */
+  html, body, #__next, 
+  [class*="SidebarProvider"], 
+  [class*="SidebarInset"], 
+  main, 
+  .printable-area {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    position: static !important;
+    transform: none !important;
+    min-height: auto !important;
+    height: auto !important;
+  }
+
+  /* Balance Sheet specific optimizations */
+  .balance-sheet-report {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    page-break-after: avoid !important;
+  }
+
+  .balance-sheet-report .card-header {
+    padding: 8px 12px !important;
+  }
+
+  .balance-sheet-report .card-content {
+    padding: 8px 12px !important;
+  }
+
+  /* Reduce all font sizes for Balance Sheet */
+  .balance-sheet-report * {
+    font-size: 8pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .balance-sheet-report h3 {
+    font-size: 9pt !important;
+  }
+
+  /* Compact spacing for Balance Sheet */
+  .balance-sheet-report .grid {
+    gap: 0.25rem !important;
+  }
+}
+
+/* --- CYBER TERMINAL DESIGN SYSTEM --- */
+
+@layer components {
+  .glass-pro {
+    @apply bg-white/5 backdrop-blur-2xl border border-white/10 shadow-[0_8px_32px_0_rgba(0,0,0,0.3)];
+  }
+
+  .glass-pro-dark {
+    @apply bg-black/40 backdrop-blur-2xl border border-white/5 shadow-[20px_20px_50px_rgba(0,0,0,0.5)];
+  }
+
+  .cyber-grid-v2 {
+    background-image: 
+      linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  .cyber-dots {
+    background-image: radial-gradient(rgba(255,255,255,0.1) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+
+  .hologram-effect {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .hologram-effect::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: linear-gradient(
+      45deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.05) 45%,
+      rgba(255, 255, 255, 0.1) 50%,
+      rgba(255, 255, 255, 0.05) 55%,
+      transparent 100%
+    );
+    animation: hologram-shimmer 3s infinite linear;
+    pointer-events: none;
+  }
+
+  .scan-line {
+    position: absolute;
+    width: 100%;
+    height: 2px;
+    background: linear-gradient(to right, transparent, theme('colors.emerald.500'), transparent);
+    box-shadow: 0 0 15px theme('colors.emerald.500');
+    opacity: 0.7;
+    animation: scan-vertical 3s ease-in-out infinite;
+    z-index: 10;
+  }
+
+  .corner-bracket {
+    @apply absolute w-8 h-8 border-emerald-500/50;
+  }
+
+  .corner-tl { @apply top-0 left-0 border-t-2 border-l-2 rounded-tl-lg; }
+  .corner-tr { @apply top-0 right-0 border-t-2 border-r-2 rounded-tr-lg; }
+  .corner-bl { @apply bottom-0 left-0 border-b-2 border-l-2 rounded-bl-lg; }
+  .corner-br { @apply bottom-0 right-0 border-b-2 border-r-2 rounded-br-lg; }
+}
+
+@keyframes hologram-shimmer {
+  0% { transform: translateX(-30%) translateY(-30%) rotate(0deg); }
+  100% { transform: translateX(30%) translateY(30%) rotate(0deg); }
+}
+
+@keyframes scan-vertical {
+  0%, 100% { top: 0%; opacity: 0; }
+  5% { opacity: 0.7; }
+  50% { top: 100%; opacity: 0.7; }
+  95% { opacity: 0.7; }
+  98% { top: 100%; opacity: 0; }
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+
+.animate-float {
+  animation: float-slow 4s ease-in-out infinite;
+}
+
+.text-glow-emerald {
+  text-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
+}
+
+.text-glow-cyan {
+  text-shadow: 0 0 10px rgba(6, 182, 212, 0.5);
+}
+
+/* ==========================================================================
+   PREMIUM MICRO-INTERACTIONS AND GLOBAL SMOOTH UX TRANSITIONS (2026 STANDARD)
+   ========================================================================== */
+
+/* Universal sleek interactive transition preset */
+a, button, select, input, textarea, .card, [class*="SidebarMenuButton"] {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Page change global fast scroll smoothing */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Smooth card hover lift and scale */
+.card-hover-effect:hover {
+  transform: translateY(-2px) scale(1.01);
+  box-shadow: 0 12px 20px -8px rgba(0, 0, 0, 0.08);
+}
+
+/* Subtle micro-animations for interactive lists and elements */
+.list-item-hover:hover {
+  padding-left: 0.5rem;
+  background-color: rgba(0, 0, 0, 0.02);
+}
+
+.dark .list-item-hover:hover {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+/* Active and focus premium animations */
+input:focus, select:focus, textarea:focus {
+  transform: scale(1.002);
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.15) !important;
+}

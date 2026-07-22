@@ -1,0 +1,110 @@
+import type { Metadata } from 'next';
+import './globals.css';
+import { Maven_Pro } from 'next/font/google';
+import { cn } from '@/lib/utils';
+import { Toaster } from '@/components/ui/toaster';
+import { OfflineIndicator } from '@/components/ui/offline-indicator';
+import { SyncStatusProvider } from '@/contexts/sync-status-context';
+import { ClientOnly } from "@/components/client-only";
+import { TopBarLoader } from '@/components/top-bar-loader';
+
+const mavenPro = Maven_Pro({ 
+  subsets: ['latin'], 
+  variable: '--font-body',
+  weight: ['400', '500', '600', '700', '800', '900'],
+});
+
+export const metadata: Metadata = {
+  title: 'Yamashita Mold Philippines | ERP',
+  description: 'Enterprise Resource Planning system for Yamashita Mold Philippines - Manage HR, Accounting, Sales, Procurement, Manufacturing, and more.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'Yamashita ERP',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: '/icon-192.png',
+    apple: '/icon-192.png',
+  },
+};
+
+export const viewport = {
+  themeColor: '#000000',
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <body className={cn("font-sans antialiased", mavenPro.variable)} suppressHydrationWarning>
+        <script dangerouslySetInnerHTML={{ __html: `
+          (function() {
+            var originalWarn = console.warn;
+            console.warn = function() {
+              var args = Array.prototype.slice.call(arguments);
+              var msg = args.join(' ');
+              if (msg.indexOf('ObjectMultiplex') >= 0 || msg.indexOf('MaxListenersExceededWarning') >= 0 || msg.indexOf('contentscript.js') >= 0) {
+                return;
+              }
+              originalWarn.apply(console, arguments);
+            };
+            window.addEventListener('unhandledrejection', function(e) {
+              var m = e.reason ? (e.reason.message || String(e.reason)) : '';
+              if (m.indexOf('message channel closed') >= 0) { e.preventDefault(); e.stopPropagation(); }
+            });
+            if (typeof navigator === 'undefined' || !navigator.serviceWorker || typeof caches === 'undefined') return;
+            var n = parseInt(sessionStorage.getItem('__sw_n') || '0', 10);
+            if (n >= 2) return;
+            var working = false;
+            window.addEventListener('error', function(e) {
+              if (working) return;
+              var t = e.target;
+              if (!t) return;
+              var u = t.src || t.href || '';
+              if ((t.tagName === 'SCRIPT' || t.tagName === 'LINK') && u.indexOf('/_next/') >= 0) {
+                working = true; e.preventDefault(); e.stopPropagation();
+                sessionStorage.setItem('__sw_n', String(n + 1));
+                navigator.serviceWorker.getRegistrations().then(function(regs) {
+                  return Promise.all(Array.from(regs).map(function(r) { return r.unregister(); }));
+                }).then(function() {
+                  return caches.keys().then(function(keys) {
+                    return Promise.all(Array.from(keys).map(function(k) { return caches.delete(k); }));
+                  });
+                }).then(function() {
+                  return navigator.serviceWorker.register('/sw.js');
+                }).then(function() {
+                  setTimeout(function() { location.reload(); }, 200);
+                });
+              }
+            }, true);
+          })();
+        `}} />
+        <SyncStatusProvider>
+          <TopBarLoader />
+          <div className="relative flex min-h-screen flex-col" suppressHydrationWarning>
+            {children}
+            <ClientOnly>
+              <OfflineIndicator />
+              <Toaster />
+            </ClientOnly>
+          </div>
+        </SyncStatusProvider>
+      </body>
+    </html>
+  );
+}
+

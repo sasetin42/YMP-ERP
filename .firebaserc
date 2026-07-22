@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "ymp-erp"
+  },
+  "targets": {
+    "ymp-erp": {
+      "hosting": {
+        "ymp-erp": [
+          "ymp-erp"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

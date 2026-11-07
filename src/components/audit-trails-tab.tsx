@@ -30,7 +30,7 @@ const getStatusBadgeClass = (status: string) => {
     case 'Success': return 'bg-green-100 text-green-800 border-green-200';
     case 'Error': return 'bg-red-100 text-red-800 border-red-200';
     case 'Warning': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-    default: return 'bg-gray-100 text-gray-800 border-gray-200';
+    default: return 'bg-muted text-foreground/80 border-border';
   }
 };
 
@@ -38,7 +38,7 @@ const EventIcon = ({ event }: { event: string }) => {
     switch (event) {
         case 'User login': return <LogIn className="h-4 w-4 text-green-500" />;
         case 'User logout': return <LogOut className="h-4 w-4 text-red-500" />;
-        default: return <ShieldCheck className="h-4 w-4 text-blue-500" />;
+        default: return <ShieldCheck className="h-4 w-4 text-info" />;
     }
 }
 

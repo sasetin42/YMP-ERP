@@ -40,11 +40,11 @@ const defaultAddress = {
 
 const InfoField = ({ label, value, icon: Icon }: { label: string, value: React.ReactNode, icon?: React.ElementType }) => (
     <div>
-        <p className="text-sm font-medium text-gray-500 flex items-center gap-1.5">
+        <p className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
             {Icon && <Icon className="h-4 w-4 text-primary" />}
             {label}
         </p>
-        <span className="text-base font-semibold text-gray-800">{value || 'N/A'}</span>
+        <span className="text-base font-semibold text-foreground/80">{value || 'N/A'}</span>
     </div>
 );
 

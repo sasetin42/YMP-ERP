@@ -1,6 +1,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import React, { useState, useMemo } from 'react';
 import {
   Table,
@@ -154,11 +156,11 @@ export default function QualityControlPage() {
     return (
         <>
             <div className="space-y-6">
-                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Total Inspections</CardTitle><ShieldCheck className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.totalInspections}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Total Passed</CardTitle><CheckCircle className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold text-green-600">{kpiData.totalPassed.toLocaleString()}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Total Failed</CardTitle><XCircle className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold text-red-600">{kpiData.totalFailed.toLocaleString()}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Overall Pass Rate</CardTitle><AlertTriangle className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.passRate.toFixed(1)}%</div></CardContent></Card>
+                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    <StatCard title="Total Inspections" value={<>{kpiData.totalInspections}</>} icon={ShieldCheck} color="text-primary" />
+                    <StatCard title="Total Passed" value={<>{kpiData.totalPassed.toLocaleString()}</>} icon={CheckCircle} color="text-success" />
+                    <StatCard title="Total Failed" value={<>{kpiData.totalFailed.toLocaleString()}</>} icon={XCircle} color="text-destructive" />
+                    <StatCard title="Overall Pass Rate" value={<>{kpiData.passRate.toFixed(1)}%</>} icon={AlertTriangle} color="text-primary" />
                 </div>
                 <Card>
                     <CardHeader>

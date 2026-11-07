@@ -2,6 +2,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import { useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DollarSign, ShoppingCart, BarChart, PieChart, HelpCircle } from 'lucide-react';
@@ -63,26 +65,16 @@ export function SalesDashboardTab() {
     return (
         <TooltipProvider>
             <div className="space-y-6">
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    {kpiCards.map(card => (
-                        <div key={card.title} className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                            <card.icon className="h-8 w-8 text-primary" />
-                            <div>
-                                <p className="text-muted-foreground text-sm font-medium flex items-center gap-1.5">
-                                    {card.title}
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" />
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                            <p>{card.description}</p>
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </p>
-                                <p className="text-2xl font-bold">{card.value}</p>
-                                <p className="text-xs text-muted-foreground">{card.change}</p>
-                            </div>
-                        </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    {kpiCards.map((card) => (
+                        <StatCard
+                            key={card.title}
+                            title={card.title}
+                            value={card.value}
+                            icon={card.icon}
+                            description={card.description}
+                            color={"text-primary"}
+                        />
                     ))}
                 </div>
                 <div className="grid gap-6 lg:grid-cols-3">

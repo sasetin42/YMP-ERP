@@ -184,11 +184,11 @@ export default function CostOfSalesReportPage() {
                         <CardTitle className="text-2xl">Cost of Sales Report (原価計算書)</CardTitle>
                         <CardDescription>A detailed breakdown of manufacturing and production costs.</CardDescription>
                     </div>
-                    <div className="flex items-center gap-2">
-                        <Select value={year} onValueChange={setYear}><SelectTrigger className="w-[120px]"><SelectValue/></SelectTrigger><SelectContent>{[...Array(5)].map((_,i) => <SelectItem key={i} value={(new Date().getFullYear() - i).toString()}>{new Date().getFullYear() - i}</SelectItem>)}</SelectContent></Select>
-                        <Select value={month} onValueChange={setMonth}><SelectTrigger className="w-[140px]"><SelectValue/></SelectTrigger><SelectContent>{[...Array(12)].map((_,i) => <SelectItem key={i} value={i.toString()}>{new Date(0,i).toLocaleString('default', { month: 'long' })}</SelectItem>)}</SelectContent></Select>
-                        <Select value={department} onValueChange={setDepartment}><SelectTrigger className="w-[180px]"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All Departments</SelectItem></SelectContent></Select>
-                        <Button variant="outline"><Download className="mr-2 h-4 w-4"/>Export</Button>
+                    <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+                        <Select value={year} onValueChange={setYear}><SelectTrigger className="w-full sm:w-[120px]"><SelectValue/></SelectTrigger><SelectContent>{[...Array(5)].map((_,i) => <SelectItem key={i} value={(new Date().getFullYear() - i).toString()}>{new Date().getFullYear() - i}</SelectItem>)}</SelectContent></Select>
+                        <Select value={month} onValueChange={setMonth}><SelectTrigger className="w-full sm:w-[140px]"><SelectValue/></SelectTrigger><SelectContent>{[...Array(12)].map((_,i) => <SelectItem key={i} value={i.toString()}>{new Date(0,i).toLocaleString('default', { month: 'long' })}</SelectItem>)}</SelectContent></Select>
+                        <Select value={department} onValueChange={setDepartment}><SelectTrigger className="w-full sm:w-[180px]"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All Departments</SelectItem></SelectContent></Select>
+                        <Button variant="outline" className="w-full sm:w-auto"><Download className="mr-2 h-4 w-4"/>Export</Button>
                     </div>
                 </CardHeader>
             </Card>

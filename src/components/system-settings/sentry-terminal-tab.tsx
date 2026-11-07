@@ -136,13 +136,13 @@ export function SentryTerminalTab({
                     </CardContent>
                 </Card>
 
-                <Card className="border-l-4 border-l-blue-500 bg-blue-500/5 shadow-sm">
+                <Card className="border-l-4 border-l-info bg-info/5 shadow-sm">
                     <CardContent className="p-4 flex items-center justify-between">
                         <div>
-                            <p className="text-xs font-semibold text-blue-600 dark:text-blue-400 uppercase tracking-wider">API Latency</p>
+                            <p className="text-xs font-semibold text-primary dark:text-info/80 uppercase tracking-wider">API Latency</p>
                             <p className="text-xl font-bold mt-1">{latency !== null ? `${latency} ms` : 'N/A'}</p>
                         </div>
-                        <Wifi className="h-8 w-8 text-blue-500 opacity-80" />
+                        <Wifi className="h-8 w-8 text-info opacity-80" />
                     </CardContent>
                 </Card>
 

@@ -88,7 +88,7 @@ export function InstallPrompt() {
     }
 
     return (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm animate-in slide-in-from-bottom-5 duration-500">
+        <div className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-sm animate-in slide-in-from-bottom-5 duration-500 sm:left-auto sm:right-4 sm:mx-0">
             <Card className="border-2 border-primary shadow-2xl">
                 <CardContent className="p-4">
                     <div className="flex items-start gap-3">

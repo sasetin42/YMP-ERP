@@ -464,39 +464,39 @@ export default function JournalAccountPage() {
             </Card>
 
             <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
-                <DialogContent className="max-w-[92vw] xl:max-w-6xl journal-entry-modal rounded-[5px] border border-slate-200/80 shadow-2xl bg-white p-6" onInteractOutside={e => e.preventDefault()}>
-                    <DialogHeader className="pb-4 border-b border-slate-100">
-                        <DialogTitle className="text-xl font-bold text-slate-800 tracking-tight">{dialogTitle}</DialogTitle>
-                        <p className="text-xs text-slate-400 mt-1">
-                            Dashboard &gt; Double Entry &gt; <span className="text-blue-600 font-semibold">{formMode} Journal Entry</span>
+                <DialogContent className="max-w-[92vw] xl:max-w-6xl journal-entry-modal rounded-[5px] border border-border/80 shadow-2xl bg-white p-6" onInteractOutside={e => e.preventDefault()}>
+                    <DialogHeader className="pb-4 border-b border-border/60">
+                        <DialogTitle className="text-xl font-bold text-foreground tracking-tight">{dialogTitle}</DialogTitle>
+                        <p className="text-xs text-muted-foreground/70 mt-1">
+                            Dashboard &gt; Double Entry &gt; <span className="text-primary font-semibold">{formMode} Journal Entry</span>
                         </p>
                     </DialogHeader>
                     
                     <div className="max-h-[65vh] overflow-y-auto pr-2 space-y-5 py-4">
                         {/* Header Details Card */}
-                        <Card className="border border-slate-100 shadow-sm rounded-[5px] overflow-hidden">
-                            <CardContent className="pt-5 space-y-4 bg-slate-50/40">
+                        <Card className="border border-border/60 shadow-sm rounded-[5px] overflow-hidden">
+                            <CardContent className="pt-5 space-y-4 bg-muted/40">
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <div className="space-y-1.5">
-                                        <Label htmlFor="journalNumber" className="text-xs font-semibold text-slate-600">Journal Number</Label>
-                                        <Input id="journalNumber" value={formData.journalNumber || ''} readOnly className="bg-slate-100/80 text-slate-700 font-mono text-sm border-slate-200 h-10 rounded-[5px] focus:ring-0 cursor-not-allowed" />
+                                        <Label htmlFor="journalNumber" className="text-xs font-semibold text-muted-foreground">Journal Number</Label>
+                                        <Input id="journalNumber" value={formData.journalNumber || ''} readOnly className="bg-muted/80 text-foreground/80 font-mono text-sm border-border h-10 rounded-[5px] focus:ring-0 cursor-not-allowed" />
                                     </div>
                                     <div className="space-y-1.5">
-                                        <Label htmlFor="date" className="text-xs font-semibold text-slate-600">Transaction Date</Label>
+                                        <Label htmlFor="date" className="text-xs font-semibold text-muted-foreground">Transaction Date</Label>
                                         <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
                                             <PopoverTrigger asChild disabled={formMode === 'view'}>
                                                 <Button
                                                     id="date"
                                                     variant="outline"
                                                     className={cn(
-                                                        'w-full justify-start text-left font-normal h-10 border-slate-200 hover:bg-slate-50 rounded-[5px] text-sm text-slate-700',
+                                                        'w-full justify-start text-left font-normal h-10 border-border hover:bg-muted/40 rounded-[5px] text-sm text-foreground/80',
                                                         !formData.date && 'text-muted-foreground'
                                                     )}
                                                 >
-                                                    <CalendarIcon className="mr-2.5 h-4 w-4 text-blue-500 shrink-0" />
+                                                    <CalendarIcon className="mr-2.5 h-4 w-4 text-info shrink-0" />
                                                     <span className="flex-1">
                                                         {formData.date ? (
-                                                            <span className="font-medium text-slate-700">
+                                                            <span className="font-medium text-foreground/80">
                                                                 {format(parseISO(formData.date), 'EEEE, MMMM do, yyyy')}
                                                             </span>
                                                         ) : (
@@ -504,13 +504,13 @@ export default function JournalAccountPage() {
                                                         )}
                                                     </span>
                                                     {formData.date && isToday(parseISO(formData.date)) && (
-                                                        <span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded-[5px]">
+                                                        <span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-primary bg-info/10 px-2 py-0.5 rounded-[5px]">
                                                             Today
                                                         </span>
                                                     )}
                                                 </Button>
                                             </PopoverTrigger>
-                                            <PopoverContent className="w-auto p-0 shadow-xl border border-slate-200/80 rounded-[5px]" align="start">
+                                            <PopoverContent className="w-auto p-0 shadow-xl border border-border/80 rounded-[5px]" align="start">
                                                 <div className="flex items-center gap-1 px-3 pt-3 pb-1">
                                                     <Input
                                                         id="journal-date"
@@ -527,7 +527,7 @@ export default function JournalAccountPage() {
                                                                 }));
                                                             }
                                                         }}
-                                                        className="h-8 text-xs rounded-[5px] border-slate-200"
+                                                        className="h-8 text-xs rounded-[5px] border-border"
                                                         disabled={formMode === 'view'}
                                                     />
                                                 </div>
@@ -538,17 +538,17 @@ export default function JournalAccountPage() {
                                                     initialFocus
                                                     className="rounded-[5px]"
                                                 />
-                                                <div className="border-t flex items-center justify-between gap-2 px-3 py-2 bg-slate-50">
+                                                <div className="border-t flex items-center justify-between gap-2 px-3 py-2 bg-muted/40">
                                                     <div className="flex items-center gap-1">
-                                                        <Button size="sm" variant="ghost" className="h-7 text-xs rounded-[5px] text-slate-600" onClick={() => handleDateSelect(new Date())}>Today</Button>
-                                                        <Button size="sm" variant="ghost" className="h-7 text-xs rounded-[5px] text-slate-600" onClick={() => {
+                                                        <Button size="sm" variant="ghost" className="h-7 text-xs rounded-[5px] text-muted-foreground" onClick={() => handleDateSelect(new Date())}>Today</Button>
+                                                        <Button size="sm" variant="ghost" className="h-7 text-xs rounded-[5px] text-muted-foreground" onClick={() => {
                                                             const tomorrow = new Date();
                                                             tomorrow.setDate(tomorrow.getDate() + 1);
                                                             handleDateSelect(tomorrow);
                                                         }}>Tomorrow</Button>
                                                     </div>
                                                     {formData.date && (
-                                                        <Button size="sm" variant="ghost" className="h-7 text-xs text-slate-400 hover:text-slate-600 rounded-[5px]" onClick={() => { setFormData(prev => ({ ...prev, date: '', endDate: undefined })); setDatePickerOpen(false); }}>
+                                                        <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground/70 hover:text-muted-foreground rounded-[5px]" onClick={() => { setFormData(prev => ({ ...prev, date: '', endDate: undefined })); setDatePickerOpen(false); }}>
                                                             <X className="h-3 w-3 mr-1" />Clear
                                                         </Button>
                                                     )}
@@ -557,40 +557,40 @@ export default function JournalAccountPage() {
                                         </Popover>
                                     </div>
                                     <div className="space-y-1.5">
-                                        <Label htmlFor="reference" className="text-xs font-semibold text-slate-600">Reference (Optional)</Label>
-                                        <Input id="reference" value={formData.reference || ''} onChange={e => handleFormChange('reference', e.target.value)} readOnly={formMode === 'view'} className="border-slate-200 h-10 rounded-[5px] text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500" placeholder="e.g., INV-00123" />
+                                        <Label htmlFor="reference" className="text-xs font-semibold text-muted-foreground">Reference (Optional)</Label>
+                                        <Input id="reference" value={formData.reference || ''} onChange={e => handleFormChange('reference', e.target.value)} readOnly={formMode === 'view'} className="border-border h-10 rounded-[5px] text-sm focus:border-info focus:ring-1 focus:ring-info" placeholder="e.g., INV-00123" />
                                     </div>
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="description" className="text-xs font-semibold text-slate-600">Description (Optional)</Label>
-                                    <Textarea id="description" value={formData.description || ''} onChange={e => handleFormChange('description', e.target.value)} readOnly={formMode === 'view'} className="border-slate-200 rounded-[5px] text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 min-h-[70px] resize-none" placeholder="e.g., To record monthly office supplies expense" />
+                                    <Label htmlFor="description" className="text-xs font-semibold text-muted-foreground">Description (Optional)</Label>
+                                    <Textarea id="description" value={formData.description || ''} onChange={e => handleFormChange('description', e.target.value)} readOnly={formMode === 'view'} className="border-border rounded-[5px] text-sm focus:border-info focus:ring-1 focus:ring-info min-h-[70px] resize-none" placeholder="e.g., To record monthly office supplies expense" />
                                 </div>
                             </CardContent>
                         </Card>
 
                         {/* Transaction Splits Table */}
-                        <Card className="border border-slate-100 shadow-sm rounded-[5px] overflow-hidden">
-                            <CardHeader className="flex flex-row items-center justify-between bg-slate-50/80 px-5 py-4 border-b border-slate-100">
+                        <Card className="border border-border/60 shadow-sm rounded-[5px] overflow-hidden">
+                            <CardHeader className="flex flex-row items-center justify-between bg-muted/60 px-5 py-4 border-b border-border/60">
                                 <div>
-                                    <CardTitle className="text-sm font-bold text-slate-700">Transaction Details</CardTitle>
+                                    <CardTitle className="text-sm font-bold text-foreground/80">Transaction Details</CardTitle>
                                 </div>
                             </CardHeader>
                             <CardContent className="p-0">
                                 <div className="overflow-x-auto">
                                     <Table>
-                                        <TableHeader className="bg-slate-50/50">
-                                            <TableRow className="border-b border-slate-100">
-                                                <TableHead className="w-[32%] text-xs font-bold text-slate-600 px-5 py-3">Account</TableHead>
-                                                <TableHead className="w-[16%] text-xs font-bold text-slate-600 py-3">Debit</TableHead>
-                                                <TableHead className="w-[16%] text-xs font-bold text-slate-600 py-3">Credit</TableHead>
-                                                <TableHead className="w-[23%] text-xs font-bold text-slate-600 py-3">Description</TableHead>
-                                                <TableHead className="w-[13%] text-xs font-bold text-slate-600 text-right px-5 py-3">Amount</TableHead>
+                                        <TableHeader className="bg-muted/30">
+                                            <TableRow className="border-b border-border/60">
+                                                <TableHead className="w-[32%] text-xs font-bold text-muted-foreground px-5 py-3">Account</TableHead>
+                                                <TableHead className="w-[16%] text-xs font-bold text-muted-foreground py-3">Debit</TableHead>
+                                                <TableHead className="w-[16%] text-xs font-bold text-muted-foreground py-3">Credit</TableHead>
+                                                <TableHead className="w-[23%] text-xs font-bold text-muted-foreground py-3">Description</TableHead>
+                                                <TableHead className="w-[13%] text-xs font-bold text-muted-foreground text-right px-5 py-3">Amount</TableHead>
                                                 {formMode !== 'view' && <TableHead className="w-[50px] py-3"></TableHead>}
                                             </TableRow>
                                         </TableHeader>
-                                        <TableBody className="divide-y divide-slate-100">
+                                        <TableBody className="divide-y divide-border/60">
                                             {formData.splits?.map(split => (
-                                                <TableRow key={split.id} className="hover:bg-slate-50/30 transition-colors">
+                                                <TableRow key={split.id} className="hover:bg-muted/30 transition-colors">
                                                     <TableCell className="px-5 py-3.5">
                                                         <AccountCombobox
                                                             accounts={sortedAccounts}
@@ -609,7 +609,7 @@ export default function JournalAccountPage() {
                                                             value={split.debit || ''} 
                                                             onChange={e => handleSplitChange(split.id, 'debit', parseFloat(e.target.value))} 
                                                             disabled={formMode === 'view' || (split.credit || 0) > 0} 
-                                                            className="h-9 border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-[5px] text-sm font-mono"
+                                                            className="h-9 border-border focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-[5px] text-sm font-mono"
                                                         />
                                                     </TableCell>
                                                     <TableCell className="py-3.5">
@@ -621,7 +621,7 @@ export default function JournalAccountPage() {
                                                             value={split.credit || ''} 
                                                             onChange={e => handleSplitChange(split.id, 'credit', parseFloat(e.target.value))} 
                                                             disabled={formMode === 'view' || (split.debit || 0) > 0} 
-                                                            className="h-9 border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-[5px] text-sm font-mono"
+                                                            className="h-9 border-border focus:border-info focus:ring-1 focus:ring-info rounded-[5px] text-sm font-mono"
                                                         />
                                                     </TableCell>
                                                     <TableCell className="py-3.5">
@@ -632,15 +632,15 @@ export default function JournalAccountPage() {
                                                             value={split.description} 
                                                             onChange={e => handleSplitChange(split.id, 'description', e.target.value)} 
                                                             readOnly={formMode === 'view'} 
-                                                            className="h-9 border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-[5px] text-sm"
+                                                            className="h-9 border-border focus:border-info focus:ring-1 focus:ring-info rounded-[5px] text-sm"
                                                         />
                                                     </TableCell>
-                                                    <TableCell className="text-right px-5 py-3.5 font-mono text-sm font-semibold text-slate-700">
+                                                    <TableCell className="text-right px-5 py-3.5 font-mono text-sm font-semibold text-foreground/80">
                                                         ₱{Math.max(split.debit || 0, split.credit || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                     </TableCell>
                                                     {formMode !== 'view' && (
                                                         <TableCell className="py-3.5 text-center">
-                                                            <Button variant="ghost" size="icon" className="text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-[5px] h-8 w-8 transition-colors" onClick={() => removeSplit(split.id)}><Trash2 className="h-4 w-4" /></Button>
+                                                            <Button variant="ghost" size="icon" className="text-muted-foreground/70 hover:text-red-600 hover:bg-red-50 rounded-[5px] h-8 w-8 transition-colors" onClick={() => removeSplit(split.id)}><Trash2 className="h-4 w-4" /></Button>
                                                         </TableCell>
                                                     )}
                                                 </TableRow>
@@ -650,18 +650,18 @@ export default function JournalAccountPage() {
                                 </div>
                                 
                                 {/* Totals Summary Section */}
-                                <div className="bg-slate-50/50 p-4 border-t border-slate-100 flex justify-end">
+                                <div className="bg-muted/30 p-4 border-t border-border/60 flex justify-end">
                                     <div className="w-80 space-y-2 text-sm pr-6">
-                                        <div className="flex justify-between text-slate-600">
+                                        <div className="flex justify-between text-muted-foreground">
                                             <span className="font-medium">Total Debit:</span>
                                             <span className="font-mono font-semibold">₱{totalDebit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                         </div>
-                                        <div className="flex justify-between text-slate-600">
+                                        <div className="flex justify-between text-muted-foreground">
                                             <span className="font-medium">Total Credit:</span>
                                             <span className="font-mono font-semibold">₱{totalCredit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                         </div>
-                                        <div className="border-t border-slate-200 pt-2 flex justify-between font-bold">
-                                            <span className="text-slate-700">Difference:</span>
+                                        <div className="border-t border-border pt-2 flex justify-between font-bold">
+                                            <span className="text-foreground/80">Difference:</span>
                                             <span className={cn("font-mono", totalDebit.toFixed(2) === totalCredit.toFixed(2) ? 'text-emerald-600' : 'text-rose-600')}>
                                                 ₱{(totalDebit - totalCredit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </span>
@@ -672,14 +672,14 @@ export default function JournalAccountPage() {
                         </Card>
                     </div>
                     
-                    <DialogFooter className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
-                        <Button variant="outline" onClick={() => setIsFormOpen(false)} className="rounded-[5px] border-slate-200 hover:bg-slate-50 text-slate-600 font-medium">{formMode === 'view' ? 'Close' : 'Cancel'}</Button>
+                    <DialogFooter className="pt-4 border-t border-border/60 flex items-center justify-end gap-2">
+                        <Button variant="outline" onClick={() => setIsFormOpen(false)} className="rounded-[5px] border-border hover:bg-muted/40 text-muted-foreground font-medium">{formMode === 'view' ? 'Close' : 'Cancel'}</Button>
                         {formMode !== 'view' && (
                             <>
                                 <Button variant="outline" onClick={addSplit} className="bg-emerald-600 hover:bg-emerald-700 text-white border-0 shadow-sm text-sm h-10 px-4 rounded-[5px] font-semibold flex items-center transition-colors">
                                     <PlusCircle className="mr-1.5 h-4 w-4" /> Add Account
                                 </Button>
-                                <Button onClick={handleSave} className="bg-blue-600 hover:bg-blue-700 text-white rounded-[5px] font-semibold px-4 transition-colors">Save Changes</Button>
+                                <Button onClick={handleSave} className="bg-primary hover:bg-primary/90 text-white rounded-[5px] font-semibold px-4 transition-colors">Save Changes</Button>
                             </>
                         )}
                     </DialogFooter>

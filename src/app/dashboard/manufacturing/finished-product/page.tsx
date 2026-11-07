@@ -2,6 +2,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import { useState, useMemo } from 'react';
 import {
   Table,
@@ -25,7 +27,7 @@ import { Button } from '@/components/ui/button';
 const getStockStatusBadgeVariant = (item: InventoryItem) => {
   if (item.quantity <= 0) return 'bg-red-100 text-red-800 border-red-200';
   if (item.quantity <= item.reorderLevel) return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-  return 'bg-blue-100 text-blue-800 border-blue-200';
+  return 'bg-info/10 text-info border-info/25';
 };
 
 const getStockStatusText = (item: InventoryItem) => {
@@ -58,19 +60,10 @@ export default function FinishedProductPage() {
 
     return (
         <div className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                  <PackageCheck className="h-8 w-8 text-blue-500" />
-                  <div><p className="text-muted-foreground text-sm">Total Finished Products</p><p className="text-2xl font-bold">{kpiData.totalProducts}</p></div>
-                </div>
-                <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                  <DollarSign className="h-8 w-8 text-green-500" />
-                  <div><p className="text-muted-foreground text-sm">Total Stock Value</p><p className="text-2xl font-bold">₱{kpiData.totalStockValue.toLocaleString('en-US', {minimumFractionDigits: 2})}</p></div>
-                </div>
-                <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                  <PackageX className="h-8 w-8 text-indigo-500" />
-                  <div><p className="text-muted-foreground text-sm">Total Stock Units</p><p className="text-2xl font-bold">{kpiData.totalUnits.toLocaleString()}</p></div>
-                </div>
+            <div className="grid auto-rows-fr gap-4 md:grid-cols-3">
+                <StatCard title="Total Finished Products" value={<>{kpiData.totalProducts}</>} icon={PackageCheck} color="text-info" />
+                <StatCard title="Total Stock Value" value={<>₱{kpiData.totalStockValue.toLocaleString('en-US', {minimumFractionDigits: 2})}</>} icon={DollarSign} color="text-success" />
+                <StatCard title="Total Stock Units" value={<>{kpiData.totalUnits.toLocaleString()}</>} icon={PackageX} color="text-info" />
             </div>
             
             <Card>

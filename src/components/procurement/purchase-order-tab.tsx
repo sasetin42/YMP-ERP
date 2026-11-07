@@ -426,7 +426,7 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
                         <div className="space-y-2 pt-4">
                             <Label className="text-lg font-semibold">Items</Label>
                             <div className="border rounded-lg p-2 space-y-2 bg-muted/30">
-                                <div className="grid grid-cols-[1fr_100px_120px_140px_120px_auto] gap-2 items-center text-xs font-medium text-muted-foreground px-2">
+                                <div className="hidden grid-cols-[1fr_100px_120px_140px_120px_auto] items-center gap-2 px-2 text-xs font-medium text-muted-foreground sm:grid">
                                     <span>Item Name</span>
                                     <span className="text-right">Quantity</span>
                                     <span className="text-right">Unit Price</span>
@@ -434,20 +434,20 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
                                     <span className="text-right">Total</span>
                                 </div>
                                 {formData.items?.map(item => (
-                                    <div key={item.id} className="grid grid-cols-[1fr_100px_120px_140px_120px_auto] gap-2 items-center">
-                                        <Input placeholder="Item description" value={item.name} onChange={e => handleItemChange(item.id, 'name', e.target.value)} />
-                                        <Input type="number" value={item.quantity} onChange={e => handleItemChange(item.id, 'quantity', e.target.valueAsNumber)} className="text-right" />
-                                        <Input type="number" placeholder="0.00" value={item.unitPrice} onChange={e => handleItemChange(item.id, 'unitPrice', e.target.valueAsNumber)} className="text-right" />
+                                    <div key={item.id} className="grid grid-cols-1 items-center gap-2 rounded-lg border border-border/60 p-2 sm:grid-cols-[1fr_100px_120px_140px_120px_auto] sm:rounded-none sm:border-0 sm:p-0">
+                                        <Input aria-label="Item description" placeholder="Item description" value={item.name} onChange={e => handleItemChange(item.id, 'name', e.target.value)} />
+                                        <Input aria-label="Quantity" placeholder="Qty" type="number" value={item.quantity} onChange={e => handleItemChange(item.id, 'quantity', e.target.valueAsNumber)} className="text-right" />
+                                        <Input aria-label="Unit price" placeholder="Unit price" type="number" value={item.unitPrice} onChange={e => handleItemChange(item.id, 'unitPrice', e.target.valueAsNumber)} className="text-right" />
                                         <Select value={item.vatType} onValueChange={v => handleItemChange(item.id, 'vatType', v)}>
-                                            <SelectTrigger><SelectValue /></SelectTrigger>
+                                            <SelectTrigger aria-label="VAT type"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="Vatable">Vatable</SelectItem>
                                                 <SelectItem value="VAT-Exempt">VAT-Exempt</SelectItem>
                                                 <SelectItem value="Zero-Rated">Zero-Rated</SelectItem>
                                             </SelectContent>
                                         </Select>
-                                        <Input value={`₱${(item.quantity * item.unitPrice).toLocaleString('en-US', { minimumFractionDigits: 2 })}`} readOnly className="text-right bg-muted" />
-                                        <Button variant="ghost" size="icon" onClick={() => removeItem(item.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                                        <Input aria-label="Line total" value={`₱${(item.quantity * item.unitPrice).toLocaleString('en-US', { minimumFractionDigits: 2 })}`} readOnly className="text-right bg-muted" />
+                                        <Button variant="ghost" size="icon" className="justify-self-start sm:justify-self-auto" onClick={() => removeItem(item.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                                     </div>
                                 ))}
                             </div>

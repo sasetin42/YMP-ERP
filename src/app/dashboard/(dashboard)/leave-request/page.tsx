@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import type { DateRange } from "react-day-picker";
 import { format, isWithinInterval, parseISO, isAfter, isValid, eachDayOfInterval, getDay } from "date-fns";
 import {
@@ -54,6 +54,12 @@ import { Toaster } from "@/components/ui/toaster";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LeaveReportTab } from "@/components/leave-report-tab";
 import { useCollection, addDocument, updateDocument, deleteDocument } from "@/lib/firestore";
+import {
+  getQueuedMutations,
+  queueMutation,
+  subscribeMutationQueue,
+} from "@/lib/offline/mutation-queue";
+import { useOfflineSync } from "@/hooks/use-offline-sync";
 import { useNotification } from "@/context/NotificationContext";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -66,7 +72,7 @@ const getStatusBadgeClass = (status: string) => {
     case 'denied':
       return 'bg-red-100 text-red-800';
     default:
-      return 'bg-gray-100 text-gray-800';
+      return 'bg-muted text-foreground/80';
   }
 };
 
@@ -178,6 +184,7 @@ function RequestsView({
                     <TableBody>
                         {(filteredLeaveRequests || []).map((request: any) => {
                             const days = calculateWorkDays(parseISO(request.startDate), parseISO(request.endDate));
+                            const pendingSync = Boolean(request.offlinePending);
                             return (
                                 <TableRow key={request.id}>
                                     <TableCell className="font-medium">{request.employeeName}</TableCell>
@@ -187,9 +194,16 @@ function RequestsView({
                                     <TableCell className="hidden md:table-cell">{request.endDate}</TableCell>
                                     <TableCell>{days}</TableCell>
                                     <TableCell>
-                                        <Badge variant="outline" className={cn("font-medium", getStatusBadgeClass(request.status))}>
-                                            {request.status}
-                                        </Badge>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                            <Badge variant="outline" className={cn("font-medium", getStatusBadgeClass(request.status))}>
+                                                {request.status}
+                                            </Badge>
+                                            {pendingSync && (
+                                                <Badge variant="warning" title="Stored on this device until the connection returns">
+                                                    Not synced
+                                                </Badge>
+                                            )}
+                                        </div>
                                     </TableCell>
                                     <TableCell className="text-right">
                                         <DropdownMenu>
@@ -201,7 +215,7 @@ function RequestsView({
                                             </DropdownMenuTrigger>
                                             <DropdownMenuContent align="end">
                                                 <DropdownMenuLabel>Actions</DropdownMenuLabel>
-                                                <DropdownMenuItem onClick={() => handleOpenEditDialog(request)}>
+                                                <DropdownMenuItem onClick={() => handleOpenEditDialog(request)} disabled={pendingSync}>
                                                     <Edit className="mr-2 h-4 w-4" />
                                                     Edit
                                                 </DropdownMenuItem>
@@ -209,7 +223,7 @@ function RequestsView({
                                                 <DropdownMenuItem
                                                     className="text-green-600 focus:text-green-600 focus:bg-green-50"
                                                     onClick={() => handleStatusChange(request.id, 'Approved')}
-                                                    disabled={request.status === 'Approved'}
+                                                    disabled={pendingSync || request.status === 'Approved'}
                                                 >
                                                     <CheckCircle className="mr-2 h-4 w-4" />
                                                     Approve
@@ -217,7 +231,7 @@ function RequestsView({
                                                 <DropdownMenuItem
                                                     className="focus:bg-red-50"
                                                     onClick={() => handleStatusChange(request.id, 'Denied')}
-                                                    disabled={request.status === 'Denied'}
+                                                    disabled={pendingSync || request.status === 'Denied'}
                                                 >
                                                     <XCircle className="mr-2 h-4 w-4 text-red-500" />
                                                     <span className="text-red-500">Deny</span>
@@ -225,6 +239,7 @@ function RequestsView({
                                                 <DropdownMenuSeparator />
                                                 <DropdownMenuItem
                                                     className="focus:bg-destructive/10"
+                                                    disabled={pendingSync}
                                                     onClick={() => setRequestToDelete(request)}>
                                                     <Trash2 className="mr-2 h-4 w-4 text-destructive" />
                                                     <span className="text-destructive">Delete</span>
@@ -252,6 +267,31 @@ export default function LeaveRequestPage() {
   const { data: leaveRequests } = useCollection<any>('leaveRequests');
   const { data: employees } = useCollection<any>('employees');
   const { data: leaveTypes } = useCollection<any>('leaveTypes');
+  const { online } = useOfflineSync();
+
+  const [pendingLeaveRequests, setPendingLeaveRequests] = useState<any[]>([]);
+
+  // Show requests saved on this device until they reach Firestore.
+  useEffect(() => {
+    const sync = () => {
+      setPendingLeaveRequests(
+        getQueuedMutations('leaveRequests')
+          .filter((mutation) => mutation.operation === 'create')
+          .map((mutation) => ({
+            ...mutation.data,
+            id: `offline-${mutation.id}`,
+            offlinePending: true,
+          }))
+      );
+    };
+    sync();
+    return subscribeMutationQueue(sync);
+  }, []);
+
+  const allLeaveRequests = useMemo(
+    () => [...pendingLeaveRequests, ...(leaveRequests || [])],
+    [pendingLeaveRequests, leaveRequests]
+  );
   
   const [searchTerm, setSearchTerm] = useState("");
   const [filterDateRange, setFilterDateRange] = useState<DateRange | undefined>();
@@ -422,7 +462,36 @@ export default function LeaveRequestPage() {
       reason: newRequestData.reason,
       status: 'Pending'
     };
-    await addDocument('leaveRequests', newRequest);
+    const queueOffline = () => {
+      queueMutation({
+        operation: 'create',
+        collection: 'leaveRequests',
+        data: newRequest,
+        label: `Leave request · ${selectedEmployee.name}`,
+        summary: [
+          { label: 'Leave type', value: leaveType.name },
+          { label: 'Dates', value: `${newRequest.startDate} → ${newRequest.endDate}` },
+        ],
+      });
+      setIsCreateDialogOpen(false);
+      toast({
+        title: 'Saved offline',
+        description: 'This leave request is stored on this device and will be submitted automatically when the connection returns.',
+      });
+    };
+
+    if (!navigator.onLine) {
+      queueOffline();
+      return;
+    }
+
+    try {
+      await addDocument('leaveRequests', newRequest);
+    } catch (error) {
+      console.error('Unable to submit the leave request, holding it on this device.', error);
+      queueOffline();
+      return;
+    }
     
     addNotification({
         user: selectedEmployee.name,
@@ -463,7 +532,7 @@ export default function LeaveRequestPage() {
   }
 
   const filteredLeaveRequests = useMemo(() => {
-    return (leaveRequests || []).filter((request: any) => {
+    return allLeaveRequests.filter((request: any) => {
       const searchMatch = searchTerm
         ? request.employeeName.toLowerCase().includes(searchTerm.toLowerCase())
         : true;
@@ -486,14 +555,14 @@ export default function LeaveRequestPage() {
       }
       return searchMatch && dateMatch && statusMatch;
     });
-  }, [leaveRequests, searchTerm, filterDateRange, activeTab]);
+  }, [allLeaveRequests, searchTerm, filterDateRange, activeTab]);
 
   const kpiData = useMemo(() => ({
-    pending: { title: "Pending Requests", value: (leaveRequests || []).filter(r => r.status === 'Pending').length, icon: ClipboardList, description: "Leave requests awaiting approval." },
-    approved: { title: "Approved Requests", value: (leaveRequests || []).filter(r => r.status === 'Approved').length, icon: CheckCircle, description: "Leave requests that have been approved." },
-    denied: { title: "Denied Requests", value: (leaveRequests || []).filter(r => r.status === 'Denied').length, icon: XCircle, description: "Leave requests that have been denied." },
-    total: { title: "Total Requests", value: (leaveRequests || []).length, icon: ClipboardList, description: "Total number of all leave requests." },
-  }), [leaveRequests]);
+    pending: { title: "Pending Requests", value: allLeaveRequests.filter(r => r.status === 'Pending').length, icon: ClipboardList, description: "Leave requests awaiting approval." },
+    approved: { title: "Approved Requests", value: allLeaveRequests.filter(r => r.status === 'Approved').length, icon: CheckCircle, description: "Leave requests that have been approved." },
+    denied: { title: "Denied Requests", value: allLeaveRequests.filter(r => r.status === 'Denied').length, icon: XCircle, description: "Leave requests that have been denied." },
+    total: { title: "Total Requests", value: allLeaveRequests.length, icon: ClipboardList, description: "Total number of all leave requests." },
+  }), [allLeaveRequests]);
 
   const renderRequestsView = () => (
     <RequestsView
@@ -516,7 +585,7 @@ export default function LeaveRequestPage() {
          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
               {Object.values(kpiData).map(kpi => (
                   <Card key={kpi.title}>
-                      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                           <CardTitle className="text-sm font-medium flex items-center gap-1.5">
                               {kpi.title}
                               <Tooltip>
@@ -550,7 +619,7 @@ export default function LeaveRequestPage() {
           <TabsContent value="approved">{renderRequestsView()}</TabsContent>
           <TabsContent value="pending">{renderRequestsView()}</TabsContent>
           <TabsContent value="denied">{renderRequestsView()}</TabsContent>
-          <TabsContent value="report"><LeaveReportTab leaveRequests={leaveRequests || []} /></TabsContent>
+          <TabsContent value="report"><LeaveReportTab leaveRequests={allLeaveRequests} /></TabsContent>
         </Tabs>
         
         {/* Edit Request Dialog */}
@@ -615,7 +684,7 @@ export default function LeaveRequestPage() {
                 </div>
                 
                 {selectedRequest && editFormData.leaveTypeId && editFormData.dateRange?.from && (
-                  <div className={cn("text-sm p-3 rounded-md", editHasSufficientBalance ? "bg-blue-50 text-blue-800" : "bg-red-50 text-red-800")}>
+                  <div className={cn("text-sm p-3 rounded-md", editHasSufficientBalance ? "bg-info/10 text-info" : "bg-red-50 text-red-800")}>
                     <p>Requested: <span className="font-semibold">{editRequestedDays} day(s)</span></p>
                     <p>Remaining Balance: <span className="font-semibold">{editAvailableBalance} day(s)</span></p>
                     {!editHasSufficientBalance && <p className="font-bold mt-1">Not enough leave credits.</p>}
@@ -706,7 +775,7 @@ export default function LeaveRequestPage() {
                     </Popover>
                 </div>
                 {newRequestData.leaveTypeId && newRequestData.dateRange?.from && (
-                  <div className={cn("text-sm p-3 rounded-md", hasSufficientBalance ? "bg-blue-50 text-blue-800" : "bg-red-50 text-red-800")}>
+                  <div className={cn("text-sm p-3 rounded-md", hasSufficientBalance ? "bg-info/10 text-info" : "bg-red-50 text-red-800")}>
                     <p>Requested: <span className="font-semibold">{requestedDays} day(s)</span></p>
                     <p>Remaining Balance: <span className="font-semibold">{availableBalance} day(s)</span></p>
                     {!hasSufficientBalance && <p className="font-bold mt-1">Not enough leave credits.</p>}
@@ -719,8 +788,9 @@ export default function LeaveRequestPage() {
               </div>
             </div>
             <DialogFooter className="pt-4 border-t">
-              <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>Cancel</Button>
-              <Button onClick={handleCreateRequest} disabled={!hasSufficientBalance || requestedDays <= 0}>Submit Request</Button>
+              <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>Cancel</Button>              <Button onClick={handleCreateRequest} disabled={!hasSufficientBalance || requestedDays <= 0}>
+                {online ? 'Submit Request' : 'Save Offline'}
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

@@ -51,7 +51,7 @@ import type { JournalSplit } from '@/lib/journalData';
 import type { Account } from '@/lib/chartOfAccountsData';
 
 const getStatusBadgeVariant = (status: string) => {
-  return status === 'Complete' ? "bg-green-100 text-green-800" : "bg-blue-100 text-blue-800";
+  return status === 'Complete' ? "bg-green-100 text-green-800" : "bg-info/10 text-info";
 };
 
 type GRNFormData = Partial<Omit<GoodsReceipt, 'vendorName'>> & { po?: PurchaseOrder };

@@ -2,9 +2,17 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================
+   YAMASHITA ERP — GLOBAL DESIGN TOKENS
+   Brand: deep sapphire blue · emerald accent · cool neutral canvas
+   ============================================================ */
+
 @layer base {
   :root {
-    --background: 218 67% 98%;
+    color-scheme: light;
+    --radius: 0.75rem;
+
+    --background: 220 33% 97.5%;
     --foreground: 222 47% 11%;
 
     --card: 0 0% 100%;
@@ -13,78 +21,114 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 217 89% 35%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 221 83% 33%;
+    --primary-foreground: 210 40% 99%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222 47% 11%;
+    --secondary: 220 22% 96%;
+    --secondary-foreground: 222 40% 18%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 220 22% 95.5%;
+    --muted-foreground: 220 12% 46%;
 
-    --accent: 122 49% 34%;
-    --accent-foreground: 210 40% 98%;
+    --accent: 164 74% 31%;
+    --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 217 89% 35%;
+    --success: 160 84% 32%;
+    --success-foreground: 0 0% 100%;
 
-    --chart-1: 217 89% 35%;
-    --chart-2: 122 49% 34%;
-    --chart-3: 197 37% 24%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 67%;
+    --warning: 32 95% 44%;
+    --warning-foreground: 0 0% 100%;
 
-    --sidebar-background: 221 76% 35%;
-    /* Main blue background */
-    --sidebar-foreground: 210 40% 98%;
-    /* White text */
-    --sidebar-primary: 210 40% 98%;
-    /* White text/icons */
-    --sidebar-primary-foreground: 221 76% 35%;
-    /* Blue text on active bg */
-    --sidebar-accent: 221 76% 45%;
-    /* Lighter blue for active/hover */
-    --sidebar-accent-foreground: 210 40% 98%;
-    /* White text on active/hover */
-    --sidebar-border: 221 76% 45%;
-    --sidebar-ring: 210 40% 98%;
+    --info: 199 89% 40%;
+    --info-foreground: 0 0% 100%;
+
+    --surface: 0 0% 100%;
+    --surface-muted: 220 33% 98.5%;
+
+    --border: 220 18% 89.5%;
+    --input: 220 18% 87%;
+    --ring: 221 83% 45%;
+
+    --chart-1: 221 83% 45%;
+    --chart-2: 164 74% 34%;
+    --chart-3: 199 89% 44%;
+    --chart-4: 32 95% 55%;
+    --chart-5: 340 75% 55%;
+
+    /* The application shell keeps a dark, branded rail in both themes */
+    --sidebar-background: 223 47% 11%;
+    --sidebar-foreground: 215 25% 82%;
+    --sidebar-primary: 0 0% 100%;
+    --sidebar-primary-foreground: 223 47% 11%;
+    --sidebar-accent: 221 60% 23%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 221 35% 21%;
+    --sidebar-ring: 199 89% 62%;
 
     --print-color: hsl(var(--primary));
   }
 
   .dark {
-    --background: 222 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 122 49% 45%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 217.2 91.2% 59.8%;
+    color-scheme: dark;
+    --radius: 0.75rem;
 
-    --sidebar-background: 222 84% 4.9%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 217.2 91.2% 59.8%;
-    --sidebar-primary-foreground: 222.2 47.4% 11.2%;
-    --sidebar-accent: 217.2 32.6% 17.5%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217.2 32.6% 17.5%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --background: 223 44% 7%;
+    --foreground: 210 40% 96%;
+
+    --card: 223 40% 10.5%;
+    --card-foreground: 210 40% 96%;
+
+    --popover: 223 42% 11.5%;
+    --popover-foreground: 210 40% 96%;
+
+    --primary: 213 94% 64%;
+    --primary-foreground: 223 47% 8%;
+
+    --secondary: 221 32% 16%;
+    --secondary-foreground: 210 40% 96%;
+
+    --muted: 221 32% 15%;
+    --muted-foreground: 217 16% 66%;
+
+    --accent: 164 62% 44%;
+    --accent-foreground: 223 47% 8%;
+
+    --destructive: 0 72% 56%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 160 70% 45%;
+    --success-foreground: 223 47% 8%;
+
+    --warning: 38 92% 58%;
+    --warning-foreground: 223 47% 8%;
+
+    --info: 199 89% 58%;
+    --info-foreground: 223 47% 8%;
+
+    --surface: 223 40% 10.5%;
+    --surface-muted: 223 38% 12.5%;
+
+    --border: 221 28% 19%;
+    --input: 221 28% 22%;
+    --ring: 213 94% 64%;
+
+    --chart-1: 213 94% 64%;
+    --chart-2: 164 62% 48%;
+    --chart-3: 199 89% 60%;
+    --chart-4: 38 92% 60%;
+    --chart-5: 340 82% 66%;
+
+    --sidebar-background: 224 50% 7%;
+    --sidebar-foreground: 215 25% 78%;
+    --sidebar-primary: 0 0% 100%;
+    --sidebar-primary-foreground: 224 50% 7%;
+    --sidebar-accent: 221 50% 17%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 221 32% 17%;
+    --sidebar-ring: 199 89% 62%;
 
     --print-color: hsl(var(--primary));
   }
@@ -95,64 +139,72 @@
     @apply border-border;
   }
 
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
-    @apply bg-background text-foreground font-semibold;
+    @apply bg-background text-foreground font-normal antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply tracking-tight;
+  }
+
+  ::selection {
+    background-color: hsl(var(--primary) / 0.18);
   }
 }
 
-/* Custom Scrollbar Styling - System Branding */
-/* WebKit browsers (Chrome, Safari, Edge) */
+/* Slim, unobtrusive scrollbars that match the brand surface */
 ::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
-  background: hsl(210, 40%, 96%);
-  border-radius: 10px;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: hsl(217, 89%, 35%);
-  border-radius: 10px;
-  border: 2px solid hsl(210, 40%, 96%);
+  background: hsl(220 14% 78%);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
   transition: background-color 0.2s ease-in-out;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(217, 89%, 30%);
+  background: hsl(221 30% 62%);
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:active {
-  background: hsl(217, 89%, 25%);
+  background: hsl(var(--primary) / 0.7);
+  background-clip: content-box;
 }
 
-/* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: hsl(217, 89%, 35%) hsl(210, 40%, 96%);
-}
-
-/* Dark mode scrollbar */
-.dark ::-webkit-scrollbar-track {
-  background: hsl(217, 32%, 17%);
+  scrollbar-color: hsl(220 14% 78%) transparent;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: hsl(217, 91%, 60%);
-  border-color: hsl(217, 32%, 17%);
+  background: hsl(221 22% 34%);
+  background-clip: content-box;
 }
 
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: hsl(217, 91%, 65%);
-}
-
-.dark ::-webkit-scrollbar-thumb:active {
-  background: hsl(217, 91%, 70%);
+  background: hsl(221 25% 46%);
+  background-clip: content-box;
 }
 
 .dark * {
-  scrollbar-color: hsl(217, 91%, 60%) hsl(217, 32%, 17%);
+  scrollbar-color: hsl(221 22% 34%) transparent;
 }
 
 @layer utilities {
@@ -205,19 +257,19 @@
   }
 
   .text-navy {
-    color: #0d47a1;
+    color: hsl(var(--primary));
   }
 
   .bg-navy {
-    background-color: #0d47a1;
+    background-color: hsl(var(--primary));
   }
 
   .text-orange-highlight {
-    color: #ff9800;
+    color: hsl(var(--warning));
   }
 
   .border-orange-highlight {
-    border-color: #ff9800;
+    border-color: hsl(var(--warning));
   }
 
   /* Real-time update animations */
@@ -451,13 +503,32 @@
 /* Touch device optimizations */
 @media (hover: none) and (pointer: coarse) {
 
-  /* Increase touch targets for mobile */
+  /* Keep touch targets comfortable without turning inline links and table
+     links into 44px blocks that break narrow layouts. */
   button,
-  a,
-  input,
-  select {
+  [role="button"],
+  [data-sidebar="menu-button"],
+  [data-sidebar="menu-sub-button"],
+  [role="menuitem"] {
+    touch-action: manipulation;
+  }
+
+  [data-sidebar="menu-button"],
+  [data-sidebar="menu-sub-button"],
+  [role="menuitem"] {
     min-height: 44px;
-    min-width: 44px;
+  }
+
+  a {
+    min-height: 0;
+    min-width: 0;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-height: 44px;
+    min-width: 0;
   }
 }
 
@@ -551,7 +622,8 @@
   /* Ensure currency values are visible */
   .font-mono,
   .text-right {
-    font-family: 'Courier New', monospace !important;
+    font-family: var(--font-body), sans-serif !important;
+    font-variant-numeric: tabular-nums;
   }
 
   /* Remove interactive elements styling */
@@ -784,7 +856,397 @@ html {
 }
 
 /* Active and focus premium animations */
-input:focus, select:focus, textarea:focus {
-  transform: scale(1.002);
-  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.15) !important;
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.12);
+}
+
+/* ==========================================================================
+   BRAND SURFACES, SHELL AND SHARED PRESENTATION UTILITIES
+   ========================================================================== */
+
+@layer components {
+  /* Branded navigation rail: deep navy with a sapphire glow in any theme */
+  [data-sidebar="sidebar"] {
+    background-color: hsl(var(--sidebar-background));
+    background-image:
+      radial-gradient(120% 70% at 0% 0%, hsl(221 90% 40% / 0.45) 0%, transparent 58%),
+      radial-gradient(90% 55% at 100% 100%, hsl(199 89% 45% / 0.16) 0%, transparent 62%),
+      linear-gradient(180deg, hsl(var(--sidebar-background)) 0%, hsl(224 52% 8%) 100%);
+    background-attachment: local;
+  }
+
+  .app-canvas {
+    background-image: radial-gradient(70% 50% at 50% 0%, hsl(var(--primary) / 0.06) 0%, transparent 70%);
+    background-repeat: no-repeat;
+  }
+
+  /*
+   * Kiosk mode: the page-transition wrapper animates transform/filter, which
+   * makes it the containing block for `position: fixed` children. Neutralise
+   * those properties while the attendance terminal is open so its full-screen
+   * layout can cover the whole viewport instead of the content column.
+   */
+  body.ymp-kiosk [data-page-transition] {
+    transform: none !important;
+    filter: none !important;
+    will-change: auto !important;
+  }
+
+  /* Cards that start with content (no header) keep a proper top inset. */
+  [data-card-content]:first-child:not(.p-0):not(.pt-0):not(.py-0) {
+    padding-top: 1rem !important;
+  }
+
+  @media (min-width: 640px) {
+    [data-card-content]:first-child:not(.p-0):not(.pt-0):not(.py-0) {
+      padding-top: 1.25rem !important;
+    }
+  }
+
+  /* Prevent KPI/action clusters from colliding on narrow viewports. */
+  [data-card-header] {
+    min-width: 0;
+  }
+
+  @media (max-width: 480px) {
+    [data-card-header] {
+      flex-wrap: wrap;
+      row-gap: 0.5rem;
+    }
+  }
+
+  .surface-panel {
+    @apply rounded-2xl border border-border/70 bg-card shadow-card;
+  }
+
+  .surface-panel-interactive {
+    @apply rounded-2xl border border-border/70 bg-card shadow-card transition-all duration-300;
+    @apply hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-elevated;
+  }
+
+  .brand-eyebrow {
+    @apply text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground;
+  }
+
+  .page-title {
+    @apply text-2xl font-semibold tracking-tight text-foreground md:text-[28px];
+  }
+
+  .page-subtitle {
+    @apply text-sm text-muted-foreground;
+  }
+
+  .section-title {
+    @apply text-sm font-semibold tracking-tight text-foreground;
+  }
+
+  .data-value {
+    @apply font-semibold tabular-nums tracking-tight;
+  }
+
+  .icon-tile {
+    @apply grid place-items-center rounded-xl bg-primary/10 text-primary ring-1 ring-inset ring-primary/15;
+  }
+
+  .divider-soft {
+    @apply h-px w-full bg-gradient-to-r from-transparent via-border to-transparent;
+  }
+
+  .badge-dot {
+    @apply inline-block h-1.5 w-1.5 rounded-full bg-current;
+  }
+
+  /* Subtle grid used behind hero and auth surfaces */
+  .brand-grid {
+    background-image:
+      linear-gradient(to right, rgb(255 255 255 / 0.06) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 255 255 / 0.06) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, black 30%, transparent 78%);
+  }
+
+  .shimmer-line {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shimmer-line::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background-image: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.18), transparent);
+    animation: shimmer-sweep 1.8s infinite;
+  }
+
+  /* Consistent, accessible focus treatment across custom interactive elements */
+  .focus-ring {
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+  }
+}
+
+@keyframes shimmer-sweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* ============================================================
+   PRINT — LIGHT TOKENS
+   Paper output always uses the light brand palette, even when
+   the app is in dark mode, so printed documents stay legible.
+   ============================================================ */
+@media print {
+  :root,
+  .dark {
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 221 83% 33%;
+    --primary-foreground: 210 40% 99%;
+    --secondary: 220 22% 96%;
+    --secondary-foreground: 222 40% 18%;
+    --muted: 220 22% 96%;
+    --muted-foreground: 220 12% 40%;
+    --accent: 164 74% 31%;
+    --accent-foreground: 0 0% 100%;
+    --success: 160 84% 28%;
+    --warning: 32 95% 38%;
+    --info: 199 89% 34%;
+    --destructive: 0 72% 45%;
+    --border: 220 18% 80%;
+    --input: 220 18% 80%;
+    --ring: 221 83% 45%;
+    --surface: 0 0% 100%;
+    --surface-muted: 0 0% 100%;
+    --sidebar-background: 223 47% 11%;
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  .printable-area,
+  .printable-area * {
+    color: #111827;
+    text-shadow: none !important;
+    box-shadow: none !important;
+  }
+
+  .printable-area a {
+    color: #0b3a8c;
+    text-decoration: none;
+  }
+
+  .printable-area h1,
+  .printable-area h2,
+  .printable-area h3,
+  .printable-area .card-title {
+    color: #0b1f3a !important;
+  }
+
+  .printable-area table th {
+    background: #eef2f8 !important;
+    color: #0b1f3a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .printable-area .badge,
+  .printable-area [class*="bg-"] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+/* Full-screen attendance split, adjustable from the kiosk settings. The
+   variable is set on the split container; below lg the panes keep stacking. */
+@media (min-width: 1024px) {
+  .kiosk-split-left {
+    width: var(--kiosk-split, 40%) !important;
+    flex: none !important;
+  }
+  .kiosk-split-right {
+    width: calc(100% - var(--kiosk-split, 40%)) !important;
+    flex: none !important;
+  }
+}
+
+/* ============================================================
+   MOBILE LAYOUT HARDENING
+   Shared safety net for every route. Individual pages still own their
+   desktop composition; these rules keep the page and its overlays inside
+   the viewport on phones and small tablets.
+   ============================================================ */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html,
+body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+@supports not (overflow: clip) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+}
+
+body > div,
+#__next,
+[data-page-transition] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+video,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+[data-table-wrapper] {
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-table-wrapper] table {
+  min-width: 100%;
+}
+
+[data-radix-popper-content-wrapper] > * {
+  max-width: calc(100vw - 1rem);
+}
+
+@media screen and (max-width: 640px) {
+  .container {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  /* iOS zooms any focused control below 16px; keep form controls at 16px
+     without changing the visual hierarchy of the surrounding page. */
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  [data-card-header] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  [data-card-header] > * {
+    min-width: 0;
+  }
+
+  [data-card-footer] {
+    flex-wrap: wrap;
+  }
+
+  [data-card-footer] > button,
+  [data-card-footer] > a {
+    flex: 1 1 auto;
+  }
+
+  /* Keep overlays fully inside the viewport even when a page supplies its
+     own width/max-width utility. */
+  [role="dialog"] {
+    max-width: calc(100vw - 0.75rem) !important;
+    max-height: calc(100dvh - 0.75rem) !important;
+  }
+
+  [data-radix-popper-content-wrapper] > * {
+    max-width: calc(100vw - 0.75rem) !important;
+  }
+
+  .page-title {
+    font-size: 1.5rem;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+
+  .app-canvas h1 {
+    font-size: 1.5rem;
+    line-height: 1.2;
+  }
+
+  .page-subtitle {
+    line-height: 1.55;
+  }
+
+  h1,
+  h2,
+  h3 {
+    overflow-wrap: break-word;
+  }
+
+  main.app-canvas {
+    overflow-x: clip;
+  }
+}
+
+@media screen and (max-width: 480px) {
+  /* Forms and summary panels that deliberately use two or three equal
+     columns become readable single-column stacks on phone widths. */
+  .grid.grid-cols-2:not([role="tablist"]),
+  .grid.grid-cols-3:not([role="tablist"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-card-header],
+  [data-card-content] {
+    padding-left: 0.875rem;
+    padding-right: 0.875rem;
+  }
+}
+
+@media screen and (max-width: 400px) {
+  [data-card-header],
+  [data-card-content] {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .page-title {
+    font-size: 1.375rem;
+  }
 }

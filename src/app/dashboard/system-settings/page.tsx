@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,11 +10,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, Cpu } from 'lucide-react';
+import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, Cpu, WifiOff, CalendarClock, Download } from 'lucide-react';
 import { useCollection, setDocument, updateDocument } from '@/lib/firestore';
+import { generateAttendanceReport } from '@/lib/reports/attendance-report';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Textarea } from '@/components/ui/textarea';
 import { SentryTerminalTab } from '@/components/system-settings/sentry-terminal-tab';
+import { OfflineAttendanceQueue } from '@/components/system-settings/offline-attendance-queue';
+import { OfflineSyncLog } from '@/components/system-settings/offline-sync-log';
 
 const initialSettings = {
     id: 'main',
@@ -55,6 +59,14 @@ const initialSettings = {
     sentryAutoSync: true,
     sentrySyncInterval: 5,
     sentryTerminalLocation: 'Main Gate Terminal 01 (Biometric)',
+    // QR attendance kiosk defaults
+    kioskIdleSeconds: 60,
+    kioskSummarySeconds: 20,
+    // Nightly attendance report
+    attendanceReportEnabled: false,
+    attendanceReportTime: '22:00',
+    attendanceReportRecipients: '',
+    attendanceReportLastRun: '',
 };
 
 type Settings = typeof initialSettings;
@@ -93,6 +105,55 @@ export default function SystemSettingsPage() {
     const logoInputRef = useRef<HTMLInputElement>(null);
     const invoiceLogoInputRef = useRef<HTMLInputElement>(null);
     const loadingLogoInputRef = useRef<HTMLInputElement>(null);
+
+    // Nightly attendance report data + actions
+    const { data: reportEmployees } = useCollection<any>('employees');
+    const { data: reportAttendance } = useCollection<any>('dailyAttendance');
+    const { data: attendanceReports } = useCollection<any>('attendanceReports');
+    const [reportRunning, setReportRunning] = useState(false);
+
+    const recentReports = React.useMemo(
+        () => [...(attendanceReports || [])]
+            .sort((a, b) => String(b.id).localeCompare(String(a.id)))
+            .slice(0, 5),
+        [attendanceReports]
+    );
+
+    const handleRunReportNow = async () => {
+        setReportRunning(true);
+        try {
+            const { dateKey, summary, emailStatus } = await generateAttendanceReport({
+                employees: reportEmployees || [],
+                attendanceDocs: reportAttendance || [],
+                recipients: settings.attendanceReportRecipients,
+                source: 'manual',
+            });
+            await updateDocument('settings', 'main', { attendanceReportLastRun: dateKey });
+            toast({
+                title: 'Attendance report generated',
+                description: `${summary.present}/${summary.totalEmployees} checked in · ${emailStatus === 'sent' ? 'emailed to managers' : emailStatus === 'no-recipients' ? 'no recipients configured' : 'email delivery unavailable, report archived'}.`,
+            });
+        } catch (error) {
+            console.error('Attendance report generation failed', error);
+            toast({ variant: 'destructive', title: 'Report failed', description: 'Could not build the attendance report.' });
+        } finally {
+            setReportRunning(false);
+        }
+    };
+
+    const downloadReportCsv = (report: any) => {
+        if (!report?.csv) {
+            toast({ variant: 'destructive', title: 'No CSV stored', description: 'Re-run the report to regenerate its file.' });
+            return;
+        }
+        const blob = new Blob([`\uFEFF${report.csv}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `ymp-attendance-${report.dateKey || report.id}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+    };
 
     const handleInputChange = (field: keyof Settings | string, value: any) => {
         setSettings(prev => ({...prev, [field]: value}));
@@ -184,13 +245,16 @@ export default function SystemSettingsPage() {
                     <p className="text-muted-foreground">Manage ERP branding, hardware terminals, security, and operational parameters.</p>
                 </div>
                 <div className="flex gap-2">
+                    <Button variant="outline" asChild>
+                        <Link href="/dashboard/design-system"><Palette className="mr-2 h-4 w-4"/> Design System</Link>
+                    </Button>
                     <Button variant="outline" onClick={handleResetToDefault}><RefreshCw className="mr-2 h-4 w-4"/> Reset to Default</Button>
                     <Button onClick={handleSaveConfiguration}><Save className="mr-2 h-4 w-4"/> Save All Settings</Button>
                 </div>
             </div>
             
             <Tabs defaultValue="sentry" className="space-y-6">
-                <TabsList className="grid w-full grid-cols-2 md:grid-cols-4 lg:w-auto h-auto p-1 gap-1">
+                <TabsList className="grid w-full grid-cols-2 md:grid-cols-5 lg:w-auto h-auto p-1 gap-1">
                     <TabsTrigger value="branding" className="flex items-center gap-2 py-2.5">
                         <Palette className="h-4 w-4" /> Branding & Appearance
                     </TabsTrigger>
@@ -202,6 +266,9 @@ export default function SystemSettingsPage() {
                     </TabsTrigger>
                     <TabsTrigger value="security" className="flex items-center gap-2 py-2.5">
                         <Shield className="h-4 w-4" /> Security & Alerts
+                    </TabsTrigger>
+                    <TabsTrigger value="offline" className="flex items-center gap-2 py-2.5">
+                        <WifiOff className="h-4 w-4" /> Offline Sync
                     </TabsTrigger>
                 </TabsList>
 
@@ -357,6 +424,99 @@ export default function SystemSettingsPage() {
                     </Card>
 
                     <Card>
+                        <CardHeader><CardTitle className="flex items-center gap-2"><MonitorPlay className="h-5 w-5"/> Attendance Kiosk</CardTitle><CardDescription>Default idle behaviour for QR attendance terminals.</CardDescription></CardHeader>
+                        <CardContent className="grid gap-6 md:grid-cols-2 items-start">
+                            <div className="space-y-2">
+                                <Label htmlFor="kioskIdleSeconds">Screensaver delay (default)</Label>
+                                <Select value={String(settings.kioskIdleSeconds)} onValueChange={v => handleSelectChange('kioskIdleSeconds', Number(v))}>
+                                    <SelectTrigger id="kioskIdleSeconds"><SelectValue/></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="30">30 seconds</SelectItem>
+                                        <SelectItem value="60">1 minute</SelectItem>
+                                        <SelectItem value="120">2 minutes</SelectItem>
+                                        <SelectItem value="300">5 minutes</SelectItem>
+                                        <SelectItem value="600">10 minutes</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <p className="text-sm text-muted-foreground">Idle time before the kiosk shows the shift summary and clock screensaver. Saved with the rest of the configuration.</p>
+                            </div>
+                            <div className="space-y-2">
+                                <Label htmlFor="kioskSummarySeconds">Shift summary display (default)</Label>
+                                <Select value={String(settings.kioskSummarySeconds)} onValueChange={v => handleSelectChange('kioskSummarySeconds', Number(v))}>
+                                    <SelectTrigger id="kioskSummarySeconds"><SelectValue/></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="0">Off — go straight to the clock</SelectItem>
+                                        <SelectItem value="10">10 seconds</SelectItem>
+                                        <SelectItem value="20">20 seconds</SelectItem>
+                                        <SelectItem value="30">30 seconds</SelectItem>
+                                        <SelectItem value="45">45 seconds</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <p className="text-sm text-muted-foreground">How long the department shift summary stays up before the clock screensaver.</p>
+                            </div>
+                            <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
+                                <p className="font-medium text-foreground">Per-terminal override</p>
+                                <p className="mt-1">Open QR Attendance → Settings → <span className="font-medium text-foreground">Screensaver after</span> to pick a delay for that device only. A terminal override always wins over this default.</p>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader><CardTitle className="flex items-center gap-2"><CalendarClock className="h-5 w-5"/> Nightly Attendance Report</CardTitle><CardDescription>Email the shift summary and YMP Attendance roster to managers every night.</CardDescription></CardHeader>
+                        <CardContent className="space-y-4">
+                            <div className="flex items-center justify-between rounded-lg border p-4">
+                                <div className="space-y-0.5">
+                                    <Label className="text-base">Send nightly report</Label>
+                                    <p className="text-sm text-muted-foreground">Archives the same summary the kiosk shows, with the full roster CSV.</p>
+                                </div>
+                                <Switch checked={settings.attendanceReportEnabled} onCheckedChange={c => handleSwitchChange('attendanceReportEnabled', c)} />
+                            </div>
+                            <div className="grid gap-4 md:grid-cols-2">
+                                <div className="space-y-2">
+                                    <Label htmlFor="attendanceReportTime">Send time</Label>
+                                    <Input id="attendanceReportTime" type="time" value={settings.attendanceReportTime} onChange={e => handleInputChange('attendanceReportTime', e.target.value)} />
+                                    <p className="text-xs text-muted-foreground">Cloud Scheduler checks every 15 minutes and sends one report per day at this Asia/Manila time.</p>
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="attendanceReportRecipients">Manager recipients</Label>
+                                    <Input id="attendanceReportRecipients" value={settings.attendanceReportRecipients} onChange={e => handleInputChange('attendanceReportRecipients', e.target.value)} placeholder="hr@company.ph, plant@company.ph" />
+                                    <p className="text-xs text-muted-foreground">Comma separated. Email uses the deployed <code>sendEmail</code> function; without it the report is still archived below.</p>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Button variant="outline" onClick={handleRunReportNow} disabled={reportRunning}>
+                                    <RefreshCw className={`mr-2 h-4 w-4 ${reportRunning ? 'animate-spin' : ''}`} />
+                                    {reportRunning ? 'Building report…' : 'Run report now'}
+                                </Button>
+                                {settings.attendanceReportLastRun && <span className="text-xs text-muted-foreground">Last run: {settings.attendanceReportLastRun}</span>}
+                            </div>
+                            <div className="space-y-2">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Recent reports</p>
+                                {recentReports.length === 0 ? (
+                                    <p className="text-sm text-muted-foreground">No attendance reports archived yet.</p>
+                                ) : (
+                                    <div className="divide-y rounded-lg border">
+                                        {recentReports.map((report: any) => (
+                                            <div key={report.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                                                <div className="min-w-0">
+                                                    <p className="font-medium">{report.dateKey || report.id}</p>
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {report.present ?? 0}/{report.totalEmployees ?? 0} present · {report.late ?? 0} late · {report.absent ?? 0} absent
+                                                        {report.emailStatus === 'sent' ? ' · emailed' : report.emailStatus === 'unavailable' ? ' · email unavailable' : ''}
+                                                    </p>
+                                                </div>
+                                                <Button size="sm" variant="outline" onClick={() => downloadReportCsv(report)}>
+                                                    <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
+                                                </Button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
                         <CardHeader><CardTitle className="flex items-center gap-2"><Database className="h-5 w-5"/> Database Settings</CardTitle><CardDescription>Configure database backup and maintenance</CardDescription></CardHeader>
                         <CardContent className="space-y-6">
                             <div className="grid gap-6 md:grid-cols-2">
@@ -397,6 +557,12 @@ export default function SystemSettingsPage() {
                             <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">System Alerts</Label><p className="text-sm text-muted-foreground">Show critical system alerts</p></div><Switch checked={settings.systemAlerts} onCheckedChange={c => handleSwitchChange('systemAlerts', c)} /></div>
                         </CardContent>
                     </Card>
+                </TabsContent>
+
+                {/* OFFLINE ATTENDANCE SYNC TAB */}
+                <TabsContent value="offline" className="space-y-6">
+                    <OfflineAttendanceQueue />
+                    <OfflineSyncLog />
                 </TabsContent>
             </Tabs>
         </div>

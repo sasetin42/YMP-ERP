@@ -38,7 +38,7 @@ interface LedgerRow {
 
 function LedgerSummaryContent() {
     const searchParams = useSearchParams();
-    const accountIdFromUrl = searchParams.get('accountId');
+    const accountIdFromUrl = searchParams ? searchParams.get('accountId') : null;
 
     const { data: accounts, loading: loadingAccounts } = useCollection<Account>('accounts');
     const { data: journalEntries, loading: loadingEntries } = useCollection<JournalEntry>('journalEntries');

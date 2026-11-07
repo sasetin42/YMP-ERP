@@ -391,40 +391,45 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
       "h-full flex flex-col overflow-hidden transition-all duration-500",
       isFullScreen
         ? "bg-black border-none shadow-none rounded-none"
-        : "bg-[#07080a] border-slate-800 shadow-inner rounded-2xl"
+        : "rounded-2xl border-border/70 bg-card shadow-card"
     )}>
       {!isFullScreen && (
-        <CardHeader className="pb-4 border-b border-white/5 bg-white/5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="relative h-12 w-12 overflow-hidden rounded-2xl shadow-inner bg-white/10 p-2 ring-1 ring-white/10">
+        <CardHeader className="border-b border-border/70 bg-muted/30 px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-xl bg-card ring-1 ring-border/70">
                 <Image src="/ymp_logo_blue.png" alt="YMP Logo" fill className="object-contain p-1.5" />
               </div>
-              <div>
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold leading-none text-foreground">QR Scanner</p>
+                <p className="mt-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                  <span className={cn('h-1.5 w-1.5 rounded-full', isScannerActive ? 'bg-success' : 'bg-muted-foreground/40')} />
+                  {isScannerActive ? 'Camera live' : 'Camera paused'}
+                </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {videoDevices.length > 1 && (
                 <Select onValueChange={setSelectedDeviceId} value={selectedDeviceId}>
-                  <SelectTrigger className="w-[180px] h-9 text-[11px] bg-white/5 backdrop-blur-md border-white/10 rounded-xl font-bold text-white/70">
+                  <SelectTrigger className="h-8 w-[130px] rounded-lg border-border/70 bg-card text-[11px] font-semibold text-foreground sm:w-[150px]">
                     <SelectValue placeholder="Select camera" />
                   </SelectTrigger>
-                  <SelectContent className="rounded-xl border-white/10 backdrop-blur-3xl bg-black/80 text-white">
+                  <SelectContent className="rounded-xl">
                     {videoDevices.map(device => (
-                      <SelectItem key={device.deviceId} value={device.deviceId} className="text-[11px] font-bold">
+                      <SelectItem key={device.deviceId} value={device.deviceId} className="text-[11px] font-semibold">
                         {device.label || `Camera ${device.deviceId.substring(0, 5)}`}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               )}
-              <Button 
-                size="icon" 
-                variant="outline" 
+              <Button
+                size="icon"
+                variant="outline"
                 onClick={() => setIsScannerActive(!isScannerActive)}
-                className="h-9 w-9 border-white/10 bg-white/5 text-white/70 rounded-xl hover:bg-white/10 transition-all duration-300"
+                className="h-8 w-8 rounded-lg"
               >
-                {isScannerActive ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+                {isScannerActive ? <VideoOff className="h-3.5 w-3.5" /> : <Video className="h-3.5 w-3.5" />}
               </Button>
             </div>
           </div>
@@ -454,6 +459,19 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
 
             <DigitalNoise />
 
+            {/* Idle hint */}
+            {isFullScreen && scanStatus === 'idle' && (
+              <div className="pointer-events-none absolute inset-x-0 top-5 z-20 flex justify-center">
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 backdrop-blur-md">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  </span>
+                  Ready to scan
+                </span>
+              </div>
+            )}
+
             {/* Clean Overlay (No CRT effects) */}
             {isFullScreen && (
               <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
@@ -482,7 +500,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                 scanStatus === 'idle' && "border-white/30 bg-white/[0.02] shadow-[inset_0_0_100px_rgba(255,255,255,0.05)]",
                 scanStatus === 'success' && "border-emerald-400 bg-emerald-400/15 scale-95 shadow-[0_0_200px_rgba(16,185,129,0.5)]",
                 scanStatus === 'error' && "border-red-400 bg-red-400/15 scale-95 shadow-[0_0_200px_rgba(239,68,68,0.5)]",
-                scanStatus === 'detected' && "border-blue-400 bg-blue-400/15"
+                scanStatus === 'detected' && "border-info bg-info/15"
               )}>
                 {/* Glass Corner Brackets */}
                 <div className={cn(
@@ -540,7 +558,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                       scanStatus === 'success' 
                         ? "bg-emerald-500/10 border-emerald-400/30 shadow-emerald-500/20" 
                         : scanStatus === 'detected'
-                        ? "bg-blue-500/10 border-blue-400/30 shadow-blue-500/20"
+                        ? "bg-info/10 border-info/30 shadow-info/20"
                         : "bg-red-500/10 border-red-400/30 shadow-red-500/20"
                     )}
                   >
@@ -552,7 +570,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                         transition={{ repeat: Infinity, duration: 1.5, ease: "easeOut" }}
                         className={cn(
                           "absolute inset-0 rounded-full border-2",
-                          scanStatus === 'success' ? "border-emerald-500" : scanStatus === 'detected' ? "border-blue-500" : "border-red-500"
+                          scanStatus === 'success' ? "border-emerald-500" : scanStatus === 'detected' ? "border-info" : "border-red-500"
                         )}
                       />
                       
@@ -564,7 +582,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                         className={cn(
                           "relative z-10 p-6 rounded-full flex items-center justify-center min-w-[6rem] min-h-[6rem]",
                           scanStatus === 'success' ? "bg-emerald-500 shadow-[0_0_40px_rgba(16,185,129,0.5)]" : 
-                          scanStatus === 'detected' ? "bg-blue-500 shadow-[0_0_40px_rgba(59,130,246,0.5)]" : 
+                          scanStatus === 'detected' ? "bg-info/100 shadow-[0_0_40px_rgba(59,130,246,0.5)]" : 
                           "bg-red-500 shadow-[0_0_40px_rgba(239,68,68,0.5)]"
                         )}
                       >
@@ -581,7 +599,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                         <motion.div 
                           initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className="absolute -bottom-10 whitespace-nowrap text-blue-300 font-medium text-sm tracking-widest uppercase"
+                          className="absolute -bottom-10 whitespace-nowrap text-info/80 font-medium text-sm tracking-widest uppercase"
                         >
                           Scanning...
                         </motion.div>
@@ -593,72 +611,83 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
               </AnimatePresence>
             </div>
 
-            {/* PAUSE / RESUME Toggle */}
-            <div className="absolute bottom-10 right-10 z-20 flex flex-col gap-4">
-               <Button
+            {/* Camera controls dock */}
+            <div className="absolute bottom-5 right-5 z-30 flex items-center gap-1.5 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsScannerActive(!isScannerActive)}
+                className={cn(
+                  'h-9 gap-2 rounded-xl px-3 text-[11px] font-semibold transition-all duration-300',
+                  isScannerActive
+                    ? 'text-white/75 hover:bg-white/10 hover:text-white'
+                    : 'bg-primary text-primary-foreground shadow-lg shadow-primary/30 hover:bg-primary/90'
+                )}
+              >
+                {isScannerActive ? <VideoOff className="h-4 w-4" /> : <RefreshCw className="h-4 w-4" />}
+                {isScannerActive ? 'Pause' : 'Resume'}
+              </Button>
+
+              {hasCameraPermission && isScannerActive && torchSupported && (
+                <Button
                   size="icon"
                   variant="ghost"
+                  title={torchEnabled ? 'Turn flashlight off' : 'Turn flashlight on'}
                   className={cn(
-                    "rounded-[2rem] h-16 w-16 transition-all duration-500 border backdrop-blur-3xl shadow-2xl",
-                    isScannerActive 
-                      ? "bg-white/10 border-white/10 text-white hover:bg-white/20" 
-                      : "bg-primary border-primary/50 text-white scale-110 shadow-primary/30"
+                    'h-9 w-9 rounded-xl transition-all duration-300',
+                    torchEnabled
+                      ? 'bg-amber-400 text-slate-900 hover:bg-amber-300'
+                      : 'text-white/75 hover:bg-white/10 hover:text-white'
                   )}
-                  onClick={() => setIsScannerActive(!isScannerActive)}
+                  onClick={toggleTorch}
                 >
-                  {isScannerActive ? <VideoOff className="h-7 w-7" /> : <RefreshCw className="h-7 w-7 animate-spin-slow" />}
+                  {torchEnabled ? <Zap className="h-4 w-4 fill-current" /> : <ZapOff className="h-4 w-4" />}
                 </Button>
-
-                {hasCameraPermission && isScannerActive && torchSupported && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className={cn(
-                      "rounded-[2rem] h-16 w-16 transition-all duration-500 border backdrop-blur-3xl shadow-2xl",
-                      torchEnabled 
-                        ? "bg-amber-400 border-amber-300 text-slate-900 scale-110 shadow-amber-400/20" 
-                        : "bg-white/10 border-white/10 text-white hover:bg-white/20"
-                    )}
-                    onClick={toggleTorch}
-                  >
-                    {torchEnabled ? <Zap className="h-7 w-7 fill-current" /> : <ZapOff className="h-7 w-7" />}
-                  </Button>
-                )}
+              )}
             </div>
 
             {/* Permissions Screen */}
             {!hasCameraPermission && (
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="absolute inset-0 bg-[#050608]/98 flex flex-col items-center justify-center p-12 text-center backdrop-blur-3xl z-50"
+                className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-black/85 p-8 text-center backdrop-blur-xl"
               >
-                <div className="w-32 h-32 bg-red-500/10 rounded-full flex items-center justify-center mb-12 ring-1 ring-red-500/20 shadow-[0_0_80px_rgba(239,68,68,0.2)]">
-                  <CameraOff className="w-16 h-16 text-red-500" />
+                <div className="grid h-20 w-20 place-items-center rounded-3xl bg-red-500/10 ring-1 ring-red-500/25">
+                  <CameraOff className="h-9 w-9 text-red-400" />
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-white">Camera access required</p>
+                  <p className="mt-1 max-w-[260px] text-[12px] leading-relaxed text-white/50">
+                    Allow camera access to start scanning employee QR codes.
+                  </p>
                 </div>
                 <Button
-                  variant="default"
-                  size="icon"
-                  className="h-20 w-20 bg-primary hover:bg-primary/90 text-white rounded-full shadow-2xl shadow-primary/40 transition-all active:scale-95"
+                  className="h-10 gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary/90"
                   onClick={initCamera}
                 >
-                  <RefreshCw className="w-8 h-8" />
+                  <RefreshCw className="h-4 w-4" /> Enable camera
                 </Button>
               </motion.div>
             )}
 
             {/* Paused State Overlay */}
             {!isScannerActive && hasCameraPermission && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-white bg-slate-950/80 backdrop-blur-2xl z-40 transition-all duration-700">
-                <div className="w-32 h-32 rounded-full bg-white/5 flex items-center justify-center mb-12 ring-1 ring-white/10 shadow-2xl">
-                  <Scan className="h-16 w-16 text-white/40 animate-pulse" />
+              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-5 bg-black/80 p-8 text-center backdrop-blur-2xl transition-all duration-700">
+                <div className="grid h-20 w-20 place-items-center rounded-3xl bg-white/5 ring-1 ring-white/10">
+                  <Scan className="h-9 w-9 animate-pulse text-white/40" />
                 </div>
-                <Button 
-                  size="icon"
-                  className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/30 h-20 w-20 rounded-full transition-all"
+                <div>
+                  <p className="text-base font-semibold text-white">Scanner paused</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-white/50">
+                    Resume to keep the attendance terminal live.
+                  </p>
+                </div>
+                <Button
+                  className="h-10 gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary/90"
                   onClick={() => setIsScannerActive(true)}
                 >
-                  <RefreshCw className="h-8 w-8" />
+                  <RefreshCw className="h-4 w-4" /> Resume scanning
                 </Button>
               </div>
             )}
@@ -667,7 +696,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
 
         {/* Floating Zoom Controls - Kiosk Optimized */}
         {hasCameraPermission && isScannerActive && maxZoom > 1 && (
-          <div className="absolute bottom-12 left-12 w-full max-w-[360px] z-20 pr-24">
+          <div className="absolute bottom-5 left-5 z-20 hidden w-full max-w-[320px] sm:block">
             <div className="bg-black/60 backdrop-blur-3xl p-5 rounded-[2.5rem] border border-white/10 flex items-center gap-6 shadow-[0_40px_80px_rgba(0,0,0,0.4)]">
               <ZoomOut className="h-6 w-6 text-white/40" />
               <Slider

@@ -20,7 +20,7 @@ export interface Role {
 export interface Permission {
     id: string;
     label: string;
-    module: 'HRM' | 'QR Attendance' | 'Accounting' | 'Sales' | 'Inventory' | 'Procurement' | 'Manufacturing' | 'System' | 'General' | 'Fixed Assets' | 'Dashboard' | 'Calendar';
+    module: 'Dashboard' | 'HRM' | 'Payroll' | 'QR Attendance' | 'Employee Self-Service' | 'Accounting' | 'Sales' | 'Inventory' | 'Procurement' | 'Manufacturing' | 'Fixed Assets' | 'Calendar' | 'General' | 'Notifications' | 'Reports' | 'System';
 }
 
 export const allPermissions: Permission[] = [
@@ -106,6 +106,38 @@ export const allPermissions: Permission[] = [
     { id: 'accounting:tax:bir', label: 'View BIR Reports', module: 'Accounting' },
     { id: 'accounting:tax:alphalist', label: 'View Alphalist', module: 'Accounting' },
     { id: 'accounting:tax:verify', label: 'Verify Tax Calculations', module: 'Accounting' },
+    { id: 'tax:verify', label: 'Open Tax Verification Workspace', module: 'Accounting' },
+
+    // ============================================================================
+    // PAYROLL
+    // ============================================================================
+    { id: 'payroll:settings', label: 'Manage Payroll Settings', module: 'Payroll' },
+    { id: 'payroll:history', label: 'View Payroll History', module: 'Payroll' },
+    { id: 'payroll:13th-month', label: 'Run 13th Month Pay', module: 'Payroll' },
+    { id: 'payslip:print', label: 'Print Payslips', module: 'Payroll' },
+
+    // ============================================================================
+    // EMPLOYEE SELF-SERVICE
+    // ============================================================================
+    { id: 'profile:read:self', label: 'View Own Profile', module: 'Employee Self-Service' },
+    { id: 'profile:update:self', label: 'Update Own Contact Details', module: 'Employee Self-Service' },
+    { id: 'password:change:self', label: 'Change Own Password', module: 'Employee Self-Service' },
+    { id: 'payslip:read:self', label: 'View Own Payslips (Account)', module: 'Employee Self-Service' },
+    { id: 'loans:read:self', label: 'View Own Loans', module: 'Employee Self-Service' },
+    { id: 'documents:read:self', label: 'View Own Documents', module: 'Employee Self-Service' },
+
+    // ============================================================================
+    // NOTIFICATIONS
+    // ============================================================================
+    { id: 'notifications:read', label: 'Receive Notifications', module: 'Notifications' },
+    { id: 'notifications:manage', label: 'Manage Notification Rules', module: 'Notifications' },
+
+    // ============================================================================
+    // REPORTS
+    // ============================================================================
+    { id: 'reports:read', label: 'View Cross-Module Reports', module: 'Reports' },
+    { id: 'reports:export', label: 'Export Cross-Module Reports', module: 'Reports' },
+    { id: 'reports:attendance', label: 'Run Attendance Reports', module: 'Reports' },
 
     // ============================================================================
     // SALES
@@ -188,6 +220,8 @@ export const allPermissions: Permission[] = [
     // Production Reports
     { id: 'manufacturing:reports:read', label: 'View Production Reports', module: 'Manufacturing' },
     { id: 'manufacturing:reports:export', label: 'Export Production Reports', module: 'Manufacturing' },
+    { id: 'manufacturing:read', label: 'View Manufacturing Module', module: 'Manufacturing' },
+    { id: 'manufacturing:write', label: 'Manage Manufacturing Module', module: 'Manufacturing' },
 
     // ============================================================================
     // FIXED ASSETS
@@ -221,6 +255,106 @@ export const allPermissions: Permission[] = [
     { id: 'system:backup', label: 'Manage Backups', module: 'System' },
     { id: 'system:security', label: 'View Security Logs', module: 'System' },
     { id: 'system:audit', label: 'View Audit Logs', module: 'System' },
+];
+
+/** Password every newly provisioned employee account starts with. */
+export const DEFAULT_EMPLOYEE_PASSWORD = '123456';
+
+export interface PermissionModuleMeta {
+    id: Permission['module'];
+    label: string;
+    description: string;
+}
+
+/** Human-friendly metadata for every module in the permission catalog. */
+export const permissionModules: PermissionModuleMeta[] = [
+    { id: 'Dashboard', label: 'Dashboards', description: 'Main operations dashboard and the personal employee workspace.' },
+    { id: 'HRM', label: 'Human Resources', description: 'Employees, attendance, leave requests and HR setup.' },
+    { id: 'Payroll', label: 'Payroll & Payslips', description: 'Pay runs, payroll history, 13th month pay and payslip printing.' },
+    { id: 'QR Attendance', label: 'QR Attendance', description: 'Kiosk scanning, live attendance feed, QR codes and QR reports.' },
+    { id: 'Employee Self-Service', label: 'Employee Self-Service', description: 'What an employee can view and change on their own account.' },
+    { id: 'Accounting', label: 'Accounting', description: 'Chart of accounts, journals, financial reports and tax compliance.' },
+    { id: 'Sales', label: 'Sales & CRM', description: 'Customers, sales orders, invoicing, collections and sales reports.' },
+    { id: 'Inventory', label: 'Inventory', description: 'Products, categories, stock levels, movements and valuation.' },
+    { id: 'Procurement', label: 'Procurement', description: 'Suppliers, purchase requests, purchase orders and goods receipts.' },
+    { id: 'Manufacturing', label: 'Manufacturing', description: 'Bill of materials, work orders, production and quality control.' },
+    { id: 'Fixed Assets', label: 'Fixed Assets', description: 'Asset register, depreciation, transfers and maintenance.' },
+    { id: 'Calendar', label: 'Calendar', description: 'Company calendar and shared events.' },
+    { id: 'General', label: 'General Workspace', description: 'Announcements, documents and compliance reports.' },
+    { id: 'Notifications', label: 'Notifications', description: 'In-app notifications and notification rules.' },
+    { id: 'Reports', label: 'Reports', description: 'Cross-module reporting and exports.' },
+    { id: 'System', label: 'System Administration', description: 'System settings, users and roles, backups, security and audit logs.' },
+];
+
+export interface RoleTemplate {
+    id: string;
+    name: string;
+    description: string;
+    permissions: string[];
+}
+
+const selfServicePermissions = [
+    'dashboard:personal:read',
+    'profile:read:self',
+    'profile:update:self',
+    'password:change:self',
+    'payslip:read:self',
+    'loans:read:self',
+    'documents:read:self',
+    'attendance:read:self',
+    'leave:read:self',
+    'leave:write:self',
+    'leave:cancel:self',
+    'announcements:read',
+    'calendar:read',
+    'documents:read',
+    'notifications:read',
+];
+
+/** Starter roles that can be applied from the role editor. */
+export const roleTemplates: RoleTemplate[] = [
+    {
+        id: 'administrator',
+        name: 'Administrator',
+        description: 'Full access to every module, setting and self-service action.',
+        permissions: allPermissions.map((permission) => permission.id),
+    },
+    {
+        id: 'hr-manager',
+        name: 'HR Manager',
+        description: 'Runs HR and payroll: employee records, pay runs, attendance and leave approvals.',
+        permissions: [
+            'dashboard:main:read', 'employees:read', 'employees:write', 'employees:create', 'employees:delete',
+            'payroll:read', 'payroll:run', 'payroll:approve', 'payroll:history', 'payroll:settings',
+            'payroll:13th-month', 'payslip:read:all', 'payslip:print', 'payslip:download',
+            'attendance:read:all', 'attendance:manage', 'attendance:edit', 'attendance:export',
+            'leaves:read:all', 'leaves:manage', 'hrm:settings', 'hrm:salary:config', 'hrm:shifts:manage',
+            'hrm:holidays:manage', 'qr:view:livefeed', 'qr:view:history', 'qr:export:reports',
+            'reports:read', 'reports:export', 'reports:attendance', 'notifications:read',
+            'profile:read:self', 'password:change:self', 'payslip:read:self', 'attendance:read:self',
+            'leave:read:self', 'leave:write:self', 'leave:cancel:self', 'loans:read:self',
+        ],
+    },
+    {
+        id: 'supervisor',
+        name: 'Supervisor',
+        description: 'Monitors their team: attendance, leave visibility and operational reports.',
+        permissions: [
+            'dashboard:main:read', 'employees:read', 'attendance:read:all', 'attendance:manage',
+            'attendance:export', 'leaves:read:all', 'qr:scan:clockin', 'qr:scan:clockout',
+            'qr:view:livefeed', 'qr:view:history', 'qr:export:reports', 'qr:settings',
+            'reports:read', 'reports:attendance', 'notifications:read', 'announcements:read',
+            'calendar:read', 'documents:read',
+            'profile:read:self', 'password:change:self', 'payslip:read:self', 'attendance:read:self',
+            'leave:read:self', 'leave:write:self', 'leave:cancel:self', 'loans:read:self',
+        ],
+    },
+    {
+        id: 'employee',
+        name: 'Employee',
+        description: 'Self-service account: own profile, payslips, leave, attendance and loans.',
+        permissions: selfServicePermissions,
+    },
 ];
 
 export interface Holiday {

@@ -1,7 +1,9 @@
 
 'use client';
 
-import { useState, useMemo } from 'react';
+import { StatCard } from '@/components/stat-card';
+
+import { useState, useMemo, useEffect } from 'react';
 import {
   Table,
   TableBody,
@@ -30,7 +32,14 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { format } from 'date-fns';
 import { useToast } from '@/hooks/use-toast';
-import { useCollection } from '@/lib/firestore';
+import { addDocument, updateDocument, useCollection, writeBatchOperation } from '@/lib/firestore';
+import { useOfflineSync } from '@/hooks/use-offline-sync';
+import {
+  getQueuedMutations,
+  queueMutation,
+  subscribeMutationQueue,
+  type QueuedMutation,
+} from '@/lib/offline/mutation-queue';
 import type { InventoryItem, StockMovement } from '@/lib/data';
 import { cn } from '@/lib/utils';
 
@@ -39,7 +48,7 @@ const getStatusBadgeVariant = (type: string) => {
         case 'In': return 'bg-green-100 text-green-800 border-green-200';
         case 'Out': return 'bg-red-100 text-red-800 border-red-200';
         case 'Transfer': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-        case 'Adjustment': return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'Adjustment': return 'bg-info/10 text-info border-info/25';
         default: return 'outline';
     }
 };
@@ -65,18 +74,63 @@ export default function StockMovementsPage() {
     const [typeFilter, setTypeFilter] = useState('all');
 
     const { toast } = useToast();
+    const { online } = useOfflineSync();
+
+    const [pendingMovements, setPendingMovements] = useState<QueuedMutation[]>([]);
+    const [pendingQuantities, setPendingQuantities] = useState<Record<string, number>>({});
+
+    // Adjustments saved on this device: show the movement and its new stock level.
+    useEffect(() => {
+        const sync = () => {
+            const queued = getQueuedMutations();
+            setPendingMovements(
+                queued.filter(m => m.collection === 'stockMovements' && m.operation === 'create')
+            );
+            const quantities: Record<string, number> = {};
+            queued
+                .filter(m => m.collection === 'inventory' && m.operation === 'update' && m.docId)
+                .forEach(m => {
+                    const quantity = m.data?.quantity;
+                    if (typeof quantity === 'number') quantities[m.docId as string] = quantity;
+                });
+            setPendingQuantities(quantities);
+        };
+        sync();
+        return subscribeMutationQueue(sync);
+    }, []);
+
+    const stockInventory = useMemo(
+        () => (inventory || []).map(item =>
+            pendingQuantities[item.id as string] !== undefined
+                ? { ...item, quantity: pendingQuantities[item.id as string] }
+                : item
+        ),
+        [inventory, pendingQuantities]
+    );
 
     const enrichedMovements = useMemo(() => {
-        return (movements || []).map(mov => {
-            const product = (inventory || []).find(item => item.id === mov.itemId);
+        const synced = (movements || []).map(mov => {
+            const product = stockInventory.find(item => item.id === mov.itemId);
             return {
                 ...mov,
                 productName: product?.name || 'Unknown Product',
                 productCode: product?.code || 'N/A',
                 unitCost: product?.unitCost || 0,
             }
-        }).sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [movements, inventory]);
+        });
+        const pending = pendingMovements.map(m => {
+            const product = stockInventory.find(item => item.id === m.data.itemId);
+            return {
+                ...(m.data as any),
+                id: `offline-${m.id}`,
+                offlinePending: true,
+                productName: product?.name || 'Unknown Product',
+                productCode: product?.code || 'N/A',
+                unitCost: product?.unitCost || 0,
+            };
+        });
+        return [...pending, ...synced].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    }, [movements, stockInventory, pendingMovements]);
 
     const filteredMovements = useMemo(() => {
         return enrichedMovements.filter(mov => {
@@ -115,26 +169,89 @@ export default function StockMovementsPage() {
         setFormData(prev => ({...prev, [field]: value}));
     }
 
-    const handleSave = () => {
-        // Here you would add the logic to save the new movement to Firestore
-        // and also update the inventory quantity.
-        toast({ title: "Movement Recorded", description: "The new stock movement has been saved."});
-        setIsFormOpen(false);
+    const handleSave = async () => {
+        const product = stockInventory.find(item => item.id === formData.itemId);
+        if (!formData.itemId || !product) {
+            toast({ variant: 'destructive', title: 'Product Required', description: 'Select the product this movement applies to.' });
+            return;
+        }
+        if (typeof formData.quantity !== 'number' || Number.isNaN(formData.quantity) || formData.quantity === 0) {
+            toast({ variant: 'destructive', title: 'Quantity Required', description: 'Enter a non-zero quantity. Use a negative value to reduce stock.' });
+            return;
+        }
+
+        const type = (formData.type || 'Adjustment') as StockMovement['type'];
+        const quantity = formData.quantity;
+        const delta = type === 'Out' ? -Math.abs(quantity) : type === 'In' ? Math.abs(quantity) : quantity;
+        const nextQuantity = Math.max(0, (product.quantity || 0) + delta);
+
+        const movement = {
+            itemId: product.id as string,
+            type,
+            quantity,
+            date: formData.date || format(new Date(), 'yyyy-MM-dd'),
+            reference: formData.reference || `ADJ-${format(new Date(), 'yyyyMMdd-HHmm')}`,
+            notes: formData.notes || '',
+            warehouseName: formData.warehouseName,
+        };
+
+        const label = `${type} · ${product.name}`;
+        const summary = [
+            { label: 'Reference', value: movement.reference },
+            { label: 'Quantity', value: `${quantity > 0 ? '+' : ''}${quantity}` },
+            { label: 'New stock level', value: String(nextQuantity) },
+        ];
+
+        const saveOffline = () => {
+            queueMutation({ operation: 'create', collection: 'stockMovements', data: movement, label, summary });
+            queueMutation({
+                operation: 'update',
+                collection: 'inventory',
+                docId: product.id as string,
+                data: { quantity: nextQuantity },
+                label: `Stock level · ${product.name}`,
+                summary,
+            });
+            setIsFormOpen(false);
+            setFormData({});
+            toast({
+                title: 'Saved offline',
+                description: `${movement.reference} is stored on this device and will be recorded when the connection returns.`,
+            });
+        };
+
+        if (!navigator.onLine) {
+            saveOffline();
+            return;
+        }
+
+        try {
+            await writeBatchOperation(async (batch) => {
+                await addDocument('stockMovements', movement, batch);
+                await updateDocument('inventory', product.id as string, { quantity: nextQuantity }, batch);
+            });
+            toast({ title: "Movement Recorded", description: `${movement.reference} saved. ${product.name} is now ${nextQuantity} in stock.` });
+            setIsFormOpen(false);
+            setFormData({});
+        } catch (error) {
+            console.error('Unable to record the stock movement, holding it on this device.', error);
+            saveOffline();
+        }
     }
 
     return (
         <>
             <div className="space-y-6">
                 <div>
-                    <h1 className="text-3xl font-bold">Stock Movements</h1>
-                    <p className="text-muted-foreground">Track all inventory movements including receipts, issues, transfers, and adjustments</p>
+                    <h1 className="page-title">Stock Movements</h1>
+                    <p className="page-subtitle">Track all inventory movements including receipts, issues, transfers, and adjustments</p>
                 </div>
 
-                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Stock In</CardTitle><ArrowDown className="h-5 w-5 text-green-500" /></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.stockIn}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Stock Out</CardTitle><ArrowUp className="h-5 w-5 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.stockOut}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Transfers</CardTitle><ArrowRight className="h-5 w-5 text-yellow-500" /></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.transfers}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Adjustments</CardTitle><Filter className="h-5 w-5 text-blue-500" /></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.adjustments}</div></CardContent></Card>
+                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    <StatCard title="Stock In" value={<>{kpiData.stockIn}</>} icon={ArrowDown} color="text-success" />
+                    <StatCard title="Stock Out" value={<>{kpiData.stockOut}</>} icon={ArrowUp} color="text-destructive" />
+                    <StatCard title="Transfers" value={<>{kpiData.transfers}</>} icon={ArrowRight} color="text-warning" />
+                    <StatCard title="Adjustments" value={<>{kpiData.adjustments}</>} icon={Filter} color="text-info" />
                 </div>
                 
                 <Card>
@@ -206,6 +323,11 @@ export default function StockMovementsPage() {
                                                 <TypeIcon type={mov.type} />
                                                 {mov.type}
                                             </Badge>
+                                            {(mov as any).offlinePending && (
+                                                <Badge variant="warning" className="ml-1">
+                                                    Not synced
+                                                </Badge>
+                                            )}
                                         </TableCell>
                                         <TableCell className={cn(isNegative ? 'text-red-600' : 'text-green-600', 'font-semibold')}>
                                             {isNegative ? '' : '+'}{mov.quantity}
@@ -253,7 +375,7 @@ export default function StockMovementsPage() {
                             <Select value={formData.itemId} onValueChange={v => handleFormChange('itemId', v)}>
                                 <SelectTrigger id="itemId"><SelectValue placeholder="Select a product" /></SelectTrigger>
                                 <SelectContent>
-                                    {inventory.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+                                    {stockInventory.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
                                 </SelectContent>
                             </Select>
                         </div>
@@ -279,9 +401,16 @@ export default function StockMovementsPage() {
                             <Textarea id="notes" value={formData.notes || ''} onChange={e => handleFormChange('notes', e.target.value)} />
                         </div>
                     </div>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => setIsFormOpen(false)}>Cancel</Button>
-                        <Button onClick={handleSave}>Record Movement</Button>
+                    <DialogFooter className="flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        {!online && (
+                            <p className="text-left text-xs text-muted-foreground sm:order-first">
+                                No network — this adjustment will be saved on this device and synced automatically.
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <Button variant="outline" onClick={() => setIsFormOpen(false)}>Cancel</Button>
+                            <Button onClick={handleSave}>{online ? 'Record Movement' : 'Save Offline'}</Button>
+                        </div>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

@@ -2,6 +2,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import React, { useState, useMemo, useRef } from 'react';
 import {
   Table,
@@ -58,9 +60,9 @@ interface AssetCategory {
 const getStatusBadgeVariant = (status: string) => {
     switch(status) {
         case 'In Use': return 'bg-green-100 text-green-800 border-green-200';
-        case 'In Storage': return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'In Storage': return 'bg-info/10 text-info border-info/25';
         case 'Under Maintenance': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-        case 'Disposed': return 'bg-gray-100 text-gray-700 border-gray-200';
+        case 'Disposed': return 'bg-muted text-foreground/80 border-border';
         default: return 'outline';
     }
 }
@@ -200,25 +202,16 @@ export default function AssetRegisterPage() {
     return (
         <TooltipProvider>
             <div className="space-y-6">
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-3">
                     {Object.values(kpiData).map((kpi) => (
-                         <div key={kpi.title} className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                            <kpi.icon className="h-8 w-8 text-primary" />
-                            <div>
-                                <p className="text-muted-foreground text-sm font-medium flex items-center gap-1.5">
-                                    {kpi.title}
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" />
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                            <p>{kpi.description}</p>
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </p>
-                                <p className="text-2xl font-bold">{kpi.value}</p>
-                            </div>
-                        </div>
+                        <StatCard
+                            key={kpi.title}
+                            title={kpi.title}
+                            value={kpi.value}
+                            icon={kpi.icon}
+                            description={kpi.description}
+                            color="text-primary"
+                        />
                     ))}
                 </div>
                 <Card>

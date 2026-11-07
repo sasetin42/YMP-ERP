@@ -1,6 +1,6 @@
-
-
 'use client';
+
+import { StatCard } from '@/components/stat-card';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, PlusCircle, Trash2, Search, Edit, Package, AlertTriangle, Tag, Upload, Loader2, CheckCircle, FileText, TrendingUp, TrendingDown, DollarSign, ClipboardList, Warehouse, Milestone, CalendarClock } from "lucide-react";
+import { MoreHorizontal, PlusCircle, Trash2, Search, Edit, Package, AlertTriangle, Tag, Upload, Loader2, CheckCircle, FileText, TrendingUp, TrendingDown, DollarSign, ClipboardList, Warehouse, Milestone, CalendarClock, Banknote } from 'lucide-react';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -53,7 +53,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 
 const getStockStatusBadgeVariant = (status: 'Good' | 'Warning' | 'Out of Stock') => {
     switch (status) {
-        case 'Good': return 'bg-blue-100 text-blue-800 border-blue-200 hover:bg-blue-100';
+        case 'Good': return 'bg-info/10 text-info border-info/25 hover:bg-info/15';
         case 'Warning': return 'bg-yellow-100 text-yellow-800 border-yellow-200 hover:bg-yellow-100';
         case 'Out of Stock': return 'bg-red-100 text-red-800 border-red-200 hover:bg-red-100';
         default: return 'secondary';
@@ -270,26 +270,14 @@ export default function ProductsPage() {
     return (
         <>
             <div className="space-y-6">
-                <h1 className="text-3xl font-bold">Product Catalog</h1>
-                <p className="text-muted-foreground -mt-4">Manage your inventory items, pricing, and stock levels for efficient operations.</p>
+                <h1 className="page-title">Product Catalog</h1>
+                <p className="page-subtitle">Manage your inventory items, pricing, and stock levels for efficient operations.</p>
 
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                        <Package className="h-8 w-8 text-blue-500" />
-                        <div><p className="text-muted-foreground text-sm">Total Product Listing</p><p className="text-2xl font-bold">{kpiData.activeProducts}</p></div>
-                    </div>
-                    <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                        <Tag className="h-8 w-8 text-indigo-500" />
-                        <div><p className="text-muted-foreground text-sm">Categories</p><p className="text-2xl font-bold">{kpiData.totalCategories}</p></div>
-                    </div>
-                    <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                        <AlertTriangle className="h-8 w-8 text-yellow-500" />
-                        <div><p className="text-muted-foreground text-sm">Low Stock Items</p><p className="text-2xl font-bold">{kpiData.lowStockItems}</p></div>
-                    </div>
-                    <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                        <span className="text-3xl font-bold text-green-500">₱</span>
-                        <div><p className="text-muted-foreground text-sm">Total Inventory Value</p><p className="text-2xl font-bold text-green-600">{kpiData.totalValue.toLocaleString('en-US', { minimumFractionDigits: 0 })}</p></div>
-                    </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    <StatCard title="Total Product Listing" value={kpiData.activeProducts} icon={Package} description="Active products in the catalog." color="text-info" />
+                    <StatCard title="Categories" value={kpiData.totalCategories} icon={Tag} description="Product categories currently in use." color="text-primary" />
+                    <StatCard title="Low Stock Items" value={kpiData.lowStockItems} icon={AlertTriangle} description="Items at or below their reorder level." color="text-warning" />
+                    <StatCard title="Total Inventory Value" value={`₱${kpiData.totalValue.toLocaleString('en-US', { minimumFractionDigits: 0 })}`} icon={Banknote} description="Current stock valuation." color="text-success" />
                 </div>
 
                 <Card>
@@ -369,7 +357,7 @@ export default function ProductsPage() {
                                                 </div>
                                             </TableCell>
                                             <TableCell className="whitespace-nowrap">
-                                                <Badge variant={item.expiryTracking ? "default" : "secondary"} className={cn('font-semibold', item.expiryTracking ? 'bg-primary text-primary-foreground' : 'bg-gray-200 text-gray-800')}>
+                                                <Badge variant={item.expiryTracking ? "default" : "secondary"} className={cn('font-semibold', item.expiryTracking ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground/80')}>
                                                     {item.expiryTracking ? "Yes" : "No"}
                                                 </Badge>
                                             </TableCell>

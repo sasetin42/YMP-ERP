@@ -65,9 +65,9 @@ import { Toaster } from './ui/toaster';
 
 const getStatusBadgeVariant = (status: string) => {
   switch (status.toLowerCase()) {
-    case "pending": return "bg-orange-100 text-orange-800 border border-orange-200";
+    case "pending": return "bg-warning/10 text-warning border border-warning/25";
     case "confirmed": return "bg-yellow-100 text-yellow-800 border border-yellow-200";
-    case "shipped": return "bg-blue-100 text-blue-800 border border-blue-200";
+    case "shipped": return "bg-info/10 text-info border border-info/25";
     case "delivered": return "bg-green-100 text-green-800 border border-green-200";
     case "cancelled": return "bg-red-100 text-red-800 border border-red-200";
     default: return "secondary";
@@ -87,7 +87,7 @@ interface SalesOrderTabProps {
 }
 
 const RequiredLabel = ({ children, htmlFor }: { children: React.ReactNode, htmlFor?: string }) => (
-  <Label htmlFor={htmlFor} className="text-sm font-medium text-gray-700">
+  <Label htmlFor={htmlFor} className="text-sm font-medium text-foreground/80">
     {children} <span className="text-red-500">*</span>
   </Label>
 );
@@ -540,8 +540,8 @@ export function SalesOrderTab({ salesOrders, invoices, clients, inventory, handl
                     Fill in the details for the customer's sales order.
                 </DialogDescription>
               </DialogHeader>
-              <div className="p-1 space-y-6 max-h-[65vh] overflow-y-auto bg-slate-50 rounded-2xl shadow-inner">
-                  <div className="p-6 bg-white rounded-2xl shadow-sm">
+              <div className="p-1 space-y-6 max-h-[65vh] overflow-y-auto bg-muted/40 rounded-2xl shadow-inner">
+                  <div className="p-6 bg-card rounded-2xl shadow-sm">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 items-end">
                         <div className="space-y-2">
                             <RequiredLabel>Customer</RequiredLabel>
@@ -566,8 +566,8 @@ export function SalesOrderTab({ salesOrders, invoices, clients, inventory, handl
                   </div>
 
                   {selectedCustomerDetails && (
-                      <div className="p-6 border rounded-2xl bg-white shadow-sm text-sm">
-                          <h4 className="font-semibold mb-2 text-gray-700">Customer Details</h4>
+                      <div className="p-6 border rounded-2xl bg-card shadow-sm text-sm">
+                          <h4 className="font-semibold mb-2 text-foreground/80">Customer Details</h4>
                            <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4">
                                 <p><span className="font-semibold text-muted-foreground">Company:</span> {selectedCustomerDetails.companyName}</p>
                                 <p><span className="font-semibold text-muted-foreground">Contact:</span> {selectedCustomerDetails.contactName}</p>
@@ -579,7 +579,7 @@ export function SalesOrderTab({ salesOrders, invoices, clients, inventory, handl
                       </div>
                   )}
                   
-                  <div className="p-6 bg-white rounded-2xl shadow-sm">
+                  <div className="p-6 bg-card rounded-2xl shadow-sm">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-end">
                           <div className="space-y-2">
                               <RequiredLabel htmlFor="customerPoNumber">Customer P.O. No.</RequiredLabel>
@@ -612,8 +612,8 @@ export function SalesOrderTab({ salesOrders, invoices, clients, inventory, handl
                       </div>
                   </div>
 
-                  <div className="space-y-4 p-6 bg-white rounded-2xl shadow-sm">
-                      <Label className="text-lg font-semibold text-gray-700">Items</Label>
+                  <div className="space-y-4 p-6 bg-card rounded-2xl shadow-sm">
+                      <Label className="text-lg font-semibold text-foreground/80">Items</Label>
                       <div className="border rounded-lg">
                           <Table>
                               <TableHeader>
@@ -655,12 +655,12 @@ export function SalesOrderTab({ salesOrders, invoices, clients, inventory, handl
                       </div>
                       {formMode !== 'view' && <Button variant="outline" onClick={addItem}>Add Item</Button>}
                   </div>
-                   <div className="space-y-2 p-6 bg-white rounded-2xl shadow-sm">
-                      <Label htmlFor="notes" className="text-sm font-medium text-gray-700">Notes (Optional)</Label>
+                   <div className="space-y-2 p-6 bg-card rounded-2xl shadow-sm">
+                      <Label htmlFor="notes" className="text-sm font-medium text-foreground/80">Notes (Optional)</Label>
                       <Textarea id="notes" value={formData.notes || ''} onChange={e => handleFormChange('notes', e.target.value)} placeholder="Add any special instructions or comments here..." readOnly={formMode === 'view'} className="rounded-2xl shadow-sm min-h-[120px]"/>
                   </div>
                    <div className="flex justify-end pt-4">
-                      <div className="w-64 space-y-2 p-4 bg-white rounded-2xl shadow-sm">
+                      <div className="w-64 space-y-2 p-4 bg-card rounded-2xl shadow-sm">
                           <div className="flex justify-between font-bold text-lg">
                               <span>Grand Total:</span>
                               <span>₱{totalAmount.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
@@ -742,11 +742,11 @@ export function SalesOrderTab({ salesOrders, invoices, clients, inventory, handl
 
 const InfoField = ({ label, value, icon: Icon, className }: { label: string, value: React.ReactNode, icon?: React.ElementType, className?: string }) => (
     <div className={className}>
-        <p className="text-sm font-medium text-gray-500 flex items-center gap-1.5">
+        <p className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
             {Icon && <Icon className="h-4 w-4 text-primary" />}
             {label}
         </p>
-        <span className="text-base font-semibold text-gray-800">{value || 'N/A'}</span>
+        <span className="text-base font-semibold text-foreground/80">{value || 'N/A'}</span>
     </div>
 );
 
@@ -754,9 +754,9 @@ export function SalesOrderView({ order, customer, invoices, onClose, onReadyForI
     
     const viewGetStatusBadgeVariant = (status: string) => {
         switch (status.toLowerCase()) {
-            case "pending": return "bg-orange-100 text-orange-800";
+            case "pending": return "bg-warning/10 text-warning";
             case "confirmed": return "bg-yellow-100 text-yellow-800";
-            case "shipped": return "bg-blue-100 text-blue-800";
+            case "shipped": return "bg-info/10 text-info";
             case "delivered": return "bg-green-100 text-green-800";
             case "cancelled": return "bg-red-100 text-red-800";
             default: return "secondary";
@@ -854,7 +854,7 @@ export function SalesOrderView({ order, customer, invoices, onClose, onReadyForI
                  {order.notes && (
                     <Card className="shadow-none border">
                         <CardHeader><CardTitle className="text-lg font-semibold">Notes</CardTitle></CardHeader>
-                        <CardContent><p className="text-sm text-gray-700 whitespace-pre-wrap">{order.notes}</p></CardContent>
+                        <CardContent><p className="text-sm text-foreground/80 whitespace-pre-wrap">{order.notes}</p></CardContent>
                     </Card>
                  )}
             </div>
@@ -866,7 +866,7 @@ export function SalesOrderView({ order, customer, invoices, onClose, onReadyForI
                             <FileText className="mr-2 h-4 w-4" /> View Invoice
                         </Button>
                     )}
-                    <Button onClick={onEdit} className="rounded-xl bg-[#0A3BA3] text-[#FFFFFF] hover:bg-[#0A3BA3]/90">
+                    <Button onClick={onEdit} className="rounded-xl bg-primary text-white hover:bg-primary/90">
                         <Edit className="mr-2 h-4 w-4" /> Sales Order
                     </Button>
                 </div>

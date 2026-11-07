@@ -2,6 +2,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   /* config options here */
+  // `npm run build:safe` targets a separate directory so a running dev server
+  // keeps serving its own .next output.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   images: {
     unoptimized: true,
   },

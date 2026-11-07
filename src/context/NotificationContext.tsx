@@ -7,7 +7,7 @@ import { useAuthSession } from '@/hooks/useAuthSession';
 import { format, getDate, lastDayOfMonth, isToday, parseISO, formatDistanceToNowStrict } from 'date-fns';
 import { toJSDate } from '@/lib/utils';
 import { getDb } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
+import { collection, query, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
 import { addDocument as addDocumentServer } from '@/lib/firestore-server';
 
 
@@ -42,8 +42,7 @@ export function useNotification() {
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const { user } = useAuthSession();
-  const { data: notifications, loading } = useCollection<Notification>('notifications');
-  const { data: employees } = useCollection<any>('employees');
+  const { data: notifications } = useCollection<Notification>('notifications');
 
   const addNotification = useCallback(async (notification: Omit<Notification, 'id' | 'createdAt' | 'read'>) => {
     const newNotification = {
@@ -59,50 +58,56 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     const dayOfMonth = getDate(today);
     const endOfMonth = getDate(lastDayOfMonth(today));
     const db = getDb();
-    
-    const checkAndCreate = async (action: string) => {
-        const q = query(
-            collection(db, 'notifications'), 
-            orderBy('createdAt', 'desc'),
-            limit(50) // Fetch last 50 system notifications to check
-        );
-        const snapshot = await getDocs(q);
-        
-        const todayStr = format(today, 'yyyy-MM-dd');
-        const hasBeenSentToday = snapshot.docs
-            .map(doc => doc.data())
-            .some(notif => {
-                const date = toJSDate(notif.createdAt);
-                return notif.action === action && 
-                    date && 
-                    format(date, 'yyyy-MM-dd') === todayStr;
-            });
+    const todayStr = format(today, 'yyyy-MM-dd');
 
-        if (!hasBeenSentToday) {
-            addNotification({ user: "System Alert", action, avatar: "SA", userId: 'all' });
-        }
-    };
+    // One read for the whole daily check instead of one query per reminder.
+    const recentSnapshot = await getDocs(
+      query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(50))
+    );
+    const sentToday = new Set(
+      recentSnapshot.docs
+        .map(doc => doc.data())
+        .filter(notif => {
+          const date = toJSDate(notif.createdAt);
+          return !!date && format(date, 'yyyy-MM-dd') === todayStr;
+        })
+        .map(notif => notif.action)
+    );
+
+    const reminders = new Set<string>();
 
     // Payroll Reminder
     if (dayOfMonth >= 13 && dayOfMonth <= 15) {
-      await checkAndCreate(`Payroll for the 1st cutoff is due on the 15th.`);
+      reminders.add('Payroll for the 1st cutoff is due on the 15th.');
     } else if (dayOfMonth >= endOfMonth - 2 && dayOfMonth <= endOfMonth) {
-      await checkAndCreate(`Payroll for the 2nd cutoff is due on the ${endOfMonth}th.`);
+      reminders.add(`Payroll for the 2nd cutoff is due on the ${endOfMonth}th.`);
     }
 
-    // Birthday Reminders
-    (employees || []).forEach(async emp => {
-      if (emp.dob) {
-        const [year, month, day] = emp.dob.split('-').map(Number);
+    // Birthdays are checked from a one-off read, not a live employees listener.
+    // The daily flag keeps this off the critical path after the first run.
+    const employeesSnapshot = await getDocs(collection(db, 'employees'));
+    employeesSnapshot.forEach(doc => {
+        const emp = doc.data();
+        if (!emp.dob) return;
+        const [, month, day] = emp.dob.split('-').map(Number);
         if (month === today.getMonth() + 1 && day === today.getDate()) {
-             await checkAndCreate(`Wishing ${emp.name} a wonderful day!`);
+            reminders.add(`Wishing ${emp.name} a wonderful day!`);
         }
-      }
     });
 
-  }, [addNotification, employees]);
+    for (const action of reminders) {
+      if (!sentToday.has(action)) {
+        await addNotification({ user: "System Alert", action, avatar: "SA", userId: 'all' });
+      }
+    }
+
+  }, [addNotification]);
 
   useEffect(() => {
+    // Never read Firestore before auth resolves: an unauthenticated getDocs is
+    // rejected by the rules and surfaced as a permission error.
+    if (!user) return;
+
     // Run system notification check once a day
     const lastCheck = localStorage.getItem('lastNotificationCheck');
     const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -110,7 +115,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       generateSystemNotifications();
       localStorage.setItem('lastNotificationCheck', todayStr);
     }
-  }, [generateSystemNotifications]);
+  }, [generateSystemNotifications, user]);
 
   const markAsRead = useCallback(async (id: string) => {
     await updateDocument('notifications', id, { read: true });

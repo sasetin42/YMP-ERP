@@ -64,7 +64,7 @@ export default function NotificationsPage() {
                                         key={notification.id}
                                         className={cn(
                                             "flex items-start gap-4 p-4 hover:bg-muted/50 cursor-pointer",
-                                            !notification.read && "bg-blue-50"
+                                            !notification.read && "bg-info/10"
                                         )}
                                         onClick={() => markAsRead(notification.id)}
                                     >

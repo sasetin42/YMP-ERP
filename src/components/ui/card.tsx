@@ -9,7 +9,7 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "rounded-lg border bg-card text-card-foreground shadow-sm",
+      "rounded-2xl border border-border/70 bg-card text-card-foreground shadow-card transition-shadow duration-300",
       className
     )}
     {...props}
@@ -25,7 +25,8 @@ const CardHeader = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex flex-col space-y-1.5 p-6", className)}
+    data-card-header=""
+    className={cn("flex min-w-0 flex-col gap-1.5 p-4 pb-3 sm:p-5 sm:pb-3", className)}
     {...props}
   >
     {children}
@@ -40,7 +41,7 @@ const CardTitle = React.forwardRef<
   <h3
     ref={ref}
     className={cn(
-      "text-2xl font-semibold leading-none tracking-tight",
+      "text-base font-semibold leading-tight tracking-tight text-foreground",
       className
     )}
     {...props}
@@ -56,7 +57,7 @@ const CardDescription = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <p
     ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
+    className={cn("text-[13px] leading-relaxed text-muted-foreground", className)}
     {...props}
   >
     {children}
@@ -68,7 +69,12 @@ const CardContent = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, children, ...props }, ref) => (
-  <div ref={ref} className={cn("p-6 pt-0", className)} {...props}>
+  <div
+    ref={ref}
+    data-card-content=""
+    className={cn("min-w-0 p-4 pt-0 sm:p-5 sm:pt-0", className)}
+    {...props}
+  >
     {children}
   </div>
 ))
@@ -80,7 +86,11 @@ const CardFooter = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex items-center p-6 pt-0", className)}
+    data-card-footer=""
+    className={cn(
+      "flex min-w-0 items-center gap-2 border-t border-border/60 bg-muted/30 px-4 pb-4 pt-3 sm:rounded-b-2xl sm:px-5 sm:pb-5",
+      className
+    )}
     {...props}
   >
     {children}

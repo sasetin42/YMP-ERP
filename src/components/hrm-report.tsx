@@ -33,7 +33,7 @@ const getStatusBadgeClass = (status: string) => {
       case 'denied':
         return 'bg-red-100 text-red-800';
       default:
-        return 'bg-gray-100 text-gray-800';
+        return 'bg-muted text-foreground/80';
     }
 };
 
@@ -180,7 +180,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
         </div>
         <div className="text-right">
           <p className="font-semibold">Yamashita Mold Philippines | ERP</p>
-          <p className="text-xs text-gray-500">Generated on: {generatedDate ? format(generatedDate, 'PPP') : '...'}</p>
+          <p className="text-xs text-muted-foreground">Generated on: {generatedDate ? format(generatedDate, 'PPP') : '...'}</p>
         </div>
       </header>
 
@@ -189,7 +189,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
           <h2 className="text-xl font-semibold mb-4">HRM Overview</h2>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
             <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                     <CardTitle className="text-sm font-medium">Active Employees</CardTitle>
                     <Users className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
@@ -199,7 +199,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
                 </CardContent>
             </Card>
             <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                     <CardTitle className="text-sm font-medium">Employees On Leave</CardTitle>
                     <CalendarOff className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
@@ -209,7 +209,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
                 </CardContent>
             </Card>
              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                     <CardTitle className="text-sm font-medium">Total Payroll</CardTitle>
                     <Banknote className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
@@ -219,7 +219,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
                 </CardContent>
             </Card>
              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                     <CardTitle className="text-sm font-medium">Leave Requests</CardTitle>
                     <ClipboardList className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>

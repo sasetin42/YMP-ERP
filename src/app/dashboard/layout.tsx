@@ -3,9 +3,11 @@
 import type { ReactNode } from 'react';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { PageTransition } from '@/components/page-transition';
+import { ThemeToggle } from '@/components/theme-toggle';
 import { useAuthSession } from '@/hooks/useAuthSession';
+import { PERF_MARKS, mark } from '@/lib/perf';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import {
@@ -18,6 +20,7 @@ import {
   SidebarMenuButton,
   SidebarInset,
   SidebarTrigger,
+  useSidebar,
   SidebarMenuSub,
   SidebarMenuSubItem,
   SidebarMenuSubButton,
@@ -61,6 +64,8 @@ import {
   CalendarPlus,
   Settings2,
   ChevronDown,
+  ChevronRight,
+  UserRound,
   BookUser,
   Warehouse,
   ShoppingBag,
@@ -75,6 +80,7 @@ import {
   Bell,
   Award,
   Settings,
+  Palette,
   Library,
   Factory,
   FileArchive,
@@ -113,6 +119,11 @@ import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import { PWARegister } from '@/components/pwa-register';
 import { InstallPrompt } from '@/components/install-prompt';
 import { LiveStatusIndicator } from '@/components/live-status-indicator';
+import { OfflineSyncIndicator } from '@/components/offline-sync-indicator';
+import { ForcePasswordChange } from '@/components/force-password-change';
+import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
+import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
+import { getEmployeePermalink } from '@/lib/employeePermalink';
 
 const personalDashboardItem = [
   { href: '/dashboard/employee-page', label: 'Personal Dashboard', icon: User, permission: 'dashboard:personal:read' },
@@ -236,6 +247,7 @@ const settingsItems = [
   { href: '/dashboard/settings', label: 'User Management', icon: UserCog, permission: 'system:users' },
   { href: '/dashboard/system-settings', label: 'System Settings', icon: Settings, permission: 'system:settings' },
   { href: '/dashboard/backup-security', label: 'Backup / Security', icon: Database, permission: 'system:backup' },
+  { href: '/dashboard/design-system', label: 'Design System', icon: Palette, permission: 'system:settings' },
 ];
 
 const allMenuItems = [
@@ -249,16 +261,31 @@ const allMenuItems = [
 
 const passwordRegex = /^.{6,}$/;
 
+// On mobile the sidebar is an overlay sheet. Close it as soon as a menu link
+// navigates so the first tap both changes the page and clears the menu.
+function SidebarAutoClose() {
+  const { setOpenMobile } = useSidebar();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, setOpenMobile]);
+
+  return null;
+}
+
 function DashboardLayoutContent({ children }: { children: ReactNode }) {
-  const { user, handleSignOut } = useAuthSession();
+  const { user, loading: authLoading, handleSignOut } = useAuthSession();
   const { notifications, markAsRead, addNotification } = useNotification();
-  const { data: usersCollection } = useCollection<any>('users');
+  const { data: currentUserData, loading: loadingUsersCollection } = useCurrentUserDoc<any>();
   const { data: roles } = useCollection<any>('roles');
   const { data: settingsData } = useCollection<any>('settings');
   const pathname = usePathname();
+  const router = useRouter();
   const [openMenu, setOpenMenu] = useState('');
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [passwordGateCleared, setPasswordGateCleared] = useState(false);
   const [profileFormData, setProfileFormData] = useState<any>({ name: '', email: '', dob: '', password: '', confirmPassword: '', profilePicture: '' });
   const profilePicInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -271,12 +298,11 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     return () => clearInterval(timerId);
   }, []);
 
-  const systemSettings = useMemo(() => settingsData?.find(s => s.id === 'main') || {}, [settingsData]);
+  useEffect(() => {
+    if (!authLoading) mark(PERF_MARKS.authReady);
+  }, [authLoading]);
 
-  const currentUserData = useMemo(() => {
-    if (!user || !usersCollection) return null;
-    return usersCollection.find(u => u.email === user.email);
-  }, [user, usersCollection]);
+  const systemSettings = useMemo(() => settingsData?.find(s => s.id === 'main') || {}, [settingsData]);
 
   const userPermissions = useMemo(() => {
     if (!currentUserData || !roles) return new Set();
@@ -284,10 +310,17 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     return new Set(userRole?.permissions || []);
   }, [currentUserData, roles]);
 
+  // Anyone with at least one self-service feature keeps access to their own workspace.
+  const hasSelfServiceAccess = useMemo(
+    () => Array.from(userPermissions as Set<string>).some((permission: string) => permission.endsWith(':self')),
+    [userPermissions]
+  );
+
   const hasPermission = useCallback((permission: string | undefined): boolean => {
     if (!permission) return true; // Items without a permission are public
+    if (permission === 'dashboard:personal:read' && hasSelfServiceAccess) return true;
     return userPermissions.has(permission);
-  }, [userPermissions]);
+  }, [userPermissions, hasSelfServiceAccess]);
 
   const hasGroupPermission = useCallback((item: any): boolean => {
     if (!item.permission?.startsWith('group:')) return hasPermission(item.permission);
@@ -309,12 +342,39 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     }).filter(Boolean);
   }, [hasPermission, hasGroupPermission]);
 
-  const visiblePersonalDashboardItem = useMemo(() => filterMenuItems(personalDashboardItem), [filterMenuItems]);
+  const { data: currentUserEmployeeData } = useCurrentEmployee(
+    (currentUserData as any)?.employeeId,
+    user?.email
+  );
+
+  const currentEmployeePermalink = useMemo(() => {
+    if (!currentUserEmployeeData) return '/dashboard/employee-page';
+    return getEmployeePermalink(currentUserEmployeeData);
+  }, [currentUserEmployeeData]);
+
+  const visiblePersonalDashboardItem = useMemo(() => {
+    const items = [
+      {
+        href: currentEmployeePermalink,
+        label: 'Personal Dashboard',
+        icon: User,
+        permission: 'dashboard:personal:read'
+      },
+    ];
+    return filterMenuItems(items);
+  }, [filterMenuItems, currentEmployeePermalink]);
   const visibleCoreOperationItems = useMemo(() => filterMenuItems(coreOperationItems), [filterMenuItems]);
   const visibleSalesProcurementItems = useMemo(() => filterMenuItems(salesProcurementItems), [filterMenuItems]);
   const visibleOperationsItems = useMemo(() => filterMenuItems(operationsItems), [filterMenuItems]);
   const visibleAdministrationsItems = useMemo(() => filterMenuItems(administrationsItems), [filterMenuItems]);
   const visibleSettingsItems = useMemo(() => filterMenuItems(settingsItems), [filterMenuItems]);
+
+  // Keep the account menu useful for every role: prefer System Settings when the
+  // user can open it, otherwise fall back to their first permitted settings page.
+  const settingsHref = useMemo(() => {
+    if (hasPermission('system:settings')) return '/dashboard/system-settings';
+    return visibleSettingsItems[0]?.href ?? null;
+  }, [hasPermission, visibleSettingsItems]);
 
   useEffect(() => {
     const allVisibleItems = [
@@ -325,7 +385,8 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
       ...visibleAdministrationsItems,
       ...visibleSettingsItems
     ];
-    const activeParent = allVisibleItems.find(item => 'subItems' in item && item.subItems && item.subItems.some((sub: any) => pathname.startsWith(sub.href)));
+    const currentPath = pathname || '';
+    const activeParent = allVisibleItems.find(item => 'subItems' in item && item.subItems && item.subItems.some((sub: any) => currentPath.startsWith(sub.href)));
     if (activeParent) {
       setOpenMenu(activeParent.label);
     } else {
@@ -334,6 +395,20 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   }, [pathname, visiblePersonalDashboardItem, visibleCoreOperationItems, visibleSalesProcurementItems, visibleOperationsItems, visibleAdministrationsItems, visibleSettingsItems]);
 
   const unreadCount = useMemo(() => notifications.filter(n => !n.read).length, [notifications]);
+
+  const profileDisplayName = currentUserData?.name || user?.displayName || 'User';
+  const profileEmail = currentUserData?.email || user?.email || '';
+  const profileInitials = profileDisplayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part: string) => part[0])
+    .join('')
+    .toUpperCase();
+
+  const handleOpenSettings = useCallback(() => {
+    if (settingsHref) router.push(settingsHref);
+  }, [router, settingsHref]);
 
   const handleOpenProfileModal = useCallback(() => {
     if (currentUserData) {
@@ -513,9 +588,31 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     '/dashboard/settings': 'User Management',
     '/dashboard/system-settings': 'System Settings',
     '/dashboard/backup-security': 'Backup / Security',
+    '/dashboard/design-system': 'Design System',
   }), []);
 
-  const currentPageTitle = useMemo(() => pageTitles[pathname] || systemSettings.companyName || 'ERP', [pathname, pageTitles, systemSettings.companyName]);
+  const currentPageTitle = useMemo(() => {
+    if (!pathname) return systemSettings.companyName || 'ERP';
+    if (pageTitles[pathname]) return pageTitles[pathname];
+    if (pathname.startsWith('/dashboard/employees/')) return 'Employee Profile & Account';
+    return systemSettings.companyName || 'ERP';
+  }, [pathname, pageTitles, systemSettings.companyName]);
+
+  const currentSection = useMemo(() => {
+    const activePath = pathname ?? '';
+    const groups: any[] = [
+      ...visibleCoreOperationItems,
+      ...visibleSalesProcurementItems,
+      ...visibleOperationsItems,
+      ...visibleAdministrationsItems,
+      ...visibleSettingsItems,
+    ];
+    const parent = groups.find((item: any) => item?.subItems?.some((sub: any) => activePath.startsWith(sub.href)));
+    if (parent?.label) return parent.label as string;
+    if (activePath.startsWith('/dashboard/accounting')) return 'Accounting';
+    if (activePath.startsWith('/dashboard/payroll')) return 'Payroll';
+    return 'Workspace';
+  }, [pathname, visibleCoreOperationItems, visibleSalesProcurementItems, visibleOperationsItems, visibleAdministrationsItems, visibleSettingsItems]);
 
   const handleSync = () => {
     const { id, update } = toast({
@@ -544,6 +641,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   };
 
   const renderMenuItems = useCallback((items: any[]) => {
+    const currentPath = pathname || '';
     return items.map((item, index) => (
       <SidebarMenuItem key={index}>
         {'subItems' in item && item.subItems ? (
@@ -553,28 +651,33 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
           >
             <CollapsibleTrigger asChild>
               <SidebarMenuButton
-                isActive={item.subItems.some((sub: any) => pathname.startsWith(sub.href))}
+                isActive={item.subItems.some((sub: any) => currentPath.startsWith(sub.href))}
                 className="group w-full justify-between transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
               >
                 <div className="flex items-center gap-2">
-                  <item.icon className="h-4.5 w-4.5 transition-transform duration-200 group-hover:scale-110 !text-white" />
-                  <span className='font-semibold'>{item.label}</span>
+                  <item.icon className="h-[17px] w-[17px] transition-transform duration-200 group-hover:scale-105" />
+                  <span>{item.label}</span>
                 </div>
-                <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-250 group-data-[state=open]:rotate-180 !text-white" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-white/40 transition-transform duration-200 group-data-[state=open]:rotate-180" />
               </SidebarMenuButton>
             </CollapsibleTrigger>
             <CollapsibleContent asChild>
               <motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={openMenu === item.label ? { height: 'auto', opacity: 1 } : { height: 0, opacity: 0 }}
-                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
                 className="overflow-hidden"
               >
-                <SidebarMenuSub className="border-l border-primary/10 ml-4 pl-2 space-y-0.5">
+                <SidebarMenuSub className="space-y-0.5">
                   {item.subItems.map((subItem: any) => (
                     <SidebarMenuSubItem key={subItem.href}>
-                      <SidebarMenuSubButton asChild isActive={pathname.startsWith(subItem.href)}>
-                        <Link href={subItem.href} prefetch={true} className="transition-all duration-200 hover:translate-x-1">
+                      <SidebarMenuSubButton asChild isActive={currentPath.startsWith(subItem.href)}>
+                        <Link
+                          href={subItem.href}
+                          prefetch={true}
+                          onPointerEnter={() => router.prefetch(subItem.href)}
+                          onFocus={() => router.prefetch(subItem.href)}
+                        >
                           <span>{subItem.label}</span>
                         </Link>
                       </SidebarMenuSubButton>
@@ -585,38 +688,68 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
             </CollapsibleContent>
           </Collapsible>
         ) : (
-          <Link href={item.href!} prefetch={true}>
-            <SidebarMenuButton 
-              isActive={pathname === item.href}
-              className="transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
+          <SidebarMenuButton
+            asChild
+            isActive={(pathname ?? '') === item.href || (item.label === 'Personal Dashboard' && (pathname === '/dashboard/employee-page' || (pathname ?? '').startsWith('/dashboard/employees/')))}
+            className="transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
+          >
+            <Link
+              href={item.href!}
+              prefetch={true}
+              onPointerEnter={() => router.prefetch(item.href!)}
+              onFocus={() => router.prefetch(item.href!)}
             >
-              <item.icon className="h-4.5 w-4.5 transition-transform duration-200 group-hover:scale-110 !text-white" />
+              <item.icon className="h-[17px] w-[17px] transition-transform duration-200 group-hover:scale-105" />
               <span>{item.label}</span>
-            </SidebarMenuButton>
-          </Link>
+            </Link>
+          </SidebarMenuButton>
         )}
       </SidebarMenuItem>
     ));
-  }, [openMenu, pathname]);
+  }, [openMenu, pathname, router]);
+
+  if (authLoading) {
+    return <LoadingScreen />;
+  }
+
+  // Hard gate: an account still on the provisioned default password never gets
+  // the workspace mounted, so no module or route is reachable until it changes.
+  if (!passwordGateCleared && currentUserData?.mustChangePassword) {
+    return (
+      <ForcePasswordChange
+        userId={currentUserData.id}
+        userName={currentUserData.name || currentUserData.email || 'Employee'}
+        email={currentUserData.email || ''}
+        onPasswordChanged={() => setPasswordGateCleared(true)}
+      />
+    );
+  }
+
+  if (!currentUserData && loadingUsersCollection) {
+    return <LoadingScreen />;
+  }
 
   return (
     <SidebarProvider>
+      <SidebarAutoClose />
       <Sidebar>
-        <SidebarHeader>
-          <div className="flex items-center gap-2">
+        <SidebarHeader className="gap-0 p-3 pb-1">
+          <div className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.04] p-2.5 shadow-inner-line">
             {systemSettings.companyLogo ? (
-              <Avatar className="h-8 w-8 rounded-sm">
-                <AvatarImage src={systemSettings.companyLogo} alt={systemSettings.companyName} />
-                <AvatarFallback className="rounded-sm">
+              <Avatar className="h-9 w-9 shrink-0 rounded-lg ring-1 ring-white/15">
+                <AvatarImage src={systemSettings.companyLogo} alt={systemSettings.companyName} className="object-cover" />
+                <AvatarFallback className="rounded-lg bg-white/10 text-[11px] font-semibold text-white">
                   {(systemSettings.companyName || '').split(' ').map((n: string) => n[0]).join('')}
                 </AvatarFallback>
               </Avatar>
             ) : (
-              <Building2 className="size-8 shrink-0 text-sidebar-primary" />
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-sky-400 to-blue-600 shadow-md shadow-blue-950/40 ring-1 ring-inset ring-white/20">
+                <Building2 className="h-[18px] w-[18px] text-white" />
+              </div>
             )}
-            <div className="flex flex-col">
-              <span className="text-lg font-semibold text-sidebar-primary leading-tight">{systemSettings.companyName || 'Yamashita Mold PH | ERP'}</span>
-              <span className="text-xs text-sidebar-foreground/80">v.1.0</span>
+            <div className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-semibold leading-tight text-white">{systemSettings.companyName || 'Yamashita Mold PH'}</span>
+              <span className="mt-0.5 block text-[9px] font-medium uppercase tracking-[0.18em] text-white/45">Enterprise Suite</span>
             </div>
           </div>
         </SidebarHeader>
@@ -683,53 +816,74 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
           )}
 
         </SidebarContent>
-        <SidebarFooter />
+        <SidebarFooter className="border-t border-white/[0.06] p-3">
+          <div className="flex items-center justify-between rounded-lg bg-white/[0.04] px-2.5 py-2 text-[10px] font-medium text-white/50">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              Secure session
+            </span>
+            <span className="tabular-nums text-white/35">v1.0</span>
+          </div>
+        </SidebarFooter>
       </Sidebar>
       <SidebarInset>
-        <header className="flex h-16 items-center px-4 md:px-6 bg-card border-b sticky top-0 z-10">
-          <SidebarTrigger className="mr-4" />
-          <div className="flex items-center gap-4 min-w-0 flex-1">
-            <h1 className="text-lg md:text-xl font-semibold truncate">{currentPageTitle}</h1>
-            {currentTime && (
-              <div className="hidden lg:flex items-center gap-2 text-sm text-muted-foreground font-medium">
-                <CalendarClock className="h-4 w-4" />
-                <span>{currentTime.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</span>
-                <Separator orientation="vertical" className="h-4" />
-                <span>{currentTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
-              </div>
-            )}
+        <header className="sticky top-0 z-20 flex h-14 min-w-0 items-center gap-1.5 border-b border-border/70 bg-background/85 px-2 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70 sm:h-16 sm:gap-2 sm:px-3 md:gap-3 md:px-6">
+          <SidebarTrigger className="h-9 w-9 shrink-0 rounded-lg border border-border/70 bg-card text-foreground shadow-xs hover:bg-muted" />
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground md:text-base">{currentPageTitle}</h1>
+            <p className="hidden truncate text-[10px] font-medium uppercase tracking-[0.16em] text-muted-foreground/70 sm:block">
+              {currentSection}
+              <span className="px-1.5 text-muted-foreground/40">/</span>
+              Yamashita ERP
+            </p>
           </div>
 
-          <div className="ml-auto flex items-center gap-4">
-            <LiveStatusIndicator />
-            <Button variant="outline" size="sm" onClick={handleSync} className="h-9 px-2 sm:px-3">
-              <RefreshCw className={cn("h-4 w-4", "sm:mr-2")} />
-              <span className="hidden sm:inline">Optimize</span>
+          {currentTime && (
+            <div className="mr-1 hidden items-center gap-2 rounded-lg border border-border/60 bg-card/70 px-3 py-1.5 text-[12px] text-muted-foreground shadow-xs lg:flex">
+              <CalendarClock className="h-3.5 w-3.5 text-primary/70" />
+              <span className="font-medium text-foreground/80">
+                {currentTime.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+              </span>
+              <Separator orientation="vertical" className="h-3.5" />
+              <span className="tabular-nums">{currentTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+          )}
+
+          <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1.5 md:gap-2">
+            <ThemeToggle />
+            <div className="hidden sm:block">
+              <LiveStatusIndicator />
+            </div>
+            <OfflineSyncIndicator />
+            <Button variant="outline" size="sm" onClick={handleSync} className="hidden h-9 gap-1.5 px-2.5 sm:inline-flex sm:px-3">
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span className="hidden text-[12px] sm:inline">Optimize</span>
             </Button>
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon" className="relative">
-                  <Bell className="h-5 w-5" />
+                <Button variant="ghost" size="icon" className="relative h-9 w-9 rounded-lg border border-transparent hover:border-border/70 hover:bg-card">
+                  <Bell className="h-[18px] w-[18px]" />
                   {unreadCount > 0 && (
-                    <span className="absolute top-0 right-0 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-red-100 transform translate-x-1/2 -translate-y-1/2 bg-red-600 rounded-full">
+                    <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground ring-2 ring-background">
                       {unreadCount}
                     </span>
                   )}
                   <span className="sr-only">Open notifications</span>
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-80 p-0">
-                <div className="p-4 font-medium border-b">
-                  <h3>Notifications</h3>
+              <PopoverContent align="end" className="w-[min(340px,calc(100vw-1rem))] overflow-hidden p-0">
+                <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
+                  <h3 className="text-[13px] font-semibold tracking-tight">Notifications</h3>
+                  <span className="rounded-md bg-primary/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-primary">{unreadCount} new</span>
                 </div>
-                <div className="divide-y divide-border max-h-80 overflow-y-auto">
+                <div className="max-h-80 divide-y divide-border/60 overflow-y-auto">
                   {notifications.length > 0 ? (
                     notifications.map((notification) => (
                       <div
                         key={notification.id}
                         className={cn(
                           "flex items-start gap-3 p-4 hover:bg-muted/50 cursor-pointer",
-                          !notification.read && "bg-blue-50"
+                          !notification.read && "bg-primary/[0.045]"
                         )}
                         onClick={() => markAsRead(notification.id)}
                       >
@@ -752,8 +906,8 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                     </p>
                   )}
                 </div>
-                <div className="p-2 border-t">
-                  <Button variant="link" size="sm" className="w-full" asChild>
+                <div className="border-t border-border/70 bg-muted/30 p-1.5">
+                  <Button variant="ghost" size="sm" className="w-full text-[12px] text-primary hover:text-primary" asChild>
                     <Link href="/dashboard/notifications">View all notifications</Link>
                   </Button>
                 </div>
@@ -763,28 +917,80 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
             {currentUserData && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="relative h-10 w-10 rounded-full">
-                    <Avatar className="h-9 w-9">
-                      <AvatarImage src={currentUserData.profilePicture || undefined} alt={currentUserData.name || 'User'} data-ai-hint="person portrait" />
-                      <AvatarFallback>{currentUserData.name?.charAt(0) || 'U'}</AvatarFallback>
+                  <Button
+                    variant="ghost"
+                    className="group h-10 gap-2 rounded-full border border-border/70 bg-card/70 py-1 pl-1 pr-2.5 shadow-xs transition-all hover:border-primary/25 hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-primary/30"
+                  >
+                    <Avatar className="h-8 w-8 shrink-0 ring-2 ring-primary/15">
+                      <AvatarImage src={currentUserData.profilePicture || undefined} alt={profileDisplayName} data-ai-hint="person portrait" />
+                      <AvatarFallback className="text-[11px] font-semibold">{profileInitials || 'U'}</AvatarFallback>
                     </Avatar>
+                    <span className="hidden min-w-0 flex-col items-start leading-none md:flex">
+                      <span className="whitespace-nowrap text-[11.5px] font-semibold tracking-tight text-foreground">{profileDisplayName}</span>
+                      <span className="mt-1 whitespace-nowrap text-[9px] font-medium uppercase tracking-[0.14em] text-muted-foreground/70">My account</span>
+                    </span>
+                    <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-200 group-data-[state=open]:rotate-180 md:block" />
+                    <span className="sr-only">Open account menu</span>
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent className="w-56" align="end" forceMount>
-                  <DropdownMenuLabel className="font-normal">
-                    <div className="flex flex-col space-y-1">
-                      <p className="text-sm font-medium leading-none">{currentUserData.name}</p>
-                      <p className="text-xs leading-none text-muted-foreground">{currentUserData.email}</p>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={10}
+                  className="w-[min(300px,calc(100vw-1rem))] overflow-hidden rounded-2xl border-border/70 bg-popover/95 p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.35)] backdrop-blur-xl"
+                >
+                  <DropdownMenuLabel className="p-0 font-normal">
+                    <div className="flex items-center gap-3 rounded-xl bg-gradient-to-br from-primary/[0.09] via-muted/40 to-transparent p-3">
+                      <Avatar className="h-11 w-11 shrink-0 ring-2 ring-primary/15">
+                        <AvatarImage src={currentUserData.profilePicture || undefined} alt={profileDisplayName} data-ai-hint="person portrait" />
+                        <AvatarFallback className="text-xs font-semibold">{profileInitials || 'U'}</AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-[13px] font-semibold normal-case leading-snug tracking-tight text-foreground">{profileDisplayName}</p>
+                        <p className="mt-0.5 break-all text-[11px] normal-case leading-snug text-muted-foreground">{profileEmail}</p>
+                      </div>
                     </div>
                   </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={handleOpenProfileModal}>
-                    <UserCog className="mr-2 h-4 w-4" />
-                    <span>Profile Settings</span>
+                  <DropdownMenuSeparator className="my-1.5 bg-border/60" />
+                  <DropdownMenuItem
+                    onSelect={handleOpenProfileModal}
+                    className="cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 focus:bg-muted/70"
+                  >
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <UserRound className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-semibold text-foreground">Profile</span>
+                      <span className="block text-[10px] text-muted-foreground">Personal details & password</span>
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleLogout}>
-                    <LogOut className="mr-2 h-4 w-4" />
-                    <span>Log out</span>
+                  {settingsHref && (
+                    <DropdownMenuItem
+                      onSelect={handleOpenSettings}
+                      className="cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 focus:bg-muted/70"
+                    >
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-foreground/70">
+                        <Settings className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[12.5px] font-semibold text-foreground">Settings</span>
+                        <span className="block text-[10px] text-muted-foreground">Workspace & system preferences</span>
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator className="my-1.5 bg-border/60" />
+                  <DropdownMenuItem
+                    onSelect={handleLogout}
+                    className="cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-destructive focus:bg-destructive/10 focus:text-destructive"
+                  >
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive">
+                      <LogOut className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-semibold">Logout</span>
+                      <span className="block text-[10px] text-destructive/70">End this secure session</span>
+                    </span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -792,9 +998,11 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
 
           </div>
         </header>
-        <main className="flex-1 p-4 md:p-6 lg:p-8">
-          <FirebaseErrorListener />
-          <PageTransition>{children}</PageTransition>
+        <main className="app-canvas relative min-w-0 flex-1 overflow-x-clip p-3 sm:p-4 md:p-6 lg:p-8">
+          <div className="mx-auto w-full min-w-0 max-w-[1680px]">
+            <FirebaseErrorListener />
+            <PageTransition>{children}</PageTransition>
+          </div>
         </main>
       </SidebarInset>
 
@@ -854,12 +1062,8 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
 }
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
-  const { loading } = useAuthSession();
-
-  if (loading) {
-    return <LoadingScreen />;
-  }
-
+  // The auth loading gate lives in DashboardLayoutContent so the layout mounts
+  // only one auth session instead of one in the wrapper and one in the content.
   return (
     <NotificationProvider>
       <DashboardLayoutContent>{children}</DashboardLayoutContent>

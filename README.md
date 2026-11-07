@@ -149,6 +149,13 @@ To empower businesses through **modern, scalable and innovative technology solut
 
 ---
 
+## 📖 Operations & Documentation
+
+Account identity, duplicate cleanup, and the production login smoke test are
+documented in [docs/account-management.md](docs/account-management.md).
+
+---
+
 ## 🤝 Let's Build Something Powerful
 
 Have a business process that needs automation?

@@ -1,7 +1,8 @@
 
 'use client';
 
-import { getDb } from '@/lib/firebase/config';
+import { getDb, auth } from '@/lib/firebase/config';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   onSnapshot,
@@ -16,46 +17,105 @@ import { useEffect, useState } from 'react';
 import { setDocument, addDocument, updateDocument, deleteDocument, writeBatchOperation, deleteField } from './firestore-server';
 
 
-// Global in-memory cache for fast page loads and seamless UX
-const globalCollectionCache: Record<string, any[]> = {};
-const globalQueryCache: Record<string, any[]> = {};
+// ── Shared collection subscriptions ──────────────────────────────────────────
+// Every component that reads the same collection used to open its own
+// onSnapshot listener (the dashboard mounted duplicates of settings/roles and
+// notifications/employees). Subscriptions are now ref-counted per collection:
+// one Firestore listener serves every consumer and is released when the last
+// consumer unmounts.
+type CollectionState = { data: any[]; loading: boolean };
+type CollectionSubscriber = (state: CollectionState) => void;
+
+interface CollectionEntry extends CollectionState {
+  subscribers: Set<CollectionSubscriber>;
+  stopAuth?: () => void;
+  stopSnapshot?: () => void;
+}
+
+const collectionRegistry = new Map<string, CollectionEntry>();
+
+function getCollectionEntry(name: string): CollectionEntry {
+  let entry = collectionRegistry.get(name);
+  if (!entry) {
+    entry = { data: [], loading: true, subscribers: new Set() };
+    collectionRegistry.set(name, entry);
+  }
+  return entry;
+}
+
+function publishCollection(entry: CollectionEntry) {
+  entry.subscribers.forEach((subscriber) => {
+    subscriber({ data: entry.data, loading: entry.loading });
+  });
+}
+
+function startCollection(name: string) {
+  const entry = getCollectionEntry(name);
+  if (entry.stopAuth) return;
+
+  // Firestore rules require authentication, so subscribe once a user is signed in.
+  entry.stopAuth = onAuthStateChanged(auth, (user) => {
+    entry.stopSnapshot?.();
+    entry.stopSnapshot = undefined;
+
+    if (!user) {
+      entry.data = [];
+      entry.loading = false;
+      publishCollection(entry);
+      return;
+    }
+
+    entry.stopSnapshot = onSnapshot(
+      collection(getDb(), name),
+      (querySnapshot) => {
+        entry.data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+        entry.loading = false;
+        publishCollection(entry);
+      },
+      (error) => {
+        if (error.code === 'permission-denied' && !auth.currentUser) return;
+        console.error(`Error fetching collection ${name}:`, error);
+        entry.data = [];
+        entry.loading = false;
+        publishCollection(entry);
+      }
+    );
+  });
+}
+
+function stopCollectionIfIdle(name: string) {
+  const entry = collectionRegistry.get(name);
+  if (!entry || entry.subscribers.size > 0) return;
+
+  entry.stopAuth?.();
+  entry.stopSnapshot?.();
+  entry.stopAuth = undefined;
+  entry.stopSnapshot = undefined;
+  // Keep the cached rows for an instant remount, but re-fetch on next subscribe.
+  entry.loading = entry.data.length === 0;
+}
 
 // Reusable hook for fetching a collection
 export function useCollection<T extends { id?: string }>(collectionName: string) {
-  // Initialize state instantly from the cache if it was loaded previously
-  const [data, setData] = useState<T[]>(() => {
-    return (globalCollectionCache[collectionName] as T[]) || [];
-  });
-  
-  // Only set loading to true if the collection is not in cache yet
-  const [loading, setLoading] = useState(() => {
-    return !globalCollectionCache[collectionName];
-  });
+  const [data, setData] = useState<T[]>(() => getCollectionEntry(collectionName).data as T[]);
+  const [loading, setLoading] = useState(() => getCollectionEntry(collectionName).loading);
 
   useEffect(() => {
-    const db = getDb();
-    const collRef = collection(db, collectionName);
+    const entry = getCollectionEntry(collectionName);
+    const subscriber: CollectionSubscriber = (state) => {
+      setData(state.data as T[]);
+      setLoading(state.loading);
+    };
 
-    const unsubscribe = onSnapshot(
-      collRef,
-      (querySnapshot) => {
-        const items: T[] = [];
-        querySnapshot.forEach((doc) => {
-          items.push({ id: doc.id, ...doc.data() } as T);
-        });
-        // Update global cache
-        globalCollectionCache[collectionName] = items;
-        setData(items);
-        setLoading(false);
-      },
-      (error) => {
-        console.error(`Error fetching collection ${collectionName}:`, error);
-        setData([]); // Set to empty on error
-        setLoading(false);
-      }
-    );
+    entry.subscribers.add(subscriber);
+    startCollection(collectionName);
+    // Catch data that arrived between render and subscription.
+    subscriber({ data: entry.data, loading: entry.loading });
 
-    return () => unsubscribe();
+    return () => {
+      entry.subscribers.delete(subscriber);
+      stopCollectionIfIdle(collectionName);
+    };
   }, [collectionName]);
 
   return { data, loading };
@@ -70,29 +130,43 @@ export function useQueryCollection<T extends { id?: string }>(
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const db = getDb();
-    const collRef = collection(db, collectionName);
-    const q = query(collRef, ...constraints);
+    let unsubscribeSnapshot: (() => void) | undefined;
 
-    const unsubscribe = onSnapshot(
-      q,
-      (querySnapshot) => {
-        const items: T[] = [];
-        querySnapshot.forEach((doc) => {
-          items.push({ id: doc.id, ...doc.data() } as T);
-        });
-        setData(items);
-        setLoading(false);
-      },
-      (error) => {
-        console.error(`Error fetching collection ${collectionName} with query:`, error);
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      unsubscribeSnapshot?.();
+      unsubscribeSnapshot = undefined;
+
+      if (!user) {
         setData([]);
         setLoading(false);
+        return;
       }
-    );
 
-    return () => unsubscribe();
-  }, [collectionName, constraints]); 
+      const q = query(collection(getDb(), collectionName), ...constraints);
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (querySnapshot) => {
+          const items: T[] = [];
+          querySnapshot.forEach((doc) => {
+            items.push({ id: doc.id, ...doc.data() } as T);
+          });
+          setData(items);
+          setLoading(false);
+        },
+        (error) => {
+          if (error.code === 'permission-denied' && !auth.currentUser) return;
+          console.error(`Error fetching collection ${collectionName} with query:`, error);
+          setData([]);
+          setLoading(false);
+        }
+      );
+    });
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeSnapshot?.();
+    };
+  }, [collectionName, constraints]);
 
   return { data, loading };
 }

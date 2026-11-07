@@ -106,10 +106,10 @@ export function WithholdingTaxCalculator() {
                   ₱{result.taxAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
-              <Alert variant="default" className="bg-blue-50 border-blue-200">
-                <CheckCircle2 className="h-4 w-4 text-blue-700" />
-                <AlertTitle className="text-blue-800">Explanation</AlertTitle>
-                <AlertDescription className="text-blue-700">
+              <Alert variant="default" className="bg-info/10 border-info/25">
+                <CheckCircle2 className="h-4 w-4 text-primary" />
+                <AlertTitle className="text-info">Explanation</AlertTitle>
+                <AlertDescription className="text-primary">
                   {result.explanation}
                 </AlertDescription>
               </Alert>

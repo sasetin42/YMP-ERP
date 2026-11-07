@@ -38,7 +38,7 @@ const ReportTable: React.FC<ReportTableProps> = ({ title, data, columns, totalsF
             <CardContent className="p-0">
                 <Table className="print:text-[10px]">
                     <TableHeader>
-                        <TableRow className="bg-muted/50 print:bg-transparent border-b-2 border-gray-200">
+                        <TableRow className="bg-muted/50 print:bg-transparent border-b-2 border-border">
                             {columns.map(col => <TableHead key={col.field} className={`py-2 text-[12px] font-semibold print:py-1 print:text-[10px] print:h-auto ${col.format === 'currency' ? 'text-right' : ''}`}>{col.label}</TableHead>)}
                         </TableRow>
                     </TableHeader>
@@ -49,7 +49,7 @@ const ReportTable: React.FC<ReportTableProps> = ({ title, data, columns, totalsF
                             </TableRow>
                         ) : (
                             data.map((row, index) => (
-                                <TableRow key={index} className="print:h-auto border-b border-gray-100">
+                                <TableRow key={index} className="print:h-auto border-b border-border/60">
                                     {columns.map(col => (
                                         <TableCell key={col.field} className={`py-2 text-[12px] print:py-0.5 print:text-[10px] print:leading-tight ${col.format === 'currency' ? 'text-right' : ''}`}>
                                             {col.format === 'currency' ? formatCurrency(row[col.field] || 0) : row[col.field]}
@@ -61,7 +61,7 @@ const ReportTable: React.FC<ReportTableProps> = ({ title, data, columns, totalsF
                     </TableBody>
                     {totalsField && (
                         <TableFooter>
-                            <TableRow className="bg-gray-100 font-bold print:bg-gray-50 print:h-auto">
+                            <TableRow className="bg-muted font-bold print:bg-muted/40 print:h-auto">
                                 <TableCell colSpan={columns.length - 1} className="text-right py-2 text-[12px] print:py-1 print:text-[10px]">Total</TableCell>
                                 <TableCell className="py-2 text-[12px] text-right print:py-1 print:text-[10px]">{formatCurrency(total || 0)}</TableCell>
                             </TableRow>

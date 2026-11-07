@@ -497,46 +497,46 @@ export default function OfficialReceiptPage() {
                     <div className="border p-8 bg-white text-black font-sans shadow-inner rounded-md" id="printable-receipt-area">
                         <div className="flex justify-between items-start border-b-2 border-black pb-4">
                             <div>
-                                <h1 className="text-2xl font-bold tracking-tight text-gray-900">YAMASHITA MOLD PHILIPPINES</h1>
-                                <p className="text-xs text-gray-500 uppercase">Cavite Light Industrial Park, Silang, Cavite</p>
-                                <p className="text-xs text-gray-500">Tel: (046) 430-1234</p>
+                                <h1 className="text-2xl font-bold tracking-tight text-foreground">YAMASHITA MOLD PHILIPPINES</h1>
+                                <p className="text-xs text-muted-foreground uppercase">Cavite Light Industrial Park, Silang, Cavite</p>
+                                <p className="text-xs text-muted-foreground">Tel: (046) 430-1234</p>
                             </div>
                             <div className="text-right">
                                 <h2 className="text-xl font-extrabold text-green-700 tracking-wider">OFFICIAL RECEIPT</h2>
                                 <p className="text-sm font-semibold mt-1">OR No: <span className="underline">{selectedReceiptForPrint?.receiptNumber}</span></p>
-                                <p className="text-xs text-gray-500">Date: {selectedReceiptForPrint?.date && format(parseISO(selectedReceiptForPrint.date), 'MMMM dd, yyyy')}</p>
+                                <p className="text-xs text-muted-foreground">Date: {selectedReceiptForPrint?.date && format(parseISO(selectedReceiptForPrint.date), 'MMMM dd, yyyy')}</p>
                             </div>
                         </div>
 
                         <div className="grid grid-cols-2 gap-y-3 gap-x-6 py-6 border-b text-sm">
                             <div>
-                                <span className="text-gray-500 block text-xs font-semibold uppercase">Received From (Payor)</span>
-                                <span className="font-bold text-gray-900 text-base">{selectedReceiptForPrint?.receivedFrom}</span>
+                                <span className="text-muted-foreground block text-xs font-semibold uppercase">Received From (Payor)</span>
+                                <span className="font-bold text-foreground text-base">{selectedReceiptForPrint?.receivedFrom}</span>
                             </div>
                             <div>
-                                <span className="text-gray-500 block text-xs font-semibold uppercase">Payment Method</span>
-                                <span className="font-bold text-gray-900">{selectedReceiptForPrint?.paymentMethod}</span>
+                                <span className="text-muted-foreground block text-xs font-semibold uppercase">Payment Method</span>
+                                <span className="font-bold text-foreground">{selectedReceiptForPrint?.paymentMethod}</span>
                             </div>
                             <div>
-                                <span className="text-gray-500 block text-xs font-semibold uppercase">Reference / Doc No.</span>
-                                <span className="font-bold text-gray-900 font-mono">{selectedReceiptForPrint?.referenceNumber || 'N/A'}</span>
+                                <span className="text-muted-foreground block text-xs font-semibold uppercase">Reference / Doc No.</span>
+                                <span className="font-bold text-foreground font-mono">{selectedReceiptForPrint?.referenceNumber || 'N/A'}</span>
                             </div>
                             <div>
-                                <span className="text-gray-500 block text-xs font-semibold uppercase">Total Amount Paid</span>
-                                <span className="font-bold text-gray-900 text-base">₱{selectedReceiptForPrint?.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                                <span className="text-muted-foreground block text-xs font-semibold uppercase">Total Amount Paid</span>
+                                <span className="font-bold text-foreground text-base">₱{selectedReceiptForPrint?.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
                             </div>
                         </div>
 
                         <div className="py-4 border-b text-sm">
-                            <span className="text-gray-500 block text-xs font-semibold uppercase mb-1">Particulars / Explanation</span>
-                            <p className="text-gray-800 leading-relaxed font-medium">{selectedReceiptForPrint?.description || "No particulars provided."}</p>
+                            <span className="text-muted-foreground block text-xs font-semibold uppercase mb-1">Particulars / Explanation</span>
+                            <p className="text-foreground/80 leading-relaxed font-medium">{selectedReceiptForPrint?.description || "No particulars provided."}</p>
                         </div>
 
                         <div className="py-6 border-b">
-                            <span className="text-gray-500 block text-xs font-semibold uppercase mb-2">Accounting Entries Distribution</span>
-                            <table className="w-full text-xs text-left border-collapse border border-gray-300">
+                            <span className="text-muted-foreground block text-xs font-semibold uppercase mb-2">Accounting Entries Distribution</span>
+                            <table className="w-full text-xs text-left border-collapse border border-input">
                                 <thead>
-                                    <tr className="bg-gray-100 text-gray-700">
+                                    <tr className="bg-muted text-foreground/80">
                                         <th className="border p-2">Account Title</th>
                                         <th className="border p-2 w-[15%] text-right">Debit</th>
                                         <th className="border p-2 w-[15%] text-right">Credit</th>
@@ -547,15 +547,15 @@ export default function OfficialReceiptPage() {
                                     {selectedReceiptForPrint?.splits.map((split, index) => {
                                         const acc = accounts?.find(a => a.id === split.accountId);
                                         return (
-                                            <tr key={index} className="hover:bg-gray-50">
+                                            <tr key={index} className="hover:bg-muted/40">
                                                 <td className="border p-2 font-medium">{acc ? `${acc.code} - ${acc.name}` : 'N/A'}</td>
                                                 <td className="border p-2 text-right font-mono">{split.debit > 0 ? `₱${split.debit.toLocaleString('en-US', { minimumFractionDigits: 2 })}` : '-'}</td>
                                                 <td className="border p-2 text-right font-mono">{split.credit > 0 ? `₱${split.credit.toLocaleString('en-US', { minimumFractionDigits: 2 })}` : '-'}</td>
-                                                <td className="border p-2 text-gray-600">{split.description}</td>
+                                                <td className="border p-2 text-muted-foreground">{split.description}</td>
                                             </tr>
                                         );
                                     })}
-                                    <tr className="font-bold bg-gray-50">
+                                    <tr className="font-bold bg-muted/40">
                                         <td className="border p-2 text-right">TOTAL</td>
                                         <td className="border p-2 text-right font-mono">₱{selectedReceiptForPrint?.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
                                         <td className="border p-2 text-right font-mono">₱{selectedReceiptForPrint?.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
@@ -568,18 +568,18 @@ export default function OfficialReceiptPage() {
                         <div className="grid grid-cols-2 gap-8 pt-12 text-center text-xs">
                             <div className="space-y-6">
                                 <div className="border-b border-black h-8"></div>
-                                <span className="font-semibold uppercase text-gray-600 block">Received By (Signature over Printed Name)</span>
+                                <span className="font-semibold uppercase text-muted-foreground block">Received By (Signature over Printed Name)</span>
                             </div>
                             <div className="space-y-6">
                                 <div className="border-b border-black h-8"></div>
-                                <span className="font-semibold uppercase text-gray-600 block">Authorized Representative</span>
+                                <span className="font-semibold uppercase text-muted-foreground block">Authorized Representative</span>
                             </div>
                         </div>
                     </div>
 
                     <DialogFooter className="no-print pt-4 border-t">
                         <Button variant="outline" onClick={() => setIsPrintOpen(false)}>Close</Button>
-                        <Button onClick={executePrint} className="bg-blue-600 text-white"><Printer className="mr-2 h-4 w-4" /> Print Document</Button>
+                        <Button onClick={executePrint} className="bg-primary text-white"><Printer className="mr-2 h-4 w-4" /> Print Document</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

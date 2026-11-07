@@ -171,7 +171,7 @@ export default function CollectionsPage() {
                     </DialogHeader>
                     <div className="py-4 max-h-[60vh] overflow-y-auto">
                         <div className="grid grid-cols-3 gap-4 mb-4 text-lg">
-                            <div className="p-4 bg-blue-50 text-blue-700 rounded-lg">
+                            <div className="p-4 bg-info/10 text-info rounded-lg">
                                 <p className="text-sm font-semibold">Total Billed</p>
                                 <p className="font-bold">₱{customerFinancials.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}</p>
                             </div>

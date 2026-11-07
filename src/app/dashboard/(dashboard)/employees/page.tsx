@@ -1,6 +1,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
     Table,
@@ -55,6 +57,8 @@ import { EmployeeForm } from '@/components/employee-form';
 import { Separator } from '@/components/ui/separator';
 import { format } from 'date-fns';
 import Link from 'next/link';
+import { getEmployeePermalink } from '@/lib/employeePermalink';
+import { DEFAULT_EMPLOYEE_PASSWORD } from '@/lib/data';
 
 export default function EmployeesPage() {
     const { hasPermission } = useAuthPermission();
@@ -298,8 +302,12 @@ export default function EmployeesPage() {
                     throw new Error('Email and Name are required.');
                 }
 
-                const defaultPassword = "123456";
-                const signupResult = await signup(employeeData.email, defaultPassword, employeeData.name, employeeData);
+                const normalizedEmail = employeeData.email.trim().toLowerCase();
+                employeeData.email = normalizedEmail;
+                const signupResult = await signup(normalizedEmail, DEFAULT_EMPLOYEE_PASSWORD, employeeData.name, {
+                    ...employeeData,
+                    mustChangePassword: true,
+                });
 
                 if (signupResult?.error) {
                     throw new Error(signupResult.error);
@@ -330,7 +338,9 @@ export default function EmployeesPage() {
                             <span>Employee Saved</span>
                         </div>
                     ),
-                    description: `${formData.name}'s information has been saved.`,
+                    description: dialogMode === 'add'
+                        ? `${formData.name} can now sign in with ${employeeData.email} and the default password ${DEFAULT_EMPLOYEE_PASSWORD}. They will be prompted to change it.`
+                        : `${formData.name}'s information has been saved.`,
                 });
                 handleCloseDialog();
             }, 1000);
@@ -412,26 +422,26 @@ export default function EmployeesPage() {
                                 <CardDescription>Manage your company's employee data.</CardDescription>
                             </div>
                             {canManageEmployees && (
-                                <div className="flex items-center gap-2 w-full md:w-auto">
-                                    <Button asChild className='w-full rounded-full shadow-sm hover:shadow-md transition-shadow bg-[#0A47A9] text-white hover:bg-[#0A47A9]/90'>
+                                <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:flex md:w-auto">
+                                    <Button asChild className='w-full rounded-full bg-primary text-white shadow-sm transition-shadow hover:bg-primary/90 hover:shadow-md md:w-auto'>
                                         <Link href="/dashboard/alphalist">
                                             <FileText className="mr-2 h-4 w-4" /> Alphalist Report
                                         </Link>
                                     </Button>
-                                    <Button onClick={() => handleOpenDialog('add')} className='w-full rounded-full shadow-sm hover:shadow-md transition-shadow bg-[#2C812F] text-white hover:bg-[#2C812F]/90'>
+                                    <Button onClick={() => handleOpenDialog('add')} className='w-full rounded-full bg-success text-white shadow-sm transition-shadow hover:bg-success/90 hover:shadow-md md:w-auto'>
                                         <PlusCircle className="mr-2 h-4 w-4" /> Add Employee
                                     </Button>
                                 </div>
                             )}
                         </div>
-                        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5 pt-4">
-                            <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4"><UserPlus className="h-6 w-6 text-green-500" /><div><p className="text-muted-foreground text-sm">Active</p><p className="text-2xl font-bold">{kpiData.active}</p></div></div>
-                            <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4"><UserMinus className="h-6 w-6 text-red-500" /><div><p className="text-muted-foreground text-sm">Inactive</p><p className="text-2xl font-bold">{kpiData.inactive}</p></div></div>
-                            <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4"><UserCheck className="h-6 w-6 text-blue-500" /><div><p className="text-muted-foreground text-sm">Present</p><p className="text-2xl font-bold">{kpiData.present}</p></div></div>
-                            <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4"><UserX className="h-6 w-6 text-orange-500" /><div><p className="text-muted-foreground text-sm">Absent</p><p className="text-2xl font-bold">{kpiData.absent}</p></div></div>
-                            <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4"><Calendar className="h-6 w-6 text-yellow-500" /><div><p className="text-muted-foreground text-sm">On Leave</p><p className="text-2xl font-bold">{kpiData.onLeave}</p></div></div>
+                        <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-5 pt-4">
+                            <StatCard title="Active" value={<>{kpiData.active}</>} icon={UserPlus} color="text-success" />
+                            <StatCard title="Inactive" value={<>{kpiData.inactive}</>} icon={UserMinus} color="text-destructive" />
+                            <StatCard title="Present" value={<>{kpiData.present}</>} icon={UserCheck} color="text-info" />
+                            <StatCard title="Absent" value={<>{kpiData.absent}</>} icon={UserX} color="text-primary" />
+                            <StatCard title="On Leave" value={<>{kpiData.onLeave}</>} icon={Calendar} color="text-warning" />
                         </div>
-                        <div className='flex flex-col md:flex-row items-center gap-2 pt-4'>
+                        <div className='flex flex-col items-stretch gap-2 pt-4 md:flex-row md:items-center'>
                             <div className="relative w-full md:flex-grow">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
                                 <Input
@@ -515,7 +525,12 @@ export default function EmployeesPage() {
                                                         <AvatarFallback className="rounded-lg">{(employee.name || '').split(' ').map(n => n[0]).join('')}</AvatarFallback>
                                                     </Avatar>
                                                     <div>
-                                                        <div className="font-medium">{employee.name}</div>
+                                                        <Link 
+                                                            href={getEmployeePermalink(employee)}
+                                                            className="font-medium hover:underline hover:text-primary transition-colors cursor-pointer"
+                                                        >
+                                                            {employee.name}
+                                                        </Link>
                                                         <div className="flex items-center gap-2 text-xs text-muted-foreground">
                                                             <span>{employee.employeeId}</span>
                                                             <Separator orientation="vertical" className="h-3" />
@@ -538,7 +553,7 @@ export default function EmployeesPage() {
                                                             "h-9 font-medium text-xs w-auto rounded-full shadow-sm text-white",
                                                         )}
                                                         style={{
-                                                            backgroundColor: employee.shift === 'Day Shift' ? '#0A47A9' : employee.shift === 'Night Shift' ? '#2C812F' : undefined
+                                                            backgroundColor: employee.shift === 'Day Shift' ? 'hsl(var(--primary))' : employee.shift === 'Night Shift' ? 'hsl(var(--accent))' : undefined
                                                         }}
                                                     >
                                                         <SelectValue />
@@ -554,7 +569,7 @@ export default function EmployeesPage() {
                                                 </Badge>
                                             </TableCell>
                                             <TableCell>
-                                                <Badge variant="outline" className={cn('rounded-full', alphalistStatus === 'Completed' ? 'text-green-700 border-green-300' : 'text-orange-700 border-orange-300')}>
+                                                <Badge variant="outline" className={cn('rounded-full', alphalistStatus === 'Completed' ? 'text-green-700 border-green-300' : 'text-warning border-warning/30')}>
                                                     {alphalistStatus}
                                                 </Badge>
                                             </TableCell>
@@ -564,6 +579,11 @@ export default function EmployeesPage() {
                                                         <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end">
+                                                        <DropdownMenuItem asChild>
+                                                            <Link href={getEmployeePermalink(employee)} className="flex items-center cursor-pointer">
+                                                                <LinkIcon className="mr-2 h-4 w-4" /> Personal Account Page
+                                                            </Link>
+                                                        </DropdownMenuItem>
                                                         <DropdownMenuItem onClick={() => handleOpenDialog('view', employee)}>
                                                             <Eye className="mr-2 h-4 w-4" /> View Details
                                                         </DropdownMenuItem>

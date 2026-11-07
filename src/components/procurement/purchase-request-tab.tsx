@@ -46,7 +46,7 @@ const getStatusBadgeVariant = (status: string) => {
     case "pending": return "bg-yellow-100 text-yellow-800";
     case "approved": return "bg-green-100 text-green-800";
     case "rejected": return "bg-red-100 text-red-800";
-    case "ordered": return "bg-blue-100 text-blue-800";
+    case "ordered": return "bg-info/10 text-info";
     default: return "secondary";
   }
 };
@@ -54,9 +54,9 @@ const getStatusBadgeVariant = (status: string) => {
 const getUrgencyBadgeVariant = (urgency: 'Low' | 'Medium' | 'High') => {
     switch (urgency) {
         case 'High': return 'bg-red-500 hover:bg-red-600';
-        case 'Medium': return 'bg-blue-500 hover:bg-blue-600';
-        case 'Low': return 'bg-gray-500 hover:bg-gray-600';
-        default: return 'bg-gray-500 hover:bg-gray-600';
+        case 'Medium': return 'bg-info hover:bg-info/90';
+        case 'Low': return 'bg-muted-foreground/40 hover:bg-muted-foreground/60';
+        default: return 'bg-muted-foreground/40 hover:bg-muted-foreground/60';
     }
 }
 
@@ -296,7 +296,7 @@ export function PurchaseRequestTab({ purchaseRequests: initialRequests }: Purcha
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="department">Sections</Label>
-                                    <Input id="department" value={formData.department || ''} placeholder="Auto-filled" readOnly className="bg-white" />
+                                    <Input id="department" value={formData.department || ''} placeholder="Auto-filled" readOnly className="bg-card" />
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="requestDate">Date Requested</Label>
@@ -333,7 +333,7 @@ export function PurchaseRequestTab({ purchaseRequests: initialRequests }: Purcha
                             <Label className="text-lg font-semibold">Items</Label>
                             <div className="border rounded-lg p-2 space-y-2 bg-muted/30">
                                 {(formData.items || []).map((item, index) => (
-                                    <div key={index} className="grid grid-cols-[1fr_100px_120px_140px_auto] items-end gap-2 p-2 bg-white rounded-md shadow-sm">
+                                    <div key={index} className="grid grid-cols-1 items-end gap-2 rounded-md bg-card p-2 shadow-sm sm:grid-cols-[1fr_100px_120px_140px_auto]">
                                         <div className="space-y-1"><Label className="text-xs">Item Name</Label><Input placeholder="e.g., Laptop" value={item.name} onChange={e => handleItemChange(index, 'name', e.target.value)}/></div>
                                         <div className="space-y-1"><Label className="text-xs">Quantity</Label><Input type="number" className="w-full" value={item.quantity} onChange={e => handleItemChange(index, 'quantity', e.target.valueAsNumber || 1)}/></div>
                                         <div className="space-y-1"><Label className="text-xs">Est. Price</Label><Input type="number" placeholder="0.00" className="w-full" value={item.estPrice} onChange={e => handleItemChange(index, 'estPrice', e.target.valueAsNumber || 0)}/></div>

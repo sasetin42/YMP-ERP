@@ -257,21 +257,30 @@ export default function BillOfMaterialsPage() {
                         <div className="space-y-4">
                             <h3 className="font-semibold text-lg">Components</h3>
                              <div className="border rounded-lg p-2 space-y-2 bg-muted/30">
-                                <div className="grid grid-cols-[1fr_120px_100px_auto] gap-2 items-center text-xs font-medium text-muted-foreground px-2">
+                                <div className="hidden grid-cols-[1fr_120px_100px_auto] items-center gap-2 px-2 text-xs font-medium text-muted-foreground sm:grid">
                                     <span>Component / Raw Material</span>
                                     <span className="text-right">Quantity</span>
                                     <span>UOM</span>
                                 </div>
                                 {formData.components?.map(comp => (
-                                    <div key={comp.id} className="grid grid-cols-[1fr_120px_100px_auto] gap-2 items-center p-2 bg-white rounded-md shadow-sm">
-                                        <ItemCombobox 
-                                            items={rawMaterials} 
-                                            value={comp.itemId}
-                                            onChange={(value) => handleComponentChange(comp.id, 'itemId', value)}
-                                        />
-                                        <Input type="number" value={comp.quantity} onChange={e => handleComponentChange(comp.id, 'quantity', e.target.valueAsNumber)} className="text-right" />
-                                        <Input value={comp.uom} readOnly className="bg-muted" />
-                                        <Button variant="ghost" size="icon" onClick={() => removeComponent(comp.id)}><Trash2 className="h-4 w-4 text-destructive"/></Button>
+                                    <div key={comp.id} className="grid grid-cols-1 items-center gap-2 rounded-md bg-white p-2 shadow-sm sm:grid-cols-[1fr_120px_100px_auto]">
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px] sm:hidden">Component / Raw Material</Label>
+                                            <ItemCombobox 
+                                                items={rawMaterials} 
+                                                value={comp.itemId}
+                                                onChange={(value) => handleComponentChange(comp.id, 'itemId', value)}
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px] sm:hidden">Quantity</Label>
+                                            <Input aria-label="Quantity" type="number" value={comp.quantity} onChange={e => handleComponentChange(comp.id, 'quantity', e.target.valueAsNumber)} className="text-right" />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px] sm:hidden">UOM</Label>
+                                            <Input aria-label="Unit of measure" value={comp.uom} readOnly className="bg-muted" />
+                                        </div>
+                                        <Button variant="ghost" size="icon" className="justify-self-start sm:justify-self-auto" onClick={() => removeComponent(comp.id)}><Trash2 className="h-4 w-4 text-destructive"/></Button>
                                     </div>
                                 ))}
                             </div>

@@ -1,6 +1,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import React, { useState, useMemo } from 'react';
 import {
   Table,
@@ -49,9 +51,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 const getStatusBadgeVariant = (status: string) => {
     switch(status) {
         case 'Completed': return 'bg-green-100 text-green-800 border-green-200';
-        case 'In Progress': return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'In Progress': return 'bg-info/10 text-info border-info/25';
         case 'Pending': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-        case 'Cancelled': return 'bg-gray-100 text-gray-700 border-gray-200';
+        case 'Cancelled': return 'bg-muted text-foreground/80 border-border';
         default: return 'outline';
     }
 }
@@ -174,11 +176,11 @@ export default function WorkOrdersPage() {
     return (
         <>
             <div className="space-y-6">
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Total Orders</CardTitle><FileSignature className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.totalWos}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Pending</CardTitle><Clock className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold text-yellow-600">{kpiData.pending}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">In Progress</CardTitle><Loader2 className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold text-blue-600">{kpiData.inProgress}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Completed</CardTitle><CheckCircle className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold text-green-600">{kpiData.completed}</div></CardContent></Card>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    <StatCard title="Total Orders" value={<>{kpiData.totalWos}</>} icon={FileSignature} color="text-primary" />
+                    <StatCard title="Pending" value={<>{kpiData.pending}</>} icon={Clock} color="text-warning" />
+                    <StatCard title="In Progress" value={<>{kpiData.inProgress}</>} icon={Loader2} color="text-primary" />
+                    <StatCard title="Completed" value={<>{kpiData.completed}</>} icon={CheckCircle} color="text-success" />
                 </div>
                 <Card>
                     <CardHeader>

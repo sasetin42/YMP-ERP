@@ -141,7 +141,7 @@ export default function GeneralAdminExpensesReportPage({ accounts, journalEntrie
                 <CardContent className="p-0">
                     <Table className="print:text-[9px] print:leading-none">
                         <TableHeader className="bg-white sticky top-0 shadow-sm z-10 print:static print:shadow-none">
-                            <TableRow className="border-t-2 border-gray-300 print:border-gray-400 print:text-[9px] print:h-auto">
+                            <TableRow className="border-t-2 border-input print:border-border print:text-[9px] print:h-auto">
                                 <TableHead className="w-1/3 py-2 text-[12px] print:py-0.5 print:h-auto print:text-[9px] print:leading-none">Account Name</TableHead>
                                 <TableHead className="text-right py-2 text-[12px] print:py-0.5 print:h-auto print:text-[9px] print:leading-none">This Month</TableHead>
                                 <TableHead className="text-right py-2 text-[12px] print:py-0.5 print:h-auto print:text-[9px] print:leading-none">Year to Date</TableHead>
@@ -156,7 +156,7 @@ export default function GeneralAdminExpensesReportPage({ accounts, journalEntrie
                             ))}
                         </TableBody>
                         <TableFooter>
-                            <TableRow className="bg-gray-200 font-bold text-base print:text-[10px] print:h-auto print:bg-gray-100">
+                            <TableRow className="bg-muted font-bold text-base print:text-[10px] print:h-auto print:bg-muted">
                                 <TableCell className="text-[12px] print:py-0.5 print:text-[10px] print:leading-tight">TOTAL</TableCell>
                                 <TableCell className="text-right text-[12px] print:py-0.5 print:text-[10px] print:leading-tight">{formatCurrency(totals.thisMonth)}</TableCell>
                                 <TableCell className="text-right text-[12px] print:py-0.5 print:text-[10px] print:leading-tight">{formatCurrency(totals.ytd)}</TableCell>
@@ -194,7 +194,7 @@ const ReportRowGroup = ({ row }: { row: any }) => {
 
     return (
         <React.Fragment>
-            <TableRow className="bg-muted hover:bg-muted/80 font-semibold cursor-pointer print:bg-gray-100 print:h-auto" onClick={() => setIsOpen(!isOpen)}>
+            <TableRow className="bg-muted hover:bg-muted/80 font-semibold cursor-pointer print:bg-muted print:h-auto" onClick={() => setIsOpen(!isOpen)}>
                 <TableCell colSpan={6} className="py-2 text-[12px] print:py-0.5 print:text-[9px] print:leading-tight">
                     <div className="flex items-center gap-2">
                         {isOpen ? <ChevronDown className="h-4 w-4 print:h-3 print:w-3" /> : <ChevronRightIcon className="h-4 w-4 print:h-3 print:w-3" />}

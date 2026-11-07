@@ -7,11 +7,12 @@ import { OfflineIndicator } from '@/components/ui/offline-indicator';
 import { SyncStatusProvider } from '@/contexts/sync-status-context';
 import { ClientOnly } from "@/components/client-only";
 import { TopBarLoader } from '@/components/top-bar-loader';
+import { ThemeProvider } from '@/components/theme-provider';
 
 const mavenPro = Maven_Pro({ 
   subsets: ['latin'], 
   variable: '--font-body',
-  weight: ['400', '500', '600', '700', '800', '900'],
+  weight: ['400', '500', '600', '700'],
 });
 
 export const metadata: Metadata = {
@@ -36,11 +37,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport = {
-  themeColor: '#000000',
+  themeColor: '#f8fafc',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default function RootLayout({
@@ -50,7 +49,17 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={cn("font-sans antialiased", mavenPro.variable)} suppressHydrationWarning>
+      <body className={cn("font-sans antialiased", mavenPro.variable, mavenPro.className)} suppressHydrationWarning>
+        <script dangerouslySetInnerHTML={{ __html: `
+          (function() {
+            try {
+              var stored = localStorage.getItem('yamashita-theme') || 'light';
+              var isDark = stored === 'dark';
+              document.documentElement.classList.toggle('dark', isDark);
+              document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+            } catch (e) {}
+          })();
+        `}} />
         <script dangerouslySetInnerHTML={{ __html: `
           (function() {
             var originalWarn = console.warn;
@@ -93,6 +102,7 @@ export default function RootLayout({
             }, true);
           })();
         `}} />
+        <ThemeProvider>
         <SyncStatusProvider>
           <TopBarLoader />
           <div className="relative flex min-h-screen flex-col" suppressHydrationWarning>
@@ -103,6 +113,7 @@ export default function RootLayout({
             </ClientOnly>
           </div>
         </SyncStatusProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

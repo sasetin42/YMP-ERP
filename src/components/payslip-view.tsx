@@ -27,11 +27,11 @@ const getInvoiceStatusBadgeVariant = (status: string) => {
         case "paid":
             return "bg-green-100 text-green-800 border-green-200";
         case "sent":
-            return "bg-blue-100 text-blue-800 border-blue-200";
+            return "bg-info/10 text-info border-info/25";
         case "overdue":
             return "bg-red-100 text-red-800 border-red-200";
         case "draft":
-            return "bg-gray-100 text-gray-800 border-gray-200";
+            return "bg-muted text-foreground/80 border-border";
         default:
             return "secondary";
     }
@@ -94,7 +94,7 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                                 unoptimized
                             />
                         ) : (
-                            <div className="h-20 w-20 bg-gray-200 flex items-center justify-center text-gray-500 text-sm">Logo</div>
+                            <div className="h-20 w-20 bg-muted flex items-center justify-center text-muted-foreground text-sm">Logo</div>
                         )}
                         <div className="text-xs">
                             <p className="font-bold text-lg" style={{ color: 'var(--print-color)', lineHeight: '20px' }}>{systemSettings?.invoiceHeaderName || 'YAMASHITA MOLD PHILIPPINES CORPORATION'}</p>
@@ -109,12 +109,12 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                             {documentTitle}
                         </h1>
                         <div className="space-y-1 text-xs">
-                            {!isInvoice && !isPurchaseOrder && <p><span className="font-semibold text-gray-600">Run ID:</span> {payslip?.runId || 'N/A'}</p>}
-                            {!isInvoice && !isPurchaseOrder && <p><span className="font-semibold text-gray-600">Period:</span> {payslip?.runPeriod || 'N/A'}</p>}
-                            {isInvoice && <p><span className="font-semibold text-gray-600">Invoice ID:</span> {payslip.id}</p>}
-                            <p><span className="font-semibold text-gray-600">{documentDateLabel}</span> {format(parseISO(payslip.orderDate || payslip.date || payslip.runDate || '2025-08-06'), "MMM dd, yyyy")}</p>
-                            {payslipSettings?.showDueDate && (payslip.deliveryDate || payslip.dueDate || isInvoice || isPurchaseOrder) && <p><span className="font-semibold text-gray-600">{documentDueDateLabel}</span> {format(parseISO(payslip.deliveryDate || payslip.dueDate || payslip.runDate || '2025-09-05'), "MMM dd, yyyy")}</p>}
-                            {isInvoice && (payslip.salesOrder?.customerPoNumber || 'YMP-10089532') && <p><span className="font-semibold text-gray-600">P.O. No:</span> {payslip.salesOrder?.customerPoNumber || 'YMP-10089532'}</p>}
+                            {!isInvoice && !isPurchaseOrder && <p><span className="font-semibold text-muted-foreground">Run ID:</span> {payslip?.runId || 'N/A'}</p>}
+                            {!isInvoice && !isPurchaseOrder && <p><span className="font-semibold text-muted-foreground">Period:</span> {payslip?.runPeriod || 'N/A'}</p>}
+                            {isInvoice && <p><span className="font-semibold text-muted-foreground">Invoice ID:</span> {payslip.id}</p>}
+                            <p><span className="font-semibold text-muted-foreground">{documentDateLabel}</span> {format(parseISO(payslip.orderDate || payslip.date || payslip.runDate || '2025-08-06'), "MMM dd, yyyy")}</p>
+                            {payslipSettings?.showDueDate && (payslip.deliveryDate || payslip.dueDate || isInvoice || isPurchaseOrder) && <p><span className="font-semibold text-muted-foreground">{documentDueDateLabel}</span> {format(parseISO(payslip.deliveryDate || payslip.dueDate || payslip.runDate || '2025-09-05'), "MMM dd, yyyy")}</p>}
+                            {isInvoice && (payslip.salesOrder?.customerPoNumber || 'YMP-10089532') && <p><span className="font-semibold text-muted-foreground">P.O. No:</span> {payslip.salesOrder?.customerPoNumber || 'YMP-10089532'}</p>}
                         </div>
                     </div>
                 </header>
@@ -132,18 +132,18 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                             </>
                         ) : (
                             <>
-                                <p className="text-gray-600">{payslip?.employeeEmail}</p>
-                                <p className="text-gray-600">Employee ID: {payslip?.employeeId}</p>
+                                <p className="text-muted-foreground">{payslip?.employeeEmail}</p>
+                                <p className="text-muted-foreground">Employee ID: {payslip?.employeeId}</p>
                             </>
                         )}
                     </div>
                     {!isInvoice && !isPurchaseOrder && employee && (
                         <div>
                             <p className="font-bold uppercase text-black text-base">EMPLOYMENT DETAILS:</p>
-                            <p><span className="font-semibold text-gray-600">Section:</span> {employee.department}</p>
-                            <p><span className="font-semibold text-gray-600">Position:</span> {employee.designation}</p>
-                            <p><span className="font-semibold text-gray-600">Date Hired:</span> {format(parseISO(employee.dateOfJoining), "MMM dd, yyyy")}</p>
-                            <p><span className="font-semibold text-gray-600">Cutoff:</span> {payslip.cutoff || 'N/A'}</p>
+                            <p><span className="font-semibold text-muted-foreground">Section:</span> {employee.department}</p>
+                            <p><span className="font-semibold text-muted-foreground">Position:</span> {employee.designation}</p>
+                            <p><span className="font-semibold text-muted-foreground">Date Hired:</span> {format(parseISO(employee.dateOfJoining), "MMM dd, yyyy")}</p>
+                            <p><span className="font-semibold text-muted-foreground">Cutoff:</span> {payslip.cutoff || 'N/A'}</p>
                         </div>
                     )}
                     {isInvoice && (
@@ -235,21 +235,21 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                             {payslipSettings?.showNotes && invoiceNotes && (
                                 <div>
                                     <h4 className="font-bold">Notes:</h4>
-                                    <p className="text-[12px] leading-[16px] text-gray-600 whitespace-pre-wrap">{invoiceNotes}</p>
+                                    <p className="text-[12px] leading-[16px] text-muted-foreground whitespace-pre-wrap">{invoiceNotes}</p>
                                 </div>
                             )}
                         </div>
                         <div className="space-y-2">
                             {payslipSettings?.showVatBreakdown && (
                                 <>
-                                    <div className="flex justify-between text-xs"><span className="text-gray-500">Vatable Sales:</span><span>₱{(payslip.vatableSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                                    <div className="flex justify-between text-xs"><span className="text-gray-500">VAT-Exempt Sales:</span><span>₱{(payslip.vatExemptSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                                    <div className="flex justify-between text-xs"><span className="text-gray-500">Zero-Rated Sales:</span><span>₱{(payslip.zeroRatedSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                                    <div className="flex justify-between text-xs"><span className="text-muted-foreground">Vatable Sales:</span><span>₱{(payslip.vatableSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                                    <div className="flex justify-between text-xs"><span className="text-muted-foreground">VAT-Exempt Sales:</span><span>₱{(payslip.vatExemptSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                                    <div className="flex justify-between text-xs"><span className="text-muted-foreground">Zero-Rated Sales:</span><span>₱{(payslip.zeroRatedSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
                                     <div className="flex justify-between font-semibold"><span >Total Sales:</span><span>₱{(payslip.totalAmount).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
                                 </>
                             )}
                             <div className="flex justify-between"><span>Subtotal:</span><span>₱{payslip?.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                            {discountAmount > 0 && <div className="flex justify-between"><span className="text-gray-500">Discount:</span><span>- ₱{discountAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>}
+                            {discountAmount > 0 && <div className="flex justify-between"><span className="text-muted-foreground">Discount:</span><span>- ₱{discountAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>}
                             {payslipSettings?.showVatBreakdown && <div className="flex justify-between"><span>VAT (12%):</span><span>₱{payslip?.vat.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>}
                             <Separator />
                             <div className="flex justify-between font-bold text-base"><span >Total:</span><span style={{ color: 'var(--print-color)' }}>₱{(totalAmountDue || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
@@ -273,26 +273,26 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                             </div>
                             <div className="border-t w-full pt-1">
                                 <p className="font-semibold">{payslipSettings.preparedByName || ''}</p>
-                                <p className="text-gray-500">{payslipSettings.preparedByLabel}</p>
+                                <p className="text-muted-foreground">{payslipSettings.preparedByLabel}</p>
                             </div>
                         </div>
                         <div className="flex flex-col items-center">
                             <div className="h-12"></div>
                             <div className="border-t w-full pt-1">
                                 <p className="font-semibold">{payslipSettings.receivedByName || ''}</p>
-                                <p className="text-gray-500">{payslipSettings.receivedByLabel}</p>
+                                <p className="text-muted-foreground">{payslipSettings.receivedByLabel}</p>
                             </div>
                         </div>
                         <div className="flex flex-col items-center">
                             <div className="h-12"></div>
                             <div className="border-t w-full pt-1">
                                 <p className="font-semibold">{payslipSettings.verifiedByName || ''}</p>
-                                <p className="text-gray-500">{payslipSettings.verifiedByLabel}</p>
+                                <p className="text-muted-foreground">{payslipSettings.verifiedByLabel}</p>
                             </div>
                         </div>
                     </div>
                     {payslipSettings?.showNotes && payslipSettings?.footerMessage && (
-                        <p className="mt-8 pt-4 border-t text-center text-gray-500">{payslipSettings.footerMessage}</p>
+                        <p className="mt-8 pt-4 border-t text-center text-muted-foreground">{payslipSettings.footerMessage}</p>
                     )}
                 </footer>
             </div>

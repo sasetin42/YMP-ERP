@@ -51,6 +51,7 @@ export const useAuth = () => {
   };
 
   const signup = async (email: string, password: string, displayName: string, additionalData: any = {}) => {
+    const normalizedEmail = email.trim().toLowerCase();
     setLoading(true);
     setError(null);
     setMessage(null);
@@ -63,7 +64,7 @@ export const useAuth = () => {
     }
 
     const db = getDb();
-    const usersQuery = query(collection(db, "users"), where("email", "==", email));
+    const usersQuery = query(collection(db, "users"), where("email", "==", normalizedEmail));
     const querySnapshot = await getDocs(usersQuery);
     if (!querySnapshot.empty) {
       const errorMsg = 'An account with this email already exists in the ERP system.';
@@ -75,7 +76,7 @@ export const useAuth = () => {
     try {
       // Call the server-side Genkit flow to handle user creation
       const result = await createUser({
-        email,
+        email: normalizedEmail,
         password,
         displayName,
         additionalData
@@ -97,10 +98,11 @@ export const useAuth = () => {
   };
 
   const login = async (email: string, password: string) => {
+    const normalizedEmail = email.trim().toLowerCase();
     setLoading(true);
     setError(null);
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
+      const userCredential = await signInWithEmailAndPassword(auth, normalizedEmail, password);
       const user = userCredential.user;
 
       const db = getDb();
@@ -113,6 +115,12 @@ export const useAuth = () => {
         userData = userDoc.data();
       } else {
         setError('User profile not found in database.');
+        await signOut(auth);
+        return;
+      }
+
+      if (userData && userData.status === 'inactive') {
+        setError('This account is deactivated. Please contact an administrator.');
         await signOut(auth);
         return;
       }
@@ -142,7 +150,9 @@ export const useAuth = () => {
           console.warn("Could not write login success log:", logErr);
         }
 
-        router.push('/dashboard');
+        // Employees still on the provisioned default password land on their
+        // own workspace, where they can set a private password.
+        router.push(userData.mustChangePassword ? '/dashboard/employee-page' : '/dashboard');
       } else {
         setError('User role not found. Please contact support.');
         await signOut(auth);
@@ -154,7 +164,7 @@ export const useAuth = () => {
         await addDocument('securityLogs', {
           timestamp: serverTimestamp(),
           event: "Failed login attempt",
-          user: email, // Log the email used for the attempt
+          user: normalizedEmail, // Log the email used for the attempt
           ip: "203.177.45.123", // Mock IP
           status: "Warning"
         });

@@ -4,16 +4,23 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "emulators": "node scripts/emulators.mjs",
+    "emulators:seed": "node functions/seed-emulator.js",
+    "dev:emulator": "node scripts/dev-emulator.mjs",
     "genkit:dev": "genkit start -- tsx src/ai/dev.ts",
     "genkit:watch": "genkit start -- tsx --watch src/ai/dev.ts",
     "build": "next build",
+    "build:safe": "node scripts/safe-build.mjs",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke:production": "node scripts/smoke-production-login.mjs",
     "deploy": "firebase deploy --non-interactive"
   },
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "dependencies": {
     "@genkit-ai/googleai": "^1.0.0",
@@ -85,6 +92,7 @@
     "genkit-cli": "^1.0.0",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^2.1.9"
   }
 }

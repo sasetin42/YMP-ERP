@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ymp-erp-v5';
+const CACHE_NAME = 'ymp-erp-v6';
 const OFFLINE_PAGE = '/offline.html';
 const NAVIGATION_PAGE = '/dashboard/qr-attendance';
 
@@ -94,7 +94,16 @@ self.addEventListener('fetch', function(event) {
     // Navigations: network-first with redirect follow, fallback to cache, then offline.html
     if (request.mode === 'navigate') {
       event.respondWith(
-        fetch(request, { redirect: 'follow' }).catch(function() {
+        fetch(request, { redirect: 'follow' }).then(function(response) {
+          // Keep the latest app shell so the scanner still opens without a network
+          if (response && response.status === 200 && response.type === 'basic') {
+            var responseClone = response.clone();
+            caches.open(CACHE_NAME).then(function(cache) {
+              cache.put(request, responseClone);
+            });
+          }
+          return response;
+        }).catch(function() {
           return caches.match(request).then(function(cached) {
             if (cached) return cached;
             return caches.match(NAVIGATION_PAGE).then(function(navPage) {

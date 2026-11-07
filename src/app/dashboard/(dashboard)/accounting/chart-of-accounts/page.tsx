@@ -490,7 +490,7 @@ export default function ChartOfAccountsPage() {
                                 {isRefreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
                                 Refresh Balances
                             </Button>
-                            <Button variant="outline" className="border-blue-600 text-blue-600 hover:bg-blue-50" onClick={handleReconcile} disabled={isRefreshing || isReconciling}>
+                            <Button variant="outline" className="border-primary text-primary hover:bg-primary/5" onClick={handleReconcile} disabled={isRefreshing || isReconciling}>
                                 {isReconciling ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
                                 Reconcile Balances
                             </Button>
@@ -577,7 +577,7 @@ export default function ChartOfAccountsPage() {
                                                     <TableCell className="text-muted-foreground">{getParentName(account.parentId)}</TableCell>
                                                     <TableCell className={cn("text-right font-mono", getRollupBalance(account.id) < 0 && "text-destructive")}>₱{getRollupBalance(account.id).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                                                     <TableCell>
-                                                        <Badge variant={account.status === 'active' ? 'secondary' : 'outline'} className={cn('font-normal', account.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700')}>
+                                                        <Badge variant={account.status === 'active' ? 'secondary' : 'outline'} className={cn('font-normal', account.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-muted text-foreground/80')}>
                                                             {account.status === 'active' ? 'Active' : 'Inactive'}
                                                         </Badge>
                                                     </TableCell>
@@ -836,7 +836,7 @@ export default function ChartOfAccountsPage() {
                             </div>
                         ) : (
                             <div className="space-y-4">
-                                <div className="text-xs text-amber-600 font-semibold">
+                                <div className="text-xs text-warning font-semibold">
                                     Found {discrepancies.length} discrepancy(ies) between cached balances and the ledger totals:
                                 </div>
                                 <div className="max-h-48 overflow-y-auto border rounded-md p-2 divide-y text-xs">
@@ -848,7 +848,7 @@ export default function ChartOfAccountsPage() {
                                             <div className="text-right font-mono">
                                                 <span className="text-muted-foreground">Current: ₱{d.currentBalance.toLocaleString()}</span>
                                                 <span className="mx-1">→</span>
-                                                <span className="text-blue-600 font-bold">Ledger: ₱{d.calculatedBalance.toLocaleString()}</span>
+                                                <span className="text-primary font-bold">Ledger: ₱{d.calculatedBalance.toLocaleString()}</span>
                                             </div>
                                         </div>
                                     ))}
@@ -862,7 +862,7 @@ export default function ChartOfAccountsPage() {
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setIsReconcileDialogOpen(false)}>Close</Button>
                         {discrepancies.length > 0 && (
-                            <Button onClick={handleFixBalances} disabled={isReconciling} className="bg-blue-600 hover:bg-blue-700 text-white">
+                            <Button onClick={handleFixBalances} disabled={isReconciling} className="bg-primary hover:bg-primary/90 text-white">
                                 Correct Balances
                             </Button>
                         )}

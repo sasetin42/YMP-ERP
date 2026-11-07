@@ -1,5 +1,6 @@
-
 'use client'
+
+import { StatCard } from '@/components/stat-card';
 
 import * as React from 'react';
 import {
@@ -381,10 +382,10 @@ export default function AttendancePage() {
         const totalOtHours = formatMinutes(totalOtMinutes);
 
         return [
-            { title: "Present Today", value: presentCount.toString(), icon: UserCheck, color: "text-green-500", description: "Number of employees who have clocked in today." },
-            { title: "Absent Today", value: absentCount.toString(), icon: AlertTriangle, color: "text-red-500", description: "Number of active employees who have not clocked in." },
-            { title: "Late Arrivals", value: lateCount.toString(), icon: Clock, color: "text-orange-500", description: "Employees who clocked in after the grace period." },
-            { title: "Total OT Hours", value: totalOtHours === "—" ? "0h" : totalOtHours, icon: TrendingUp, color: "text-blue-500", description: "Total overtime hours accumulated today." },
+            { title: "Present Today", value: presentCount.toString(), icon: UserCheck, color: "text-success", description: "Number of employees who have clocked in today." },
+            { title: "Absent Today", value: absentCount.toString(), icon: AlertTriangle, color: "text-destructive", description: "Number of active employees who have not clocked in." },
+            { title: "Late Arrivals", value: lateCount.toString(), icon: Clock, color: "text-warning", description: "Employees who clocked in after the grace period." },
+            { title: "Total OT Hours", value: totalOtHours === "—" ? "0h" : totalOtHours, icon: TrendingUp, color: "text-info", description: "Total overtime hours accumulated today." },
         ];
     }, [attendanceRecords, employees, getAttendanceMetricsForEmployee]);
 
@@ -394,8 +395,8 @@ export default function AttendancePage() {
             <div className="space-y-6">
                 <div className="flex justify-between items-center">
                     <div>
-                        <h1 className="text-2xl font-bold">Attendance Management</h1>
-                        <p className="text-muted-foreground">Track employee attendance, overtime, and compliance with Philippine labor standards.</p>
+                        <h1 className="page-title">Attendance Management</h1>
+                        <p className="page-subtitle">Track employee attendance, overtime, and compliance with Philippine labor standards.</p>
                     </div>
                     <div className="flex items-center gap-3">
                         <LiveStatusIndicator />
@@ -405,25 +406,16 @@ export default function AttendancePage() {
                     </div>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {dailyAnalytics.map((kpi) => (
-                        <div key={kpi.title} className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                            <kpi.icon className={cn("h-8 w-8", kpi.color)} />
-                            <div>
-                                <p className="text-muted-foreground text-sm font-medium flex items-center gap-1.5">
-                                    {kpi.title}
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" />
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                            <p>{kpi.description}</p>
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </p>
-                                <p className="text-2xl font-bold">{kpi.value}</p>
-                            </div>
-                        </div>
+                        <StatCard
+                            key={kpi.title}
+                            title={kpi.title}
+                            value={kpi.value}
+                            icon={kpi.icon}
+                            description={kpi.description}
+                            color={kpi.color}
+                        />
                     ))}
                 </div>
 
@@ -513,7 +505,7 @@ export default function AttendancePage() {
                         </div>
 
                         <div className="col-span-2 mt-2">
-                            <h4 className="font-semibold text-sm mb-2 text-slate-700 bg-slate-100 p-1 rounded border border-slate-200 flex items-center gap-2">
+                            <h4 className="font-semibold text-sm mb-2 text-foreground/80 bg-muted p-1 rounded border border-border flex items-center gap-2">
                                 🌙 Night Shift
                             </h4>
                         </div>
@@ -742,49 +734,49 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                     <TableHeader>
                         <TableRow>
                             <TableHead rowSpan={2} className="text-[12px] border-r">Employee</TableHead>
-                            <TableHead colSpan={7} className="text-center text-[12px] border-r bg-slate-50 text-slate-700">Previous Day Attendance (Auto-Detected) ⏪</TableHead>
-                            <TableHead colSpan={7} className="text-center text-[12px] border-r bg-blue-50 text-blue-700">Present Day Attendance (Active Session) ⏩</TableHead>
+                            <TableHead colSpan={7} className="text-center text-[12px] border-r bg-muted/40 text-foreground/80">Previous Day Attendance (Auto-Detected) ⏪</TableHead>
+                            <TableHead colSpan={7} className="text-center text-[12px] border-r bg-info/10 text-info">Present Day Attendance (Active Session) ⏩</TableHead>
                             <TableHead rowSpan={2} className="text-[12px]">Actions</TableHead>
                         </TableRow>
                         <TableRow>
                             {/* Previous Day Columns */}
-                            <TableHead className="text-[10px] bg-slate-50/50">
+                            <TableHead className="text-[10px] bg-muted/30">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">In</TooltipTrigger>
                                     <TooltipContent>Clock In Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-slate-50/50">
+                            <TableHead className="text-[10px] bg-muted/30">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Out</TooltipTrigger>
                                     <TooltipContent>Clock Out Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-slate-50/50">
+                            <TableHead className="text-[10px] bg-muted/30">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Brk</TooltipTrigger>
                                     <TooltipContent>Total Break Duration</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-slate-50/50">
+                            <TableHead className="text-[10px] bg-muted/30">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Tot</TooltipTrigger>
                                     <TooltipContent>Total Net Work Hours</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-slate-50/50">
+                            <TableHead className="text-[10px] bg-muted/30">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">OT</TooltipTrigger>
                                     <TooltipContent>Overtime Hours (Calculated)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-slate-50/50">
+                            <TableHead className="text-[10px] bg-muted/30">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Late</TooltipTrigger>
                                     <TooltipContent>Late Arrival (Minutes)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-slate-50/50 border-r">
+                            <TableHead className="text-[10px] bg-muted/30 border-r">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Early</TooltipTrigger>
                                     <TooltipContent>Early Departure (Minutes)</TooltipContent>
@@ -792,43 +784,43 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                             </TableHead>
 
                             {/* Present Day Columns */}
-                            <TableHead className="text-[10px] bg-blue-50/30">
+                            <TableHead className="text-[10px] bg-info/[0.04]">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">In</TooltipTrigger>
                                     <TooltipContent>Clock In Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-blue-50/30">
+                            <TableHead className="text-[10px] bg-info/[0.04]">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Out</TooltipTrigger>
                                     <TooltipContent>Clock Out Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-blue-50/30">
+                            <TableHead className="text-[10px] bg-info/[0.04]">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Brk</TooltipTrigger>
                                     <TooltipContent>Total Break Duration</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-blue-50/30">
+                            <TableHead className="text-[10px] bg-info/[0.04]">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Tot</TooltipTrigger>
                                     <TooltipContent>Total Net Work Hours</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-blue-50/30">
+                            <TableHead className="text-[10px] bg-info/[0.04]">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">OT</TooltipTrigger>
                                     <TooltipContent>Overtime Hours (Calculated)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-blue-50/30">
+                            <TableHead className="text-[10px] bg-info/[0.04]">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Late</TooltipTrigger>
                                     <TooltipContent>Late Arrival (Minutes)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-blue-50/30 border-r">
+                            <TableHead className="text-[10px] bg-info/[0.04] border-r">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Early</TooltipTrigger>
                                     <TooltipContent>Early Departure (Minutes)</TooltipContent>
@@ -845,13 +837,13 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                             return (
                                 <TableRow key={d.employee.id}>
                                     <TableCell className="text-[12px] border-r">
-                                        <div className="font-medium text-[13px] text-slate-800">{d.employee.name}</div>
+                                        <div className="font-medium text-[13px] text-foreground">{d.employee.name}</div>
                                         <div className="mt-1.5 flex items-center gap-2">
                                             <Badge variant="outline" className={cn(
                                                 "text-[10px] items-center gap-1.5 px-2 py-0.5 rounded-md border shadow-sm font-normal",
-                                                shiftName === 'Day Shift' ? "bg-[#0A47A9] text-white border-[#0A47A9]" :
-                                                    shiftName === 'Night Shift' ? "bg-[#418D43] text-white border-[#418D43]" :
-                                                        "bg-gray-50 text-gray-600 border-gray-100"
+                                                shiftName === 'Day Shift' ? "bg-primary text-white border-primary" :
+                                                    shiftName === 'Night Shift' ? "bg-accent text-white border-accent" :
+                                                        "bg-muted/40 text-muted-foreground border-border/60"
                                             )}>
                                                 {shiftName === 'Day Shift' ? <Sun className="h-3 w-3" /> :
                                                     shiftName === 'Night Shift' ? <Moon className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
@@ -859,7 +851,7 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                                             </Badge>
                                             <Badge variant={d.status === 'Present' ? 'secondary' : 'outline'} className={cn(
                                                 "text-[10px] items-center px-2 py-0.5 rounded-md border shadow-sm font-normal",
-                                                d.status === 'Present' ? 'bg-green-100 text-green-800 border-green-200' : 'bg-[#EF4444] text-white border-[#EF4444]'
+                                                d.status === 'Present' ? 'bg-success/10 text-success border-success/20' : 'bg-destructive text-white border-destructive'
                                             )}>
                                                 {d.status}
                                             </Badge>
@@ -867,22 +859,22 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                                     </TableCell>
 
                                     {/* Previous Day Data */}
-                                    <TableCell className="text-[12px] bg-slate-50/20">{prev.clockIn || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-slate-50/20">{prev.clockOut || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-slate-50/20">{prev.break || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-slate-50/20 font-medium">{prev.totalWork !== '—' ? prev.totalWork : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-slate-50/20">{prev.overtime !== '—' ? prev.overtime : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-slate-50/20 text-red-600">{prev.late !== '—' ? prev.late : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-slate-50/20 border-r text-orange-600">{prev.earlyLeaving !== '—' ? prev.earlyLeaving : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20">{prev.clockIn || '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20">{prev.clockOut || '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20">{prev.break || '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20 font-medium">{prev.totalWork !== '—' ? prev.totalWork : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20">{prev.overtime !== '—' ? prev.overtime : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20 text-red-600">{prev.late !== '—' ? prev.late : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-muted/20 border-r text-warning">{prev.earlyLeaving !== '—' ? prev.earlyLeaving : '—'}</TableCell>
 
                                     {/* Present Day Data */}
-                                    <TableCell className="text-[12px] bg-blue-50/10">{pres.clockIn || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-blue-50/10">{pres.clockOut || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-blue-50/10">{pres.break || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-blue-50/10 font-medium">{pres.totalWork !== '—' ? pres.totalWork : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-blue-50/10">{pres.overtime !== '—' ? pres.overtime : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-blue-50/10 text-red-600">{pres.late !== '—' ? pres.late : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-blue-50/10 border-r text-orange-600">{pres.earlyLeaving !== '—' ? pres.earlyLeaving : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.clockIn || '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.clockOut || '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.break || '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02] font-medium">{pres.totalWork !== '—' ? pres.totalWork : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.overtime !== '—' ? pres.overtime : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02] text-red-600">{pres.late !== '—' ? pres.late : '—'}</TableCell>
+                                    <TableCell className="text-[12px] bg-info/[0.02] border-r text-warning">{pres.earlyLeaving !== '—' ? pres.earlyLeaving : '—'}</TableCell>
                                     <TableCell className="text-[12px]">
                                         <DropdownMenu>
                                             <DropdownMenuTrigger asChild>

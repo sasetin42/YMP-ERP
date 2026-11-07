@@ -38,11 +38,11 @@ const getStatusBadgeVariant = (status: string) => {
     case "payment complete":
       return "bg-green-100 text-green-800 border-green-200";
     case "sent":
-      return "bg-blue-100 text-blue-800 border-blue-200";
+      return "bg-info/10 text-info border-info/25";
     case "overdue":
       return "bg-red-100 text-red-800 border-red-200";
     case "draft":
-      return "bg-gray-100 text-gray-800 border-gray-200";
+      return "bg-muted text-foreground/80 border-border";
     case "down payment":
     case "payment incomplete":
       return "bg-purple-100 text-purple-800 border-purple-200";
@@ -131,7 +131,7 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {Object.values(kpiData).map((kpi) => (
                         <Card key={kpi.title}>
-                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                            <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                                 <CardTitle className="text-sm font-medium flex items-center gap-1.5">
                                     {kpi.title}
                                     <Tooltip>
@@ -246,7 +246,7 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
                                             <Button 
                                                 size="sm" 
                                                 onClick={() => handleOpenPaymentsLog(invoice)} 
-                                                className="bg-[#2C812F] text-[#FFFFFF] hover:bg-[#2C812F]/90"
+                                                className="bg-success text-white hover:bg-success/90"
                                             >
                                                 <History className="mr-2 h-4 w-4" />
                                                 View Log

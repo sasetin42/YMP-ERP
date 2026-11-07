@@ -1,6 +1,6 @@
-
-
 'use client';
+
+import { StatCard } from '@/components/stat-card';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import jsPDF from 'jspdf';
@@ -123,10 +123,10 @@ export default function PayrollPage() {
     }, [payrollHistory]);
 
     const kpiData = [
-        { title: "Total Basic Pay", value: `₱${latestRunAnalytics.totalBasicPay.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: "text-blue-600" },
-        { title: "Total Deductions", value: `₱${latestRunAnalytics.totalDeductions.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: AlertCircle, color: "text-orange-500" },
-        { title: "Total Net Pay", value: `₱${latestRunAnalytics.totalNetPay.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: CheckCircle, color: "text-green-600" },
-        { title: "Total Employees", value: latestRunAnalytics.totalEmployees.toString(), icon: Users, color: "text-primary" },
+        { title: "Total Basic Pay", value: `₱${latestRunAnalytics.totalBasicPay.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: DollarSign, description: "Basic pay in the latest payroll run.", color: "text-primary" },
+        { title: "Total Deductions", value: `₱${latestRunAnalytics.totalDeductions.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: AlertCircle, description: "Statutory and company deductions.", color: "text-warning" },
+        { title: "Total Net Pay", value: `₱${latestRunAnalytics.totalNetPay.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: CheckCircle, description: "Take-home pay for the latest run.", color: "text-success" },
+        { title: "Total Employees", value: latestRunAnalytics.totalEmployees.toString(), icon: Users, description: "Payslips included in the latest run.", color: "text-primary" },
     ];
 
 
@@ -601,20 +601,20 @@ export default function PayrollPage() {
     return (
         <>
             <div className="space-y-6">
-                <div className="mb-4">
-                    <p className="text-sm text-muted-foreground">Semi-Monthly Payroll System: 1st Cutoff (1st - 15th) | 2nd Cutoff (16th - End of Month)</p>
+                <div className="space-y-1.5">
+                    <h1 className="page-title">Payroll</h1>
+                    <p className="page-subtitle">Semi-monthly payroll system: 1st cutoff (1st – 15th) · 2nd cutoff (16th – end of month)</p>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {kpiData.map((kpi) => (
-                        <Card key={kpi.title}>
-                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                                <CardTitle className="text-sm font-medium">{kpi.title}</CardTitle>
-                                <kpi.icon className={cn("h-5 w-5", kpi.color)} />
-                            </CardHeader>
-                            <CardContent>
-                                <div className={cn("text-2xl font-bold", kpi.color)}>{kpi.value}</div>
-                            </CardContent>
-                        </Card>
+                        <StatCard
+                            key={kpi.title}
+                            title={kpi.title}
+                            value={kpi.value}
+                            icon={kpi.icon}
+                            description={kpi.description}
+                            color={kpi.color}
+                        />
                     ))}
                 </div>
 

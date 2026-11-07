@@ -9,6 +9,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useCollection, useQueryCollection, setDocument } from '@/lib/firestore';
 import { format } from 'date-fns';
 import { QrScanner } from '@/components/qr-scanner';
+import { KioskClock } from '@/components/kiosk-clock';
+import { KioskScreensaver } from '@/components/kiosk-screensaver';
 import { audioFeedback } from '@/lib/audio-feedback';
 import { errorEmitter } from '@/lib/firebase/error-emitter';
 import { FirestorePermissionError } from '@/lib/firebase/errors';
@@ -39,6 +41,16 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TerminalOverlay } from '@/components/terminal-overlay';
+import { ThemeToggle } from '@/components/theme-toggle';
+import { useNetworkStatus } from '@/hooks/use-network-status';
+import {
+    queueAttendanceScan,
+    flushQueuedAttendance,
+    getQueuedScans,
+    getQueuedCount,
+    applyQueuedScans,
+    subscribeAttendanceQueue,
+} from '@/lib/offline/attendance-queue';
 
 
 interface ScanData {
@@ -119,16 +131,27 @@ export default function QrAttendancePage() {
     const { data: shiftTemplates } = useCollection<ShiftTemplate>('shifts');
     const [localScanHistory, setLocalScanHistory] = React.useState<ScanData[]>([]);
 
+    const { online: isOnline } = useNetworkStatus();
+    const [queuedCount, setQueuedCount] = React.useState(0);
+    const flushingRef = React.useRef(false);
+
+    React.useEffect(() => {
+        setQueuedCount(getQueuedCount());
+        return subscribeAttendanceQueue(() => setQueuedCount(getQueuedCount()));
+    }, []);
+
     const employees = React.useMemo(() => {
         return (rawEmployees || []).filter(emp => emp.role !== 'Admin');
     }, [rawEmployees]);
 
     const attendanceRecords = React.useMemo(() => {
-        return (dailyAttendance || []).reduce((acc: Record<string, DailyAttendanceDoc>, doc: DailyAttendanceDoc) => {
+        const base = (dailyAttendance || []).reduce((acc: Record<string, DailyAttendanceDoc>, doc: DailyAttendanceDoc) => {
             acc[doc.id] = doc;
             return acc;
         }, {});
-    }, [dailyAttendance]);
+        // Overlay scans captured while offline so they are visible before syncing
+        return applyQueuedScans(base as Record<string, any>) as Record<string, DailyAttendanceDoc>;
+    }, [dailyAttendance, queuedCount]);
 
     // Combine real-time feed with persisted local history and Firestore data
     const memoizedLiveFeed = React.useMemo(() => {
@@ -605,8 +628,38 @@ export default function QrAttendancePage() {
         const db = getDb();
         const docRef = doc(db, 'dailyAttendance', dateKey);
 
-        setDocument('dailyAttendance', dateKey, currentDayRecord)
-            .catch(async (serverError) => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            // Offline: keep the scan on this device and reflect it in the UI immediately
+            const offlineScan = {
+                dateKey,
+                employeeId: employee.id,
+                employeeName: employee.name,
+                empNo: employee.empNo,
+                shiftKey: shiftKey as 'dayShift' | 'nightShift',
+                time,
+                type: scanType,
+                status: newStatus,
+            };
+            queueAttendanceScan(offlineScan);
+            setQueuedCount(getQueuedCount());
+            toast({
+                title: 'Saved offline',
+                description: `${employee.name} — attendance queued and will sync when the connection returns.`,
+            });
+        } else {
+            setDocument('dailyAttendance', dateKey, currentDayRecord).catch(async (serverError) => {
+                const offlineScan = {
+                    dateKey,
+                    employeeId: employee.id,
+                    employeeName: employee.name,
+                    empNo: employee.empNo,
+                    shiftKey: shiftKey as 'dayShift' | 'nightShift',
+                    time,
+                    type: scanType,
+                    status: newStatus,
+                };
+                queueAttendanceScan(offlineScan);
+                setQueuedCount(getQueuedCount());
                 const permissionError = new FirestorePermissionError({
                     path: docRef.path,
                     operation: 'write',
@@ -614,6 +667,7 @@ export default function QrAttendancePage() {
                 });
                 errorEmitter.emit('permission-error', permissionError);
             });
+        }
 
         if (newStatus) {
             const designation = employee.position || employee.designation || 'Staff';
@@ -670,6 +724,32 @@ export default function QrAttendancePage() {
     }, [employees, attendanceRecords, securitySettings.antiSpam, toast, speak, playAudio, settings.restrictTime, shiftTemplates]);
 
 
+
+    const flushOfflineScans = React.useCallback(async () => {
+        if (typeof navigator === 'undefined' || !navigator.onLine) return;
+        if (flushingRef.current) return;
+        const pending = getQueuedScans();
+        if (!pending.length) return;
+        flushingRef.current = true;
+        try {
+            const synced = await flushQueuedAttendance(
+                (dateKey, record) => setDocument('dailyAttendance', dateKey, record),
+                attendanceRecords as Record<string, any>
+            );
+            setQueuedCount(getQueuedCount());
+            if (synced > 0) {
+                toast({ title: 'Offline scans synced', description: `${synced} queued attendance scan${synced === 1 ? '' : 's'} uploaded.` });
+            }
+        } finally {
+            flushingRef.current = false;
+        }
+    }, [attendanceRecords, toast]);
+
+    React.useEffect(() => {
+        flushOfflineScans();
+        window.addEventListener('online', flushOfflineScans);
+        return () => window.removeEventListener('online', flushOfflineScans);
+    }, [flushOfflineScans]);
 
     const handleExport = React.useCallback(() => {
         const dateKey = format(selectedDate, 'yyyy-MM-dd');
@@ -909,22 +989,26 @@ export default function QrAttendancePage() {
         });
     }, [employees, attendanceRecords, selectedDate, localScanHistory]);
 
-    // Enter full-screen (no password needed)
+    // Enter kiosk mode. The in-app layout always switches, even when the
+    // browser refuses the Fullscreen API (embedded webviews, iOS Safari), so
+    // the expand button never silently does nothing.
     const enterFullScreen = React.useCallback(() => {
-        if (!document.fullscreenElement) {
-            document.documentElement.requestFullscreen().then(() => {
-                setIsFullScreen(true);
-            }).catch((err) => {
-                console.error('Error attempting to enable full-screen:', err);
+        setIsFullScreen(true);
+        if (typeof document === 'undefined') return;
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch((err) => {
+                console.warn('Browser fullscreen unavailable — staying in in-app kiosk mode.', err);
             });
         }
     }, []);
 
-    // Exit full-screen (after password validation)
+    // Exit kiosk mode (after password validation)
     const exitFullScreen = React.useCallback(() => {
+        setIsFullScreen(false);
+        if (typeof document === 'undefined') return;
         if (document.exitFullscreen && document.fullscreenElement) {
-            document.exitFullscreen().then(() => {
-                setIsFullScreen(false);
+            document.exitFullscreen().catch((err) => {
+                console.warn('Unable to leave browser fullscreen.', err);
             });
         }
     }, []);
@@ -969,6 +1053,149 @@ export default function QrAttendancePage() {
         document.addEventListener('fullscreenchange', handleFullScreenChange);
         return () => document.removeEventListener('fullscreenchange', handleFullScreenChange);
     }, []);
+
+    // Kiosk mode must sit above the dashboard chrome and outside the animated
+    // page-transition wrapper, so flag the body while it is active.
+    React.useEffect(() => {
+        if (typeof document === 'undefined') return;
+        document.body.classList.toggle('ymp-kiosk', isFullScreen);
+        return () => document.body.classList.remove('ymp-kiosk');
+    }, [isFullScreen]);
+
+    // Department breakdown for the kiosk shift summary.
+    const departmentSummary = React.useMemo(() => {
+        const map = new Map<string, { name: string; total: number; present: number; late: number; absent: number }>();
+        (employeeList || []).forEach((emp: any) => {
+            const name = (emp.department || 'Unassigned').trim() || 'Unassigned';
+            const entry = map.get(name) || { name, total: 0, present: 0, late: 0, absent: 0 };
+            entry.total += 1;
+            if (emp.timeIn || emp.timeOut) {
+                entry.present += 1;
+                if (emp.isLate && emp.timeIn) entry.late += 1;
+            } else {
+                entry.absent += 1;
+            }
+            map.set(name, entry);
+        });
+        return Array.from(map.values()).sort((a, b) => b.absent - a.absent || a.name.localeCompare(b.name));
+    }, [employeeList]);
+
+    // ── Kiosk idle screensaver ───────────────────────────────────────────────
+    const KIOSK_IDLE_STORAGE_KEY = 'yamashita-kiosk-idle-seconds';
+    const KIOSK_SUMMARY_STORAGE_KEY = 'yamashita-kiosk-summary-seconds';
+    const KIOSK_SPLIT_STORAGE_KEY = 'yamashita-kiosk-split';
+    const [kioskIdleSeconds, setKioskIdleSeconds] = React.useState(60);
+    const [kioskSummarySeconds, setKioskSummarySeconds] = React.useState(20);
+    const [kioskSplit, setKioskSplit] = React.useState(40);
+    const [lastActivity, setLastActivity] = React.useState(() => Date.now());
+    const [isKioskIdle, setIsKioskIdle] = React.useState(false);
+    const lastActivityRef = React.useRef(0);
+
+    // Throttled so pointer movement cannot re-render the terminal repeatedly.
+    const markKioskActivity = React.useCallback((force = false) => {
+        const now = Date.now();
+        if (!force && now - lastActivityRef.current < 1000) return;
+        lastActivityRef.current = now;
+        setLastActivity(now);
+    }, []);
+
+    React.useEffect(() => {
+        if (!isFullScreen) {
+            setIsKioskIdle(false);
+            return;
+        }
+        markKioskActivity(true);
+        const wake = () => markKioskActivity();
+        const events = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel'] as const;
+        events.forEach((event) => window.addEventListener(event, wake, { passive: true }));
+        return () => events.forEach((event) => window.removeEventListener(event, wake));
+    }, [isFullScreen, markKioskActivity]);
+
+    React.useEffect(() => {
+        if (!isFullScreen) return;
+        const check = () => setIsKioskIdle(Date.now() - lastActivity > kioskIdleSeconds * 1000);
+        check();
+        const timer = window.setInterval(check, 1000);
+        return () => window.clearInterval(timer);
+    }, [isFullScreen, lastActivity, kioskIdleSeconds]);
+
+    // Each terminal can override the idle timeout; System Settings holds the default.
+    React.useEffect(() => {
+        try {
+            const stored = Number(window.localStorage.getItem(KIOSK_IDLE_STORAGE_KEY));
+            if (stored && stored >= 10) setKioskIdleSeconds(stored);
+            const storedSummary = window.localStorage.getItem(KIOSK_SUMMARY_STORAGE_KEY);
+            if (storedSummary !== null) setKioskSummarySeconds(Number(storedSummary));
+            const storedSplit = Number(window.localStorage.getItem(KIOSK_SPLIT_STORAGE_KEY));
+            if (storedSplit >= 25 && storedSplit <= 65) setKioskSplit(storedSplit);
+        } catch {
+            // Storage unavailable (private mode) — keep the default.
+        }
+    }, []);
+
+    React.useEffect(() => {
+        const db = getDb();
+        const unsubscribe = onSnapshot(doc(db, 'settings', 'main'), (snapshot) => {
+            let hasDeviceOverride = false;
+            try {
+                hasDeviceOverride = !!window.localStorage.getItem(KIOSK_IDLE_STORAGE_KEY);
+            } catch {
+                hasDeviceOverride = false;
+            }
+            const remote = snapshot.data()?.kioskIdleSeconds;
+            if (!hasDeviceOverride && typeof remote === 'number' && remote >= 10) {
+                setKioskIdleSeconds(remote);
+            }
+
+            let hasSummaryOverride = false;
+            try {
+                hasSummaryOverride = !!window.localStorage.getItem(KIOSK_SUMMARY_STORAGE_KEY);
+            } catch {
+                hasSummaryOverride = false;
+            }
+            const remoteSummary = snapshot.data()?.kioskSummarySeconds;
+            if (!hasSummaryOverride && typeof remoteSummary === 'number' && remoteSummary >= 0) {
+                setKioskSummarySeconds(remoteSummary);
+            }
+        });
+        return () => unsubscribe();
+    }, []);
+
+    const updateKioskIdleSeconds = React.useCallback((seconds: number) => {
+        setKioskIdleSeconds(seconds);
+        try {
+            window.localStorage.setItem(KIOSK_IDLE_STORAGE_KEY, String(seconds));
+        } catch {
+            // Storage unavailable (private mode) — the change lasts this session only.
+        }
+        markKioskActivity(true);
+    }, [markKioskActivity]);
+
+    const updateKioskSummarySeconds = React.useCallback((seconds: number) => {
+        setKioskSummarySeconds(seconds);
+        try {
+            window.localStorage.setItem(KIOSK_SUMMARY_STORAGE_KEY, String(seconds));
+        } catch {
+            // Storage unavailable (private mode) — the change lasts this session only.
+        }
+        markKioskActivity(true);
+    }, [markKioskActivity]);
+
+    const updateKioskSplit = React.useCallback((percent: number) => {
+        const next = Math.min(65, Math.max(25, Math.round(percent)));
+        setKioskSplit(next);
+        try {
+            window.localStorage.setItem(KIOSK_SPLIT_STORAGE_KEY, String(next));
+        } catch {
+            // Storage unavailable (private mode) — the change lasts this session only.
+        }
+        markKioskActivity(true);
+    }, [markKioskActivity]);
+
+    // Any recorded scan counts as activity and wakes the screen.
+    React.useEffect(() => {
+        markKioskActivity(true);
+    }, [localScanHistory.length, lastScanResult, markKioskActivity]);
 
     // Keyboard shortcuts with password protection
     React.useEffect(() => {
@@ -1020,7 +1247,20 @@ export default function QrAttendancePage() {
 
 
     return (
-        <div className="flex flex-col h-screen bg-[#f8fafc] text-slate-900 overflow-hidden font-sans selection:bg-primary/10 relative">
+        <div className="relative flex h-[100dvh] min-h-[100dvh] flex-col overflow-x-hidden bg-background font-sans text-foreground selection:bg-primary/10">
+            {(!isOnline || queuedCount > 0) && (
+                <div className={cn(
+                    'flex items-center justify-center gap-2 border-b px-4 py-2 text-[12px] font-medium',
+                    isOnline ? 'border-warning/30 bg-warning/10 text-warning' : 'border-destructive/30 bg-destructive/10 text-destructive'
+                )}>
+                    <ZapOff className="h-4 w-4" />
+                    <span>
+                        {isOnline
+                            ? `${queuedCount} offline attendance scan${queuedCount === 1 ? '' : 's'} waiting to sync…`
+                            : 'Offline mode — QR scans are saved on this device and will sync automatically when the network returns.'}
+                    </span>
+                </div>
+            )}
             {/* Background Decorative Elements */}
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-primary/5 blur-[120px] rounded-full" />
@@ -1031,31 +1271,32 @@ export default function QrAttendancePage() {
 
             {/* Header Section - Modern & Brand Aligned */}
             {!isFullScreen && (
-                <header className="relative z-10 flex items-center justify-between px-6 py-3 bg-white/80 backdrop-blur-md border-b border-slate-200">
+                <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-card/80 px-4 py-3 backdrop-blur-md sm:px-6">
                     <div className="flex items-center gap-4">
-                        <div className="p-2 bg-primary/10 rounded-xl">
+                        <div className="grid h-10 w-10 place-items-center rounded-2xl bg-primary/10 ring-1 ring-primary/15">
                             <Camera className="h-5 w-5 text-primary" />
                         </div>
                         <div>
-                            <h1 className="text-lg font-semibold tracking-tight text-slate-900 leading-none">
+                            <h1 className="text-lg font-semibold tracking-tight text-foreground leading-none">
                                 QR Attendance <span className="text-primary">Portal</span>
                             </h1>
                             <div className="flex items-center gap-2 mt-1">
                                 <span className="flex h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                <span className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">Terminal Live • {format(new Date(), 'MMM dd, yyyy')}</span>
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Terminal live • {format(new Date(), 'MMM dd, yyyy')}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <ThemeToggle />
                         {/* Voice Recognition Indicator - Prominent */}
                         <button
                             onClick={() => updateSetting('voice', !settings.voice)}
                             className={cn(
-                                "flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all duration-300",
+                                "flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-all duration-300",
                                 settings.voice
-                                    ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
-                                    : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
+                                    ? "border-success/25 bg-success/10 text-success hover:bg-success/15"
+                                    : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted"
                             )}
                             title={settings.voice ? "Voice feedback ON — click to disable" : "Voice feedback OFF — click to enable"}
                         >
@@ -1072,12 +1313,12 @@ export default function QrAttendancePage() {
                                         <span className="w-[2px] h-2 bg-emerald-500 rounded-full" />
                                         <span className="w-[2px] h-1 bg-emerald-500 rounded-full" />
                                     </motion.div>
-                                    <Volume2 className="h-3.5 w-3.5 text-emerald-600" />
+                                    <Volume2 className="h-3.5 w-3.5 text-success" />
                                     <span>Voice ON</span>
                                 </>
                             ) : (
                                 <>
-                                    <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                                    <VolumeX className="h-3.5 w-3.5 text-muted-foreground" />
                                     <span>Voice OFF</span>
                                 </>
                             )}
@@ -1085,29 +1326,98 @@ export default function QrAttendancePage() {
 
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="rounded-xl hover:bg-slate-100 h-9 w-9">
-                                    <Settings className="h-4 w-4 text-slate-400" />
+                                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl">
+                                    <Settings className="h-4 w-4 text-muted-foreground" />
                                 </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-60 bg-white border-slate-200 shadow-xl rounded-xl p-1">
-                                <DropdownMenuLabel className="text-slate-400 text-[9px] uppercase tracking-widest px-2 py-1.5">Settings</DropdownMenuLabel>
-                                <DropdownMenuSeparator className="bg-slate-100" />
+                            <DropdownMenuContent align="end" className="w-64 rounded-xl border-border/70 bg-popover p-1 shadow-xl">
+                                <DropdownMenuLabel className="px-2 py-1.5 text-[9px] uppercase tracking-widest text-muted-foreground">Settings</DropdownMenuLabel>
+                                <DropdownMenuSeparator className="bg-border/70" />
                                 <div className="p-2 space-y-3">
                                     <div className="flex items-center justify-between">
                                         <div>
-                                            <Label className="text-slate-700 font-semibold text-xs">Voice Feedback</Label>
-                                            <p className="text-[10px] text-slate-400 mt-0.5">Announce attendance events</p>
+                                            <Label className="text-xs font-semibold text-foreground">Voice Feedback</Label>
+                                            <p className="mt-0.5 text-[10px] text-muted-foreground">Announce attendance events</p>
                                         </div>
                                         <Switch checked={settings.voice} onCheckedChange={(v) => updateSetting('voice', v)} />
                                     </div>
                                     <div className="flex items-center justify-between">
                                         <div>
-                                            <Label className="text-slate-700 font-semibold text-xs">Restrict Time</Label>
-                                            <p className="text-[10px] text-slate-400 mt-0.5">Enforce shift schedules</p>
+                                            <Label className="text-xs font-semibold text-foreground">Restrict Time</Label>
+                                            <p className="mt-0.5 text-[10px] text-muted-foreground">Enforce shift schedules</p>
                                         </div>
                                         <Switch checked={settings.restrictTime} onCheckedChange={(v) => updateSetting('restrictTime', v)} />
                                     </div>
-                                    <Button size="sm" variant="outline" className="w-full text-[10px] h-8 border-slate-200 rounded-lg font-semibold" onClick={testVoice}>
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="text-xs font-semibold text-foreground">Screensaver after</Label>
+                                            <span className="text-[10px] text-muted-foreground">this terminal</span>
+                                        </div>
+                                        <div className="grid grid-cols-4 gap-1">
+                                            {[30, 60, 120, 300].map((seconds) => (
+                                                <button
+                                                    key={seconds}
+                                                    type="button"
+                                                    onClick={() => updateKioskIdleSeconds(seconds)}
+                                                    className={cn(
+                                                        'rounded-md border py-1 text-[10px] font-semibold transition-colors',
+                                                        kioskIdleSeconds === seconds
+                                                            ? 'border-primary bg-primary/10 text-primary'
+                                                            : 'border-border/70 text-muted-foreground hover:bg-muted'
+                                                    )}
+                                                >
+                                                    {seconds < 60 ? `${seconds}s` : `${seconds / 60}m`}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="text-xs font-semibold text-foreground">Summary display</Label>
+                                            <span className="text-[10px] text-muted-foreground">this terminal</span>
+                                        </div>
+                                        <div className="grid grid-cols-4 gap-1">
+                                            {[0, 10, 20, 30].map((seconds) => (
+                                                <button
+                                                    key={seconds}
+                                                    type="button"
+                                                    onClick={() => updateKioskSummarySeconds(seconds)}
+                                                    className={cn(
+                                                        'rounded-md border py-1 text-[10px] font-semibold transition-colors',
+                                                        kioskSummarySeconds === seconds
+                                                            ? 'border-primary bg-primary/10 text-primary'
+                                                            : 'border-border/70 text-muted-foreground hover:bg-muted'
+                                                    )}
+                                                >
+                                                    {seconds === 0 ? 'Off' : `${seconds}s`}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="text-xs font-semibold text-foreground">Full-screen split</Label>
+                                            <span className="text-[10px] text-muted-foreground">{kioskSplit}% scanner</span>
+                                        </div>
+                                        <div className="grid grid-cols-4 gap-1">
+                                            {[35, 40, 50, 60].map((percent) => (
+                                                <button
+                                                    key={percent}
+                                                    type="button"
+                                                    onClick={() => updateKioskSplit(percent)}
+                                                    className={cn(
+                                                        'rounded-md border py-1 text-[10px] font-semibold transition-colors',
+                                                        kioskSplit === percent
+                                                            ? 'border-primary bg-primary/10 text-primary'
+                                                            : 'border-border/70 text-muted-foreground hover:bg-muted'
+                                                    )}
+                                                >
+                                                    {percent}%
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <Button size="sm" variant="outline" className="h-8 w-full rounded-lg text-[10px] font-semibold" onClick={testVoice}>
                                         <Volume2 className="h-3 w-3 mr-1.5" /> Test Voice
                                     </Button>
                                 </div>
@@ -1117,18 +1427,18 @@ export default function QrAttendancePage() {
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="rounded-xl hover:bg-slate-100 h-9 w-9"
+                            className="h-9 w-9 rounded-xl"
                             onClick={() => setShowManualEntry(true)}
                         >
-                            <Plus className="h-4 w-4 text-slate-400" />
+                            <Plus className="h-4 w-4 text-muted-foreground" />
                         </Button>
 
-                        <div className="h-4 w-px bg-slate-200 mx-1" />
+                        <div className="mx-1 h-4 w-px bg-border/70" />
 
                         <Button
                             variant="outline"
                             size="sm"
-                            className="rounded-xl border-slate-200 hover:bg-slate-50 text-slate-600 h-9 gap-2 font-semibold px-3"
+                            className="h-9 gap-2 rounded-xl px-3 font-semibold"
                             onClick={handleExitRequest}
                         >
                             <Maximize2 className="h-3.5 w-3.5" />
@@ -1138,7 +1448,7 @@ export default function QrAttendancePage() {
                         <Button
                             variant="outline"
                             size="sm"
-                            className="rounded-xl border-slate-200 hover:bg-slate-50 text-slate-600 h-9 gap-2 font-semibold px-3"
+                            className="h-9 gap-2 rounded-xl px-3 font-semibold"
                             onClick={handleExport}
                         >
                             <FileDown className="h-3.5 w-3.5" />
@@ -1150,17 +1460,72 @@ export default function QrAttendancePage() {
 
             {/* Main Content Area */}
             <main className={cn(
-                "relative flex-1 flex flex-col transition-all duration-700 overflow-hidden",
-                isFullScreen ? "fixed inset-0 z-[100] bg-[#050505] p-0 gap-0" : "z-10 gap-4 p-4"
+                "relative flex flex-1 flex-col transition-all duration-700",
+                isFullScreen
+                    ? "fixed inset-0 z-[90] gap-0 overflow-hidden bg-background p-0 dark:bg-[radial-gradient(circle_at_top,_#0b1220,_#050505_62%)]"
+                    : "z-10 gap-4 overflow-y-auto p-3 sm:p-4 lg:overflow-hidden"
             )}>
-                <div className={cn(
-                    "flex-1 flex min-h-0",
-                    isFullScreen ? "flex-row" : "flex-row gap-4"
-                )}>
+                {isFullScreen && (
+                    <div className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-card/70 px-4 py-2.5 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.03] xl:px-6">
+                        <div className="flex min-w-0 items-center gap-3">
+                            <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/20">
+                                <Users className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold leading-none text-foreground">YMP Attendance</p>
+                                <p className="mt-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                                    <span className="relative flex h-1.5 w-1.5">
+                                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+                                        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
+                                    </span>
+                                    QR terminal · live
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2 xl:gap-3">
+                            <div className="hidden items-center gap-2 rounded-xl border border-border/70 bg-card/70 px-3 py-1.5 sm:flex dark:border-white/10 dark:bg-white/5">
+                                <UserCheck className="h-3.5 w-3.5 text-success" />
+                                <span className="text-[11px] font-semibold tabular-nums text-foreground/80">
+                                    {dailyStats.presentCount} checked in
+                                </span>
+                            </div>
+                            <ThemeToggle />
+                            <KioskClock />
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleExitRequest}
+                                className="h-8 gap-1.5 rounded-lg border-border/70 bg-card px-2.5 text-[11px] font-semibold text-foreground hover:bg-muted dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:bg-white/15"
+                            >
+                                <Minimize2 className="h-3.5 w-3.5" />
+                                Exit
+                            </Button>
+                        </div>
+                    </div>
+                )}
+                <KioskScreensaver
+                    active={isFullScreen && isKioskIdle}
+                    onDismiss={() => markKioskActivity(true)}
+                    summarySeconds={kioskSummarySeconds}
+                    stats={{
+                        present: dailyStats.presentCount,
+                        late: dailyStats.lateCount,
+                        absent: dailyStats.absentCount,
+                        total: dailyStats.totalEmployees,
+                    }}
+                    departments={departmentSummary}
+                />
+                <div
+                    className={cn(
+                        "flex-1 flex min-h-0",
+                        isFullScreen ? "flex-col gap-0 lg:flex-row" : "flex-col gap-4 lg:flex-row"
+                    )}
+                    style={isFullScreen ? ({ '--kiosk-split': `${kioskSplit}%` } as React.CSSProperties) : undefined}
+                >
                     {/* Left Side: Scanner & Stats */}
                     <div className={cn(
                         "flex flex-col min-w-0",
-                        isFullScreen ? "flex-1 gap-0 p-0" : "w-[480px] shrink-0 gap-3"
+                        isFullScreen ? "kiosk-split-left min-h-0 flex-1 gap-0 p-4 xl:p-6" : "w-full shrink-0 gap-3 lg:w-[480px]"
                     )}>
                         {/* QR Scanner Section */}
                         <motion.div
@@ -1168,10 +1533,10 @@ export default function QrAttendancePage() {
                             className={cn(
                                 "relative border transition-all duration-500",
                                 isFullScreen
-                                    ? "flex-1 bg-transparent border-transparent rounded-none"
-                                    : "bg-white border-slate-200 rounded-2xl shadow-sm overflow-hidden"
+                                    ? "flex-1 overflow-hidden rounded-3xl border-border/70 bg-card/40 shadow-2xl shadow-black/20 dark:border-white/10 dark:bg-black/50"
+                                    : "overflow-hidden rounded-2xl border-border/70 bg-card shadow-card"
                             )}
-                            style={{ flex: isFullScreen ? 1 : undefined, height: isFullScreen ? undefined : '480px' } as any}
+                            style={{ flex: isFullScreen ? 1 : undefined, height: isFullScreen ? undefined : 'clamp(260px, 52dvh, 480px)' } as any}
                         >
                             <QrScanner 
                                 onScan={handleQrScan}
@@ -1196,10 +1561,7 @@ export default function QrAttendancePage() {
                                             exit={{ scale: 1.1, opacity: 0, y: -40 }}
                                             transition={{ type: "spring", damping: 20, stiffness: 300 }}
                                             className={cn(
-                                                "relative overflow-hidden border rounded-[3.5rem] p-10 flex flex-col items-center gap-6 max-w-lg w-full shadow-[0_32px_64px_-16px_rgba(0,0,0,0.5)] transition-all duration-500",
-                                                isFullScreen 
-                                                    ? "bg-black/60 border-white/10 text-white" 
-                                                    : "bg-white/90 border-slate-200/50 text-slate-900"
+                                                "relative flex w-full max-w-lg flex-col items-center gap-6 overflow-hidden rounded-[2rem] border border-border/70 bg-card/95 p-6 text-foreground shadow-[0_32px_64px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-all duration-500 sm:rounded-[3rem] sm:p-10"
                                             )}
                                         >
                                             {/* Decorative Background Glow */}
@@ -1248,7 +1610,7 @@ export default function QrAttendancePage() {
                                                             !lastScanResult.success ? "border-red-500" : (lastScanResult.isLate ? "border-amber-500" : "border-emerald-500")
                                                         )} 
                                                     />
-                                                    <Avatar className="h-40 w-40 border-[6px] border-white/10 shadow-2xl relative">
+                                                    <Avatar className="relative h-40 w-40 border-[6px] border-border/70 shadow-2xl">
                                                         <AvatarImage src={lastScanResult.profilePicture} className="object-cover" />
                                                         <AvatarFallback className={cn(
                                                             "text-white text-5xl font-semibold transition-colors duration-300",
@@ -1272,7 +1634,7 @@ export default function QrAttendancePage() {
                                                 <div className="text-center space-y-1">
                                                     <h3 className="text-3xl font-bold tracking-tight">{lastScanResult.name}</h3>
                                                     <div className="flex items-center justify-center gap-3">
-                                                        <span className="px-3 py-1 rounded-full bg-slate-500/10 text-slate-500 text-[10px] font-bold tracking-wider uppercase">
+                                                        <span className="rounded-full bg-muted px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                                                             {lastScanResult.empNo ? `Emp. No. ${lastScanResult.empNo}` : lastScanResult.employeeId}
                                                         </span>
                                                         <span className="px-3 py-1 rounded-full bg-primary/10 text-primary text-[10px] font-bold tracking-wider uppercase">
@@ -1294,7 +1656,7 @@ export default function QrAttendancePage() {
                                                     </div>
                                                     <div className="flex-1">
                                                         <h4 className="text-amber-500 font-semibold text-xs uppercase tracking-widest">Late Arrival Detected</h4>
-                                                        <p className={cn("text-[10px] opacity-70 leading-tight", isFullScreen ? "text-amber-200" : "text-amber-700")}>
+                                                        <p className="text-[10px] leading-tight text-amber-600 opacity-80 dark:text-amber-300">
                                                             Your arrival time exceeds the 15-minute grace period for your shift.
                                                         </p>
                                                     </div>
@@ -1302,19 +1664,19 @@ export default function QrAttendancePage() {
                                             )}
 
                                             {/* Details Grid */}
-                                            <div className="w-full grid grid-cols-2 gap-px bg-white/5 border border-white/5 rounded-3xl overflow-hidden relative z-10 mt-2">
-                                                <div className="bg-white/5 p-4 flex flex-col items-center gap-1">
+                                            <div className="relative z-10 mt-2 grid w-full grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border/60 bg-border/40">
+                                                <div className="flex flex-col items-center gap-1 bg-card p-4">
                                                     <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Action Time</span>
                                                     <span className="text-xl font-mono font-semibold">{lastScanResult.time}</span>
                                                 </div>
-                                                <div className="bg-white/5 p-4 flex flex-col items-center gap-1">
+                                                <div className="flex flex-col items-center gap-1 bg-card p-4">
                                                     <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Assigned Shift</span>
                                                     <span className="text-sm font-bold uppercase truncate max-w-full">{lastScanResult.shift}</span>
                                                 </div>
                                             </div>
 
                                             {/* Progress Timer Bar */}
-                                            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/5">
+                                            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-muted/70">
                                                 <motion.div
                                                     initial={{ width: "100%" }}
                                                     animate={{ width: "0%" }}
@@ -1333,17 +1695,22 @@ export default function QrAttendancePage() {
 
                         {/* Stats Row - Compact, Below Scanner */}
                         {!isFullScreen && (
-                            <div className="grid grid-cols-4 gap-3">
+                            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                                 {[
-                                    { label: 'Present', value: dailyStats.presentCount, sub: `${dailyStats.presentPercentage}%`, color: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-100' },
-                                    { label: 'Late', value: dailyStats.lateCount, sub: 'of present', color: 'text-amber-600', bg: 'bg-amber-50', border: 'border-amber-100' },
-                                    { label: 'Absent', value: dailyStats.absentCount, sub: 'unaccounted', color: 'text-red-600', bg: 'bg-red-50', border: 'border-red-100' },
-                                    { label: 'On-Time', value: `${dailyStats.onTimeRate}%`, sub: 'rate', color: 'text-primary', bg: 'bg-primary/5', border: 'border-primary/10' },
+                                    { label: 'Present', value: dailyStats.presentCount, sub: `${dailyStats.presentPercentage}% complete`, icon: UserCheck, tone: 'success' as const, toneClass: 'border-success/20 bg-success/10 text-success' },
+                                    { label: 'Late', value: dailyStats.lateCount, sub: 'of present', icon: Clock, tone: 'warning' as const, toneClass: 'border-warning/20 bg-warning/10 text-warning' },
+                                    { label: 'Absent', value: dailyStats.absentCount, sub: 'unaccounted', icon: UserX, tone: 'danger' as const, toneClass: 'border-destructive/20 bg-destructive/10 text-destructive' },
+                                    { label: 'On-Time', value: `${dailyStats.onTimeRate}%`, sub: 'arrival rate', icon: TrendingUp, tone: 'info' as const, toneClass: 'border-primary/20 bg-primary/10 text-primary' },
                                 ].map((stat) => (
-                                    <div key={stat.label} className={cn("rounded-xl border p-3 flex flex-col gap-1", stat.bg, stat.border)}>
-                                        <span className="text-[9px] font-bold uppercase tracking-widest text-slate-500">{stat.label}</span>
-                                        <span className={cn("text-xl font-bold leading-none", stat.color)}>{stat.value}</span>
-                                        <span className="text-[9px] text-slate-400">{stat.sub}</span>
+                                    <div key={stat.label} className={cn("rounded-xl border bg-card p-3", stat.toneClass.split(' ')[0])}>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">{stat.label}</span>
+                                            <span className={cn("grid h-6 w-6 place-items-center rounded-md border", stat.toneClass)}>
+                                                <stat.icon className="h-3.5 w-3.5" />
+                                            </span>
+                                        </div>
+                                        <p className={cn("mt-1.5 text-xl font-bold leading-none tracking-tight tabular-nums", stat.toneClass.split(' ')[2])}>{stat.value}</p>
+                                        <p className="mt-1 text-[10px] font-medium text-muted-foreground">{stat.sub}</p>
                                     </div>
                                 ))}
                             </div>
@@ -1352,8 +1719,10 @@ export default function QrAttendancePage() {
 
                     {/* Right Side: Live Feed */}
                     <div className={cn(
-                        "flex-1 min-w-0 transition-all duration-500",
-                        isFullScreen ? "bg-[#0a0a0a] border-l border-white/5 p-6" : ""
+                        "min-w-0 transition-all duration-500",
+                        isFullScreen
+                            ? "kiosk-split-right min-h-0 w-full flex-1 border-t border-border/70 bg-card/50 p-3 max-lg:max-h-[50%] dark:border-white/10 dark:bg-[#0a0a0a]/90 lg:min-w-0 lg:max-w-none lg:border-l lg:border-t-0 xl:p-5"
+                            : "flex-1"
                     )}>
                         <LiveAttendanceFeed
                             employeeData={employeeList}
@@ -1369,26 +1738,26 @@ export default function QrAttendancePage() {
 
             {/* Manual Entry Dialog (Modern Light) */}
             <Dialog open={showManualEntry} onOpenChange={setShowManualEntry}>
-                <DialogContent className="sm:max-w-[425px] bg-white border-slate-200 shadow-2xl rounded-[2rem]">
+                <DialogContent className="rounded-[1.5rem] border-border/70 bg-card shadow-2xl sm:max-w-[425px]">
                     <DialogHeader>
-                        <DialogTitle className="text-slate-900 font-semibold tracking-tight">Terminal Override</DialogTitle>
-                        <DialogDescription className="text-slate-500 font-medium">
+                        <DialogTitle className="font-semibold tracking-tight text-foreground">Terminal Override</DialogTitle>
+                        <DialogDescription className="font-medium text-muted-foreground">
                             Manually record attendance for an employee.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="grid gap-2">
-                            <Label htmlFor="employee" className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Select Employee</Label>
+                            <Label htmlFor="employee" className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Select Employee</Label>
                             <Select
                                 value={manualEntryData.employeeId}
                                 onValueChange={(val) => setManualEntryData(prev => ({ ...prev, employeeId: val }))}
                             >
-                                <SelectTrigger className="bg-slate-50 border-slate-200 text-slate-900 h-11 rounded-xl">
+                                <SelectTrigger className="h-11 rounded-xl border-border bg-muted/40 text-foreground">
                                     <SelectValue placeholder="Choose employee..." />
                                 </SelectTrigger>
-                                <SelectContent className="bg-white border-slate-200 text-slate-900 max-h-[300px] rounded-xl">
+                                <SelectContent className="max-h-[300px] rounded-xl border-border bg-popover text-popover-foreground">
                                     {employees.map((emp: Employee) => (
-                                        <SelectItem key={emp.id} value={emp.id} className="hover:bg-slate-50 transition-colors">
+                                        <SelectItem key={emp.id} value={emp.id} className="transition-colors hover:bg-muted">
                                             {emp.name} ({emp.employeeId || 'N/A'})
                                         </SelectItem>
                                     ))}
@@ -1397,10 +1766,10 @@ export default function QrAttendancePage() {
                         </div>
                     </div>
                     <DialogFooter className="gap-2">
-                        <Button variant="ghost" onClick={() => setShowManualEntry(false)} className="text-slate-500 font-semibold">
+                        <Button variant="ghost" onClick={() => setShowManualEntry(false)} className="font-semibold text-muted-foreground">
                             Cancel
                         </Button>
-                        <Button onClick={handleManualEntrySubmit} className="bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/20 font-semibold rounded-xl px-6">
+                        <Button onClick={handleManualEntrySubmit} className="rounded-xl bg-primary px-6 font-semibold text-primary-foreground shadow-lg shadow-primary/20 hover:bg-primary/90">
                             Record Attendance
                         </Button>
                     </DialogFooter>
@@ -1409,26 +1778,26 @@ export default function QrAttendancePage() {
 
             {/* Kiosk Protection Dialog (Modern Light) */}
             <Dialog open={showPasswordDialog} onOpenChange={setShowPasswordDialog}>
-                <DialogContent className="sm:max-w-[425px] bg-white border-slate-200 shadow-2xl rounded-[2rem]">
+                <DialogContent className="rounded-[1.5rem] border-border/70 bg-card shadow-2xl sm:max-w-[425px]">
                     <DialogHeader>
-                        <DialogTitle className="flex items-center gap-2 text-slate-900 font-semibold tracking-tight">
+                        <DialogTitle className="flex items-center gap-2 font-semibold tracking-tight text-foreground">
                             <Shield className="h-5 w-5 text-primary" />
                             Kiosk Protection
                         </DialogTitle>
-                        <DialogDescription className="text-slate-500 font-medium">
+                        <DialogDescription className="font-medium text-muted-foreground">
                             Enter administrator password to unlock the terminal.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="grid gap-2">
-                            <Label htmlFor="password" className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Security Code</Label>
+                            <Label htmlFor="password" className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Security Code</Label>
                             <div className="relative">
                                 <Input
                                     id="password"
                                     type={showPassword ? "text" : "password"}
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
-                                    className="bg-slate-50 border-slate-200 text-slate-900 pr-10 h-11 rounded-xl"
+                                    className="h-11 rounded-xl border-border bg-muted/40 pr-10 text-foreground"
                                     placeholder="••••••••"
                                     autoFocus
                                     onKeyDown={(e) => {
@@ -1439,7 +1808,7 @@ export default function QrAttendancePage() {
                                     type="button"
                                     variant="ghost"
                                     size="icon"
-                                    className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent text-slate-400"
+                                    className="absolute right-0 top-0 h-full px-3 py-2 text-muted-foreground hover:bg-transparent"
                                     onClick={() => setShowPassword(prev => !prev)}
                                 >
                                     {showPassword ? <ZapOff className="h-4 w-4" /> : <Zap className="h-4 w-4" />}
@@ -1457,10 +1826,10 @@ export default function QrAttendancePage() {
                         </div>
                     </div>
                     <DialogFooter className="gap-2">
-                        <Button variant="ghost" onClick={handlePasswordCancel} className="text-slate-500 font-semibold">
+                        <Button variant="ghost" onClick={handlePasswordCancel} className="font-semibold text-muted-foreground">
                             Cancel
                         </Button>
-                        <Button onClick={validatePassword} className="bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/20 font-semibold rounded-xl px-6">
+                        <Button onClick={validatePassword} className="rounded-xl bg-primary px-6 font-semibold text-primary-foreground shadow-lg shadow-primary/20 hover:bg-primary/90">
                             Confirm Identity
                         </Button>
                     </DialogFooter>
@@ -1475,11 +1844,11 @@ export default function QrAttendancePage() {
                     background: transparent;
                 }
                 .custom-scrollbar::-webkit-scrollbar-thumb {
-                    background: ${isFullScreen ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.05)'};
+                    background: hsl(var(--muted-foreground) / 0.35);
                     border-radius: 20px;
                 }
                 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-                    background: ${isFullScreen ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.1)'};
+                    background: hsl(var(--muted-foreground) / 0.55);
                 }
                 .scrollbar-hide::-webkit-scrollbar {
                     display: none;

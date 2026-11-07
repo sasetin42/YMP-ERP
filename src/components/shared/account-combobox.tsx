@@ -36,11 +36,11 @@ const ACCOUNT_TYPE_ORDER = [
 ] as const;
 
 const TYPE_BADGE_COLORS: Record<string, string> = {
-    'Asset':                     'bg-blue-100 text-blue-700',
+    'Asset':                     'bg-info/10 text-info',
     'Liability':                 'bg-red-100 text-red-700',
     'Capital':                   'bg-purple-100 text-purple-700',
     'Revenue':                   'bg-green-100 text-green-700',
-    'Cost of Sales':             'bg-orange-100 text-orange-700',
+    'Cost of Sales':             'bg-warning/10 text-warning',
     'General & Admin Expenses':  'bg-yellow-100 text-yellow-700',
 };
 

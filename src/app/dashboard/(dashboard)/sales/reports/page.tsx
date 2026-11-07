@@ -2,6 +2,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -24,9 +26,9 @@ import Link from 'next/link';
 const getStatusBadgeVariant = (status: string) => {
     switch (status?.toLowerCase()) {
       case "paid": return "bg-green-100 text-green-800 border-green-200";
-      case "sent": return "bg-blue-100 text-blue-800 border-blue-200";
+      case "sent": return "bg-info/10 text-info border-info/25";
       case "overdue": return "bg-red-100 text-red-800 border-red-200";
-      case "draft": return "bg-gray-100 text-gray-800 border-gray-200";
+      case "draft": return "bg-muted text-foreground/80 border-border";
       case "down payment":
       case "payment incomplete": return "bg-purple-100 text-purple-800 border-purple-200";
       default: return "secondary";
@@ -228,26 +230,16 @@ export default function SalesReportPage() {
                     </Button>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    {kpiCards.map(card => (
-                        <div key={card.title} className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                            <card.icon className="h-8 w-8 text-primary" />
-                            <div>
-                                <p className="text-muted-foreground text-sm font-medium flex items-center gap-1.5">
-                                    {card.title}
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" />
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                            <p>{card.description}</p>
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </p>
-                                <p className="text-2xl font-bold">{card.value}</p>
-                                <p className="text-xs text-muted-foreground">{card.change}</p>
-                            </div>
-                        </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    {kpiCards.map((card) => (
+                        <StatCard
+                            key={card.title}
+                            title={card.title}
+                            value={card.value}
+                            icon={card.icon}
+                            description={card.description}
+                            color={"text-primary"}
+                        />
                     ))}
                 </div>
                 

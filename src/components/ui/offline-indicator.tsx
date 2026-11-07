@@ -27,7 +27,7 @@ export function OfflineIndicator() {
             return {
                 icon: RefreshCw,
                 text: `Syncing ${stats.pending} pending changes...`,
-                bgColor: 'bg-blue-600',
+                bgColor: 'bg-primary',
                 textColor: 'text-white',
                 animate: true,
             };
@@ -37,7 +37,7 @@ export function OfflineIndicator() {
             return {
                 icon: AlertCircle,
                 text: error || 'Sync error occurred',
-                bgColor: 'bg-orange-600',
+                bgColor: 'bg-warning',
                 textColor: 'text-white',
             };
         }
@@ -70,22 +70,22 @@ export function OfflineIndicator() {
 
     return (
         <div className={cn(
-            "fixed bottom-4 left-4 right-4 z-[100]",
+            "fixed bottom-3 left-3 right-3 z-[100] sm:bottom-4 sm:left-4 sm:right-4",
             config.bgColor,
             config.textColor,
-            "px-4 py-3 rounded-lg shadow-lg",
-            "flex items-center justify-between gap-2",
+            "px-3 py-2.5 sm:px-4 sm:py-3 rounded-lg shadow-lg",
+            "flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between",
             "animate-in slide-in-from-bottom-5 duration-300"
         )}>
-            <div className="flex items-center gap-2">
-                <Icon className={cn("h-5 w-5", config.animate && "animate-spin")} />
-                <span className="font-medium text-sm">{config.text}</span>
+            <div className="flex min-w-0 items-start gap-2 sm:items-center">
+                <Icon className={cn("mt-0.5 h-5 w-5 shrink-0 sm:mt-0", config.animate && "animate-spin")} />
+                <span className="min-w-0 text-sm font-medium leading-snug">{config.text}</span>
             </div>
 
             {stats.pending > 0 && isOnline && status !== 'syncing' && (
                 <button
                     onClick={triggerSync}
-                    className="px-3 py-1 bg-white/20 hover:bg-white/30 rounded text-sm font-medium transition-colors"
+                    className="shrink-0 rounded bg-white/20 px-3 py-1 text-sm font-medium transition-colors hover:bg-white/30"
                 >
                     Sync Now
                 </button>

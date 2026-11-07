@@ -1,6 +1,6 @@
-
-
 'use client';
+
+import { StatCard } from '@/components/stat-card';
 
 import { useState, useMemo } from 'react';
 import {
@@ -31,7 +31,7 @@ import { Button } from '@/components/ui/button';
 const getStockStatusBadgeVariant = (item: InventoryItem) => {
   if (item.quantity <= 0) return 'bg-red-100 text-red-800 border-red-200';
   if (item.quantity <= item.reorderLevel) return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-  return 'bg-blue-100 text-blue-800 border-blue-200';
+  return 'bg-info/10 text-info border-info/25';
 };
 
 const getStockStatusText = (item: InventoryItem) => {
@@ -78,19 +78,10 @@ export default function ProductStockPage() {
 
     return (
         <div className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                  <PackageCheck className="h-8 w-8 text-blue-500" />
-                  <div><p className="text-muted-foreground text-sm">Good Stock</p><p className="text-2xl font-bold">{kpiData.good}</p></div>
-                </div>
-                <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                  <Package className="h-8 w-8 text-yellow-500" />
-                  <div><p className="text-muted-foreground text-sm">Low Stock</p><p className="text-2xl font-bold">{kpiData.low}</p></div>
-                </div>
-                <div className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                  <PackageX className="h-8 w-8 text-red-500" />
-                  <div><p className="text-muted-foreground text-sm">Out of Stock</p><p className="text-2xl font-bold">{kpiData.outOfStock}</p></div>
-                </div>
+            <div className="grid auto-rows-fr gap-4 md:grid-cols-3">
+                <StatCard title="Good Stock" value={kpiData.good} icon={PackageCheck} description="Items above their reorder level." color="text-success" />
+                <StatCard title="Low Stock" value={kpiData.low} icon={Package} description="Items at or below their reorder level." color="text-warning" />
+                <StatCard title="Out of Stock" value={kpiData.outOfStock} icon={PackageX} description="Items with no available quantity." color="text-destructive" />
             </div>
             
             <Card>

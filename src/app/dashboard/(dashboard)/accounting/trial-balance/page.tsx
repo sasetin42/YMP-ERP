@@ -1237,7 +1237,7 @@ export default function TrialBalancePage() {
 
       {/* Audit Log / History View */}
       <Card className="border-border shadow-sm print:hidden">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
           <CardTitle className="text-sm flex items-center gap-2">
             <History className="h-4 w-4" /> Period Audit log history
           </CardTitle>
@@ -1494,24 +1494,24 @@ export default function TrialBalancePage() {
 
       {/* Print Preview Modal */}
       <Dialog open={isPrintPreviewOpen} onOpenChange={setIsPrintPreviewOpen}>
-        <DialogContent className="max-w-4xl w-full p-0 overflow-hidden bg-white text-slate-800 border border-slate-200 shadow-2xl flex flex-col print:border-none print:shadow-none print:w-full print:bg-white print:static print:translate-x-0 print:translate-y-0 print:max-w-none">
+        <DialogContent className="max-w-4xl w-full p-0 overflow-hidden bg-white text-foreground border border-border shadow-2xl flex flex-col print:border-none print:shadow-none print:w-full print:bg-white print:static print:translate-x-0 print:translate-y-0 print:max-w-none">
           {/* Top Toolbar (Non-printable) */}
-          <div className="flex items-center justify-between px-6 py-3 bg-slate-50 border-b border-slate-200 print:hidden">
+          <div className="flex items-center justify-between px-6 py-3 bg-muted/40 border-b border-border print:hidden">
             <div className="flex items-center gap-2">
-              <Printer className="h-4 w-4 text-blue-600" />
-              <span className="font-bold text-sm text-slate-700">Print Statement Preview</span>
+              <Printer className="h-4 w-4 text-primary" />
+              <span className="font-bold text-sm text-foreground/80">Print Statement Preview</span>
             </div>
             <div className="flex items-center gap-2">
               <Button 
                 onClick={() => window.print()} 
-                className="bg-blue-600 hover:bg-blue-700 text-white rounded-[5px] text-xs font-semibold h-8 px-4 flex items-center gap-1.5"
+                className="bg-primary hover:bg-primary/90 text-white rounded-[5px] text-xs font-semibold h-8 px-4 flex items-center gap-1.5"
               >
                 <Printer className="h-3.5 w-3.5" /> Print Now
               </Button>
               <Button 
                 variant="outline" 
                 onClick={() => setIsPrintPreviewOpen(false)} 
-                className="rounded-[5px] border-slate-200 text-slate-600 text-xs h-8 hover:bg-slate-100"
+                className="rounded-[5px] border-border text-muted-foreground text-xs h-8 hover:bg-muted"
               >
                 Close
               </Button>
@@ -1522,20 +1522,20 @@ export default function TrialBalancePage() {
           <div className="p-10 flex-1 bg-white overflow-y-auto max-h-[80vh] print:max-h-none print:p-0 print:m-0 print:border-none print:shadow-none print:overflow-visible" id="printable-statement">
             {/* Report Header */}
             <div className="text-center space-y-1.5 mb-8">
-              <h2 className="text-2xl font-bold tracking-tight text-slate-900 uppercase">{selectedCompany}</h2>
-              <h3 className="text-sm font-semibold tracking-wider text-slate-500 uppercase">Statement of Trial Balance</h3>
-              <p className="text-xs text-slate-400 font-medium">
+              <h2 className="text-2xl font-bold tracking-tight text-foreground uppercase">{selectedCompany}</h2>
+              <h3 className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">Statement of Trial Balance</h3>
+              <p className="text-xs text-muted-foreground/70 font-medium">
                 Fiscal Period: FY {fiscalYear} (April - March)
               </p>
-              <p className="text-[11px] text-slate-400 font-medium">
+              <p className="text-[11px] text-muted-foreground/70 font-medium">
                 Date Range: {format(new Date(startDateStr), 'MMMM dd, yyyy')} to {format(new Date(endDateStr), 'MMMM dd, yyyy')}
               </p>
             </div>
 
             {/* Statement Table */}
-            <table className="w-full border-collapse text-xs text-slate-700">
+            <table className="w-full border-collapse text-xs text-foreground/80">
               <thead>
-                <tr className="border-t-2 border-b-2 border-slate-800 text-slate-900 bg-slate-50/50">
+                <tr className="border-t-2 border-b-2 border-foreground text-foreground bg-muted/30">
                   <th className="py-2.5 text-left font-bold w-[12%]">Code</th>
                   <th className="py-2.5 text-left font-bold w-[38%]">Account Name</th>
                   <th className="py-2.5 text-left font-bold w-[18%]">Account Type</th>
@@ -1544,13 +1544,13 @@ export default function TrialBalancePage() {
                   <th className="py-2.5 text-right font-bold w-[10%]">Credit</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-border/60">
                 {filteredRows.map((row) => (
-                  <tr key={row.id} className="hover:bg-slate-50/50">
-                    <td className="py-2 font-mono text-[11px] font-bold text-slate-900">{row.code}</td>
+                  <tr key={row.id} className="hover:bg-muted/30">
+                    <td className="py-2 font-mono text-[11px] font-bold text-foreground">{row.code}</td>
                     <td className="py-2 font-medium">{row.name}</td>
-                    <td className="py-2 text-slate-500">{row.type}</td>
-                    <td className="py-2 text-center text-slate-500">{row.normalBalance}</td>
+                    <td className="py-2 text-muted-foreground">{row.type}</td>
+                    <td className="py-2 text-center text-muted-foreground">{row.normalBalance}</td>
                     <td className="py-2 text-right font-mono text-[11px]">
                       {row.currDebit > 0 ? row.currDebit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}
                     </td>
@@ -1561,12 +1561,12 @@ export default function TrialBalancePage() {
                 ))}
                 
                 {/* Totals Row */}
-                <tr className="border-t-2 border-b-4 border-double border-slate-800 font-bold bg-slate-50/30">
-                  <td className="py-3 uppercase text-slate-900" colSpan={4}>Total Summary</td>
-                  <td className="py-3 text-right font-mono text-[11px] border-t border-slate-800 border-double">
+                <tr className="border-t-2 border-b-4 border-double border-foreground font-bold bg-muted/30">
+                  <td className="py-3 uppercase text-foreground" colSpan={4}>Total Summary</td>
+                  <td className="py-3 text-right font-mono text-[11px] border-t border-foreground border-double">
                     ₱{totals.currDebit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
-                  <td className="py-3 text-right font-mono text-[11px] border-t border-slate-800 border-double">
+                  <td className="py-3 text-right font-mono text-[11px] border-t border-foreground border-double">
                     ₱{totals.currCredit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                 </tr>
@@ -1574,21 +1574,21 @@ export default function TrialBalancePage() {
             </table>
 
             {/* Signatures & Approvals Section */}
-            <div className="mt-16 grid grid-cols-2 gap-16 pt-8 text-xs text-slate-600 print:mt-24">
+            <div className="mt-16 grid grid-cols-2 gap-16 pt-8 text-xs text-muted-foreground print:mt-24">
               <div className="space-y-6">
                 <p>Prepared By:</p>
-                <div className="border-b border-slate-400 w-48 h-6"></div>
-                <p className="text-[10px] font-medium text-slate-400">Finance Specialist / Accountant</p>
+                <div className="border-b border-input w-48 h-6"></div>
+                <p className="text-[10px] font-medium text-muted-foreground/70">Finance Specialist / Accountant</p>
               </div>
               <div className="space-y-6">
                 <p>Approved & Certified By:</p>
-                <div className="border-b border-slate-400 w-48 h-6"></div>
-                <p className="text-[10px] font-medium text-slate-400">Chief Executive / General Manager</p>
+                <div className="border-b border-input w-48 h-6"></div>
+                <p className="text-[10px] font-medium text-muted-foreground/70">Chief Executive / General Manager</p>
               </div>
             </div>
             
             {/* Report Footer */}
-            <div className="mt-12 text-center text-[9px] text-slate-400 border-t border-slate-100 pt-3 flex justify-between print:mt-24">
+            <div className="mt-12 text-center text-[9px] text-muted-foreground/70 border-t border-border/60 pt-3 flex justify-between print:mt-24">
               <span>Yamashita Group of Companies - ERP Suite</span>
               <span>Generated At: {format(new Date(), 'yyyy-MM-dd HH:mm:ss')}</span>
             </div>

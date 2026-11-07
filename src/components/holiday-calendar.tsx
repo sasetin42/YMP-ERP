@@ -147,7 +147,7 @@ export function HolidayCalendar() {
     }, [holidays, announcements]);
 
     return (
-        <Card>
+        <Card className="min-w-0">
             <CardHeader>
                 <CardTitle>Company Calendar & Holidays</CardTitle>
                 <CardDescription>
@@ -156,9 +156,9 @@ export function HolidayCalendar() {
                         : "View company-wide holidays and announcements. Contact an administrator to make changes."}
                 </CardDescription>
             </CardHeader>
-            <CardContent>
-                <div className="flex flex-col md:flex-row gap-8" suppressHydrationWarning>
-                    <div className="flex justify-center">
+            <CardContent className="min-w-0">
+                <div className="flex flex-col gap-5" suppressHydrationWarning>
+                    <div className="flex w-full justify-center">
                         <MemoizedCalendar
                             mode="single"
                             selected={selectedDate}
@@ -166,18 +166,18 @@ export function HolidayCalendar() {
                             onDayClick={handleDayClick}
                             modifiers={eventModifiers}
                             modifiersStyles={eventModifierStyles}
-                            className={cn("rounded-md border p-4")}
+                            className={cn("w-full max-w-[320px] rounded-md border p-3")}
                             numberOfMonths={1}
                             classNames={{
                                 months: "flex flex-col space-y-4",
                                 month: "space-y-4",
                                 table: "w-full border-collapse space-y-1",
                                 head_row: "flex justify-around",
-                                head_cell: "text-muted-foreground rounded-md w-10 sm:w-12 font-normal text-[0.7rem] sm:text-[0.8rem]",
+                                head_cell: "text-muted-foreground rounded-md w-8 sm:w-9 font-normal text-[0.7rem] sm:text-[0.8rem]",
                                 row: "flex w-full mt-2 justify-around",
-                                cell: "h-9 w-10 sm:h-10 sm:w-12 text-center text-sm p-0 relative [&:has([aria-selected])]:bg-accent first:[&:has([aria-selected])]:rounded-l-md last:[&:has([aria-selected])]:rounded-r-md focus-within:relative focus-within:z-20",
+                                cell: "h-9 w-8 sm:h-9 sm:w-9 text-center text-sm p-0 relative [&:has([aria-selected])]:bg-accent first:[&:has([aria-selected])]:rounded-l-md last:[&:has([aria-selected])]:rounded-r-md focus-within:relative focus-within:z-20",
                                 day: cn(
-                                    "h-9 w-10 sm:h-10 sm:w-12 p-0 font-normal aria-selected:opacity-100"
+                                    "h-9 w-8 sm:h-9 sm:w-9 p-0 font-normal aria-selected:opacity-100"
                                 ),
                                 day_selected:
                                     "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground",
@@ -185,8 +185,8 @@ export function HolidayCalendar() {
                         />
                     </div>
 
-                    <div className="space-y-4 flex-1">
-                        <h3 className="text-base font-semibold text-center md:text-left text-[16px]">Upcoming Events</h3>
+                    <div className="min-w-0 space-y-4">
+                        <h3 className="text-base font-semibold text-center text-[16px]">Upcoming Events</h3>
                         <div className="space-y-3 max-h-96 overflow-y-auto pr-2">
                             {upcomingEvents.length > 0 ? (
                                 upcomingEvents.map(h => (
@@ -198,7 +198,7 @@ export function HolidayCalendar() {
                                             </div>
                                             <Badge variant="outline" className={cn('text-xs',
                                                 h.eventType === 'Announcement' ? 'border-accent text-accent' :
-                                                    (h.type === 'Regular' ? 'border-red-300 text-red-700' : 'border-blue-300 text-blue-700'))}>
+                                                    (h.type === 'Regular' ? 'border-red-300 text-red-700' : 'border-info/30 text-primary'))}>
                                                 {h.eventType === 'Announcement' ? 'Announcement' : h.type}
                                             </Badge>
                                         </div>

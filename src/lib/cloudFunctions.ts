@@ -5,10 +5,20 @@
  * Provides typed interfaces and error handling for all server-side operations.
  */
 
-import { getFunctions, httpsCallable, HttpsCallableResult } from 'firebase/functions';
+import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'firebase/functions';
 import { app } from './firebase/config';
 
 const functions = getFunctions(app);
+
+// Never let an emulator-backed local session call production functions.
+if (process.env.NEXT_PUBLIC_FIREBASE_USE_EMULATOR === 'true' && typeof window !== 'undefined') {
+    const globalKey = '__yamashitaFunctionsEmulatorConnected';
+    const globalScope = globalThis as typeof globalThis & { [globalKey]?: boolean };
+    if (!globalScope[globalKey]) {
+        globalScope[globalKey] = true;
+        connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+    }
+}
 
 // ============================================================================
 // TYPE DEFINITIONS

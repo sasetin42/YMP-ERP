@@ -9,7 +9,9 @@ import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import QRCode from 'react-qr-code';
-import { Trash2, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, Building2, Calendar, Clock, User, FileText, HandCoins, ChevronDown, Download } from 'lucide-react';
+import { Trash2, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, Building2, Calendar, Clock, User, FileText, HandCoins, ChevronDown, Download, ExternalLink } from 'lucide-react';
+import Link from 'next/link';
+import { getEmployeePermalink } from '@/lib/employeePermalink';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import type { Employee } from '@/hooks/useEmployeeForm';
@@ -71,6 +73,17 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                         <DialogDescription className="text-base text-muted-foreground">
                             {employee.designation} | {employee.employeeId} {employee.empNo && `| Emp. No.: ${employee.empNo}`}
                         </DialogDescription>
+                        <div className="mt-1">
+                            <Link 
+                                href={getEmployeePermalink(employee)}
+                                className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline font-medium"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                <span>Open Personal Account Permalink</span>
+                            </Link>
+                        </div>
                     </div>
                 </div>
                  <div className="flex flex-col items-center gap-2">
@@ -85,7 +98,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
         </DialogHeader>
         <div className="max-h-[350px] overflow-y-auto pr-4 pt-4">
              <Tabs defaultValue="company" className="w-full">
-                <TabsList className="w-full grid grid-cols-5">
+                <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 md:grid-cols-5">
                     <TabsTrigger value="company" className="text-xs md:text-sm"><Briefcase className="mr-2 h-4 w-4 text-primary" />Company Details</TabsTrigger>
                     <TabsTrigger value="personal" className="text-xs md:text-sm"><User className="mr-2 h-4 w-4 text-primary" />Personal Details</TabsTrigger>
                     <TabsTrigger value="salary" className="text-xs md:text-sm"><DollarSign className="mr-2 h-4 w-4 text-primary" />Salary & Compensation</TabsTrigger>
@@ -184,7 +197,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                                     const amortizationPerCutoff = loan.monthlyAmortization / 2;
                                     return (
                                     <div key={loan.id} className="space-y-3 text-sm p-4 border rounded-lg shadow-sm">
-                                        <p className="font-semibold text-base text-gray-800">{loan.name}</p>
+                                        <p className="font-semibold text-base text-foreground/80">{loan.name}</p>
                                         <div className="grid grid-cols-2 gap-x-6 gap-y-2">
                                             <p><span className="text-muted-foreground">Principal:</span> ₱{loan.principalAmount.toLocaleString()}</p>
                                             <p><span className="text-muted-foreground">Term:</span> {loan.loanTerm} mos.</p>
@@ -263,7 +276,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                 </Button>
             </div>
             <div className="flex gap-2">
-                <Button variant="outline" onClick={onEdit} className="rounded-xl bg-[#0A3BA3] text-[#FFFFFF] hover:bg-[#0A3BA3]/90 shadow-md hover:shadow-lg transition-shadow">
+                <Button variant="outline" onClick={onEdit} className="rounded-xl bg-primary text-white hover:bg-primary/90 shadow-md hover:shadow-lg transition-shadow">
                     <Edit className="mr-2 h-4 w-4" /> Edit
                 </Button>
             </div>

@@ -98,9 +98,9 @@ const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | 
                         className="h-16 w-auto object-contain" 
                     />
                     <div className="flex flex-col items-start">
-                        <h1 className="text-[14px] font-bold text-[#003366]">YMP-ERP</h1>
+                        <h1 className="text-[14px] font-bold text-primary">YMP-ERP</h1>
                         <h2 className="text-[12px] font-bold mt-0.5 text-black">{data.title}</h2>
-                        <p className="text-[10px] text-gray-600 font-medium">{data.range}</p>
+                        <p className="text-[10px] text-muted-foreground font-medium">{data.range}</p>
                     </div>
                 </div>
 
@@ -219,7 +219,7 @@ const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | 
                                         {summary.remarks ? (
                                             <Button
                                                 variant="ghost"
-                                                className="h-6 px-2 text-[10px] text-blue-600 hover:text-blue-800 hover:bg-blue-50 w-full justify-start truncate max-w-[150px]"
+                                                className="h-6 px-2 text-[10px] text-primary hover:text-info hover:bg-primary/5 w-full justify-start truncate max-w-[150px]"
                                                 onClick={() => onViewRemarks(summary.id, summary.name)}
                                             >
                                                 <ScrollText className="h-3 w-3 mr-1.5 flex-shrink-0" />

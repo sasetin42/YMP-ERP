@@ -53,9 +53,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 const getStatusBadgeVariant = (status: string) => {
     switch(status) {
         case 'Completed': return 'bg-green-100 text-green-800 border-green-200';
-        case 'In Progress': return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'In Progress': return 'bg-info/10 text-info border-info/25';
         case 'Scheduled': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-        case 'Cancelled': return 'bg-gray-100 text-gray-700 border-gray-200';
+        case 'Cancelled': return 'bg-muted text-foreground/80 border-border';
         default: return 'outline';
     }
 }
@@ -192,7 +192,7 @@ export default function MaintenancePage() {
                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {Object.values(kpiData).map((kpi) => (
                         <Card key={kpi.title}>
-                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                            <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                                 <CardTitle className="text-sm font-medium flex items-center gap-1.5">
                                     {kpi.title}
                                     <Tooltip>

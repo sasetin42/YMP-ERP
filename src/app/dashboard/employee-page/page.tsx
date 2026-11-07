@@ -2,17 +2,19 @@
 'use client';
 
 import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { getEmployeePermalink } from '@/lib/employeePermalink';
 import type { DateRange } from 'react-day-picker';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useCollection, addDocument } from '@/lib/firestore';
+import { useCollection, addDocument, updateDocument } from '@/lib/firestore';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { format, parseISO, eachDayOfInterval, getDay, isValid } from 'date-fns';
 import { Button } from '@/components/ui/button';
-import { FileText, Clock, User, Download, Printer, HandCoins, Calendar as CalendarIcon, Loader2 } from 'lucide-react';
+import { FileText, Clock, User, Download, Printer, HandCoins, Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import * as htmlToImage from 'html-to-image';
@@ -26,6 +28,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useNotification } from '@/context/NotificationContext';
 import type { Employee } from '@/hooks/useEmployeeForm';
+import { useAuthPermission } from '@/hooks/useAuthPermission';
+import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
+import { Input } from '@/components/ui/input';
+import { auth } from '@/lib/firebase/config';
+import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 
 
 const getStatusBadgeClass = (status: string) => {
@@ -33,16 +40,16 @@ const getStatusBadgeClass = (status: string) => {
     case 'approved': return 'bg-green-100 text-green-800';
     case 'pending': return 'bg-yellow-100 text-yellow-800';
     case 'denied': return 'bg-red-100 text-red-800';
-    default: return 'bg-gray-100 text-gray-800';
+    default: return 'bg-muted text-foreground/80';
   }
 };
 
 const getAttendanceBadgeClass = (status?: string) => {
-    if (!status) return 'bg-gray-100 text-gray-800';
+    if (!status) return 'bg-muted text-foreground/80';
     switch (status.toLowerCase()) {
       case 'present': return 'bg-green-100 text-green-800';
       case 'absent': return 'bg-red-100 text-red-800';
-      default: return 'bg-gray-100 text-gray-800';
+      default: return 'bg-muted text-foreground/80';
     }
 };
 
@@ -80,6 +87,7 @@ const getAlphalistStatus = (employee: Employee): 'Complete' | 'Incomplete' => {
 
 
 export default function EmployeePage() {
+    const router = useRouter();
     const { user } = useAuthSession();
     const { data: employees, loading: loadingEmployees } = useCollection<any>('employees');
     const { data: leaveRequests, loading: loadingLeaveRequests } = useCollection<any>('leaveRequests');
@@ -102,6 +110,19 @@ export default function EmployeePage() {
     const payslipRef = useRef<HTMLDivElement>(null);
     const { toast } = useToast();
     const { addNotification } = useNotification();
+    const { data: currentUserAccount } = useCurrentUserDoc<any>();
+    const { hasPermission, userPermissions } = useAuthPermission();
+
+    const [activeTab, setActiveTab] = useState('profile');
+    const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    const [changingPassword, setChangingPassword] = useState(false);
+
+    // Self-service tabs follow the role permissions; a role with no
+    // self-service features yet keeps the classic employee workspace.
+    const canAccess = useCallback(
+        (permission: string) => userPermissions.size === 0 || hasPermission(permission),
+        [hasPermission, userPermissions]
+    );
 
     const systemSettings = useMemo(() => systemSettingsData?.[0] || {}, [systemSettingsData]);
     const payslipSettings = useMemo(() => payslipSettingsData?.[0] || {}, [payslipSettingsData]);
@@ -110,6 +131,16 @@ export default function EmployeePage() {
         if (!user || !employees) return null;
         return employees.find(e => e.email === user.email);
     }, [user, employees]);
+
+    // Automatically route employee to their custom permalink (/dashboard/employees/[name-slug])
+    useEffect(() => {
+        if (!loadingEmployees && currentUserEmployeeData) {
+            const permalink = getEmployeePermalink(currentUserEmployeeData);
+            if (permalink && permalink !== '/dashboard/employee-page') {
+                router.replace(permalink);
+            }
+        }
+    }, [loadingEmployees, currentUserEmployeeData, router]);
 
     const userLeaveRequests = useMemo(() => {
         if (!currentUserEmployeeData || !leaveRequests) return [];
@@ -254,6 +285,83 @@ export default function EmployeePage() {
         }
     };
 
+    const monthAttendance = useMemo(() => {
+        if (!currentUserEmployeeData || !dailyAttendance) return { present: 0, late: 0 };
+        const monthKey = format(new Date(), 'yyyy-MM');
+        let present = 0;
+        let late = 0;
+        dailyAttendance.forEach((day: any) => {
+            if (!String(day.id || '').startsWith(monthKey)) return;
+            const record = day[currentUserEmployeeData.id];
+            const timeIn = record?.clockIn || record?.dayShift?.clockIn || record?.nightShift?.clockIn;
+            if (!timeIn) return;
+            present += 1;
+            const [hours, minutes] = String(timeIn).split(':').map(Number);
+            if ((hours || 0) * 60 + (minutes || 0) > 8 * 60 + 15) late += 1;
+        });
+        return { present, late };
+    }, [currentUserEmployeeData, dailyAttendance]);
+
+    const totalLeaveBalance = useMemo(
+        () => Object.values(currentUserEmployeeData?.leaveBalances || {}).reduce((sum: number, days: any) => sum + (Number(days) || 0), 0),
+        [currentUserEmployeeData]
+    );
+
+    const pendingLeaveCount = useMemo(
+        () => userLeaveRequests.filter((request: any) => String(request.status).toLowerCase() === 'pending').length,
+        [userLeaveRequests]
+    );
+
+    const handleChangePassword = async () => {
+        const firebaseUser = auth.currentUser;
+        if (!firebaseUser) {
+            toast({ variant: 'destructive', title: 'Not signed in', description: 'Please sign in again to change your password.' });
+            return;
+        }
+        if (!passwordForm.currentPassword || !passwordForm.newPassword) {
+            toast({ variant: 'destructive', title: 'Missing information', description: 'Enter your current and new password.' });
+            return;
+        }
+        if (passwordForm.newPassword.length < 6) {
+            toast({ variant: 'destructive', title: 'Password too short', description: 'Use at least 6 characters.' });
+            return;
+        }
+        if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+            toast({ variant: 'destructive', title: 'Passwords do not match', description: 'Re-type the new password to confirm it.' });
+            return;
+        }
+        if (passwordForm.newPassword === passwordForm.currentPassword) {
+            toast({ variant: 'destructive', title: 'Choose a new password', description: 'Your new password must differ from the current one.' });
+            return;
+        }
+
+        setChangingPassword(true);
+        try {
+            const credential = EmailAuthProvider.credential(firebaseUser.email || '', passwordForm.currentPassword);
+            await reauthenticateWithCredential(firebaseUser, credential);
+            await updatePassword(firebaseUser, passwordForm.newPassword);
+
+            if (currentUserAccount?.id) {
+                await updateDocument('users', currentUserAccount.id, {
+                    mustChangePassword: false,
+                    passwordChangedAt: new Date().toISOString(),
+                });
+            }
+
+            setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+            toast({ title: 'Password updated', description: 'Use your new password the next time you sign in.' });
+        } catch (error: any) {
+            const message = error?.code === 'auth/wrong-password' || error?.code === 'auth/invalid-credential'
+                ? 'Your current password is incorrect.'
+                : error?.code === 'auth/too-many-requests'
+                    ? 'Too many attempts. Please try again later.'
+                    : error?.message || 'Could not update your password.';
+            toast({ variant: 'destructive', title: 'Password not changed', description: message });
+        } finally {
+            setChangingPassword(false);
+        }
+    };
+
     const alphalistStatus = useMemo(() => {
         if (!currentUserEmployeeData) return 'Incomplete';
         return getAlphalistStatus(currentUserEmployeeData);
@@ -305,13 +413,72 @@ export default function EmployeePage() {
                     </CardHeader>
                 </Card>
 
-                <Tabs defaultValue="profile">
-                    <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 md:grid-cols-5">
+                {currentUserAccount?.mustChangePassword && (
+                    <div className="flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-start gap-3">
+                            <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                            <div>
+                                <p className="text-sm font-semibold text-amber-900">You are still using the default password</p>
+                                <p className="text-xs text-amber-800">Set a private password so only you can open your payslips, leave credits and personal records.</p>
+                            </div>
+                        </div>
+                        <Button size="sm" variant="outline" className="shrink-0" onClick={() => setActiveTab('account')}>
+                            Change password
+                        </Button>
+                    </div>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <Card>
+                        <CardHeader className="pb-2"><CardDescription>Present this month</CardDescription></CardHeader>
+                        <CardContent>
+                            <p className="text-2xl font-bold">{monthAttendance.present}</p>
+                            <p className="text-xs text-muted-foreground">{monthAttendance.late} late arrival{monthAttendance.late === 1 ? '' : 's'}</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-2"><CardDescription>Leave credits</CardDescription></CardHeader>
+                        <CardContent>
+                            <p className="text-2xl font-bold">{totalLeaveBalance}</p>
+                            <p className="text-xs text-muted-foreground">days across {Object.keys(currentUserEmployeeData.leaveBalances || {}).length} leave types</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-2"><CardDescription>Pending leave requests</CardDescription></CardHeader>
+                        <CardContent>
+                            <p className="text-2xl font-bold">{pendingLeaveCount}</p>
+                            <p className="text-xs text-muted-foreground">awaiting approval</p>
+                        </CardContent>
+                    </Card>
+                    <Card>
+                        <CardHeader className="pb-2"><CardDescription>Latest net pay</CardDescription></CardHeader>
+                        <CardContent>
+                            <p className="text-2xl font-bold">
+                                {userPayslips[0]?.netPay != null
+                                    ? `₱${Number(userPayslips[0].netPay).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                                    : '—'}
+                            </p>
+                            <p className="text-xs text-muted-foreground">{userPayslips[0]?.runPeriod || 'No payslip released yet'}</p>
+                        </CardContent>
+                    </Card>
+                </div>
+
+                <Tabs value={activeTab} onValueChange={setActiveTab}>
+                    <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 md:grid-cols-6">
                         <TabsTrigger value="profile"><User className="mr-2 h-4 w-4"/>My Profile</TabsTrigger>
-                        <TabsTrigger value="attendance"><Clock className="mr-2 h-4 w-4"/>My Attendance</TabsTrigger>
-                        <TabsTrigger value="leaves"><Calendar className="mr-2 h-4 w-4"/>My Leaves</TabsTrigger>
-                        <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>My Payslips</TabsTrigger>
-                        <TabsTrigger value="loans"><HandCoins className="mr-2 h-4 w-4"/>Active Loans</TabsTrigger>
+                        {canAccess('attendance:read:self') && (
+                            <TabsTrigger value="attendance"><Clock className="mr-2 h-4 w-4"/>My Attendance</TabsTrigger>
+                        )}
+                        {canAccess('leave:read:self') && (
+                            <TabsTrigger value="leaves"><Calendar className="mr-2 h-4 w-4"/>My Leaves</TabsTrigger>
+                        )}
+                        {canAccess('payslip:read:self') && (
+                            <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>My Payslips</TabsTrigger>
+                        )}
+                        {canAccess('loans:read:self') && (
+                            <TabsTrigger value="loans"><HandCoins className="mr-2 h-4 w-4"/>Active Loans</TabsTrigger>
+                        )}
+                        <TabsTrigger value="account"><ShieldCheck className="mr-2 h-4 w-4"/>Account</TabsTrigger>
                     </TabsList>
                     <TabsContent value="profile" className="space-y-6">
                         <Card>
@@ -347,7 +514,7 @@ export default function EmployeePage() {
                                 </div>
                                 <div>
                                     <p className="text-sm text-muted-foreground">Alphalist Status</p>
-                                    <Badge variant="outline" className={cn('font-medium mt-1', alphalistStatus === 'Complete' ? 'text-green-700 border-green-300' : 'text-orange-700 border-orange-300')}>
+                                    <Badge variant="outline" className={cn('font-medium mt-1', alphalistStatus === 'Complete' ? 'text-green-700 border-green-300' : 'text-warning border-warning/30')}>
                                         {alphalistStatus}
                                     </Badge>
                                 </div>
@@ -508,6 +675,79 @@ export default function EmployeePage() {
                             </CardContent>
                         </Card>
                     </TabsContent>
+                    <TabsContent value="account" className="space-y-6">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Account &amp; Security</CardTitle>
+                                <CardDescription>The sign-in details tied to your employee record.</CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-6">
+                                <div className="grid grid-cols-1 gap-6 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                                    <InfoField label="Sign-in email" value={user?.email || currentUserEmployeeData.email} />
+                                    <InfoField
+                                        label="Account status"
+                                        value={
+                                            <Badge variant="secondary" className={cn(currentUserAccount?.status === 'inactive' ? 'bg-muted text-foreground/80' : 'bg-green-100 text-green-800')}>
+                                                {currentUserAccount?.status === 'inactive' ? 'Inactive' : 'Active'}
+                                            </Badge>
+                                        }
+                                    />
+                                    <InfoField label="Role" value={currentUserAccount?.role || currentUserEmployeeData.role || 'Employee'} />
+                                    <InfoField
+                                        label="Password"
+                                        value={currentUserAccount?.mustChangePassword ? 'Default password — change it now' : 'Updated by you'}
+                                    />
+                                </div>
+
+                                <Separator />
+
+                                <div className="max-w-md space-y-3">
+                                    <div>
+                                        <p className="text-sm font-semibold">Change password</p>
+                                        <p className="text-xs text-muted-foreground">Use at least 6 characters. Your current password is required.</p>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor="current-password">Current password</Label>
+                                        <Input
+                                            id="current-password"
+                                            type="password"
+                                            autoComplete="current-password"
+                                            value={passwordForm.currentPassword}
+                                            onChange={(e) => setPasswordForm(prev => ({ ...prev, currentPassword: e.target.value }))}
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor="new-password">New password</Label>
+                                        <Input
+                                            id="new-password"
+                                            type="password"
+                                            autoComplete="new-password"
+                                            value={passwordForm.newPassword}
+                                            onChange={(e) => setPasswordForm(prev => ({ ...prev, newPassword: e.target.value }))}
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor="confirm-new-password">Confirm new password</Label>
+                                        <Input
+                                            id="confirm-new-password"
+                                            type="password"
+                                            autoComplete="new-password"
+                                            value={passwordForm.confirmPassword}
+                                            onChange={(e) => setPasswordForm(prev => ({ ...prev, confirmPassword: e.target.value }))}
+                                        />
+                                    </div>
+                                    <Button onClick={handleChangePassword} disabled={changingPassword}>
+                                        {changingPassword && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                        Update password
+                                    </Button>
+                                </div>
+
+                                <p className="text-xs text-muted-foreground">
+                                    Forgot your password? Ask HR to reset your account to the default password, then set a new one here.
+                                </p>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
                 </Tabs>
             </div>
 
@@ -589,7 +829,7 @@ export default function EmployeePage() {
                             </Popover>
                         </div>
                         {newRequestData.leaveTypeId && newRequestData.dateRange?.from && (
-                            <div className={cn("text-sm p-3 rounded-md", hasSufficientBalance ? "bg-blue-50 text-blue-800" : "bg-red-50 text-red-800")}>
+                            <div className={cn("text-sm p-3 rounded-md", hasSufficientBalance ? "bg-info/10 text-info" : "bg-red-50 text-red-800")}>
                                 <p>Requested: <span className="font-semibold">{requestedDays} day(s)</span></p>
                                 <p>Remaining Balance: <span className="font-semibold">{availableBalance} day(s)</span></p>
                                 {!hasSufficientBalance && <p className="font-bold mt-1">Not enough leave credits.</p>}

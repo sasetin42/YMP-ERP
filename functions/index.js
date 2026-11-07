@@ -15,6 +15,11 @@ const { googleAI } = require("@genkit-ai/googleai");
 // Initialize Firebase Admin
 admin.initializeApp();
 
+// Authorization helpers, real email delivery and the scheduled attendance report
+const { AUTH_OPTIONS, requirePermission, requireAnyPermission } = require("./rbac");
+const { deliverEmail } = require("./mailer");
+exports.nightlyAttendanceReport = require("./attendance-report").nightlyAttendanceReport;
+
 // Initialize Genkit
 const ai = genkit({
     plugins: [googleAI()],
@@ -27,30 +32,34 @@ setGlobalOptions({ maxInstances: 10 });
 // ============================================================================
 // 1. SEND EMAIL
 // ============================================================================
-exports.sendEmail = onCall(async (request) => {
+exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
     const { to, subject, body, documentId } = request.data;
 
     if (!to || !subject || !body) {
         throw new HttpsError("invalid-argument", "Missing required fields");
     }
 
-    try {
-        // Simulate email sending (in production, integrate with SendGrid/Resend)
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+    await requireAnyPermission(request, ["notifications:manage", "reports:export", "leaves:read:all"]);
 
-        // Log to Firestore
+    try {
+        const result = await deliverEmail({ to, subject, text: body });
+
         await admin.firestore().collection("securityLogs").add({
             timestamp: admin.firestore.FieldValue.serverTimestamp(),
-            event: "Email Sent",
-            user: "System",
+            event: result.delivered ? "Email Sent" : "Email Not Sent",
+            user: request.auth ? request.auth.uid : "System",
             ip: "N/A",
-            status: "Success",
-            details: `Email sent to ${to} for document ${documentId}`,
+            status: result.delivered ? "Success" : "Warning",
+            details: result.delivered
+                ? `Email sent to ${to} for document ${documentId}`
+                : `Email provider unavailable: ${result.reason}`,
         });
 
         return {
-            success: true,
-            message: `Email successfully sent to ${to}.`,
+            success: result.delivered,
+            message: result.delivered
+                ? `Email successfully sent to ${to}.`
+                : result.reason || "Email provider is not configured.",
         };
     } catch (error) {
         console.error("Email sending failed:", error);
@@ -61,12 +70,17 @@ exports.sendEmail = onCall(async (request) => {
 // ============================================================================
 // 2. CREATE USER
 // ============================================================================
-exports.createUser = onCall(async (request) => {
+exports.createUser = onCall({ ...AUTH_OPTIONS }, async (request) => {
     const { email, password, displayName, additionalData } = request.data;
 
     if (!email || !password || !displayName) {
         throw new HttpsError("invalid-argument", "Missing required fields");
     }
+    if (password.length < 6) {
+        throw new HttpsError("invalid-argument", "Password must be at least 6 characters.");
+    }
+
+    await requirePermission(request, "system:users");
 
     try {
         // Create user in Firebase Auth
@@ -83,6 +97,7 @@ exports.createUser = onCall(async (request) => {
             uid: userRecord.uid,
             email: userRecord.email,
             name: displayName,
+            mustChangePassword: userDataFromForm.mustChangePassword === true || password === "123456",
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
         };
 
@@ -130,11 +145,21 @@ exports.createUser = onCall(async (request) => {
 // ============================================================================
 // 3. UPDATE USER PASSWORD
 // ============================================================================
-exports.updateUserPassword = onCall(async (request) => {
+exports.updateUserPassword = onCall({ ...AUTH_OPTIONS }, async (request) => {
     const { uid, newPassword } = request.data;
 
     if (!uid || !newPassword) {
         throw new HttpsError("invalid-argument", "Missing required fields");
+    }
+    if (newPassword.length < 6) {
+        throw new HttpsError("invalid-argument", "Password must be at least 6 characters.");
+    }
+    if (!request.auth) {
+        throw new HttpsError("unauthenticated", "You must be signed in.");
+    }
+    // Users may change their own password; resetting someone else needs admin rights.
+    if (request.auth.uid !== uid) {
+        await requirePermission(request, "system:users");
     }
 
     try {

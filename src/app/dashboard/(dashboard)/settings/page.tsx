@@ -55,7 +55,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
-import { allPermissions, type User, type Role } from '@/lib/data';
+import { allPermissions, permissionModules, roleTemplates, DEFAULT_EMPLOYEE_PASSWORD, type User, type Role } from '@/lib/data';
 import { useCollection, addDocument, updateDocument, deleteDocument, writeBatchOperation } from '@/lib/firestore';
 import { useAuth } from '@/hooks/useAuth';
 import { updateUserPassword, createUser } from '@/lib/cloudFunctions';
@@ -73,6 +73,7 @@ export default function SettingsPage() {
     const [dialogMode, setDialogMode] = useState<'addUser' | 'editUser' | 'addRole' | 'editRole' | null>(null);
     const [userFormData, setUserFormData] = useState<Partial<User & { password?: string; confirmPassword?: string }>>({});
     const [roleFormData, setRoleFormData] = useState<Partial<Role>>({});
+    const [permissionSearch, setPermissionSearch] = useState('');
 
     const [itemToDelete, setItemToDelete] = useState<{ type: 'user' | 'role', data: any } | null>(null);
 
@@ -153,7 +154,7 @@ export default function SettingsPage() {
         setDialogMode(mode);
         if (mode === 'addUser') {
             const employeeRole = roles?.find(r => r.name === 'Employee');
-            setUserFormData({ name: '', email: '', roleId: employeeRole ? employeeRole.id : undefined, status: 'active', dob: '', profilePicture: '', password: '', confirmPassword: '' });
+            setUserFormData({ name: '', email: '', roleId: employeeRole ? employeeRole.id : undefined, status: 'active', dob: '', profilePicture: '', password: DEFAULT_EMPLOYEE_PASSWORD, confirmPassword: DEFAULT_EMPLOYEE_PASSWORD });
         } else if (mode === 'editUser' && data) {
             setUserFormData({ ...data, password: '', confirmPassword: '' });
         } else if (mode === 'addRole') {
@@ -244,7 +245,8 @@ export default function SettingsPage() {
             if (dialogMode === 'addUser') {
                 const { email, password, confirmPassword, name, ...additionalData } = userFormData;
 
-                if (!email || !password || !name) {
+                const normalizedEmail = (email || '').trim().toLowerCase();
+                if (!normalizedEmail || !password || !name) {
                     throw new Error('Name, email, and password are required.');
                 }
                 if (password !== confirmPassword) {
@@ -256,7 +258,7 @@ export default function SettingsPage() {
                     return;
                 }
 
-                const result = await createUser({ email, password, displayName: name, additionalData });
+                const result = await createUser({ email: normalizedEmail, password, displayName: name, additionalData: { ...additionalData, mustChangePassword: password === DEFAULT_EMPLOYEE_PASSWORD } });
                 if (!result.success) {
                     throw new Error(result.message);
                 }
@@ -375,7 +377,11 @@ export default function SettingsPage() {
     };
 
     const groupedPermissions = useMemo(() => {
+        const term = permissionSearch.trim().toLowerCase();
         return allPermissions.reduce((acc, permission) => {
+            if (term && !`${permission.label} ${permission.module} ${permission.id}`.toLowerCase().includes(term)) {
+                return acc;
+            }
             const { module } = permission;
             if (!acc[module]) {
                 acc[module] = [];
@@ -383,7 +389,55 @@ export default function SettingsPage() {
             acc[module].push(permission);
             return acc;
         }, {} as { [key: string]: typeof allPermissions });
-    }, []);
+    }, [permissionSearch]);
+
+    const visiblePermissionGroups = useMemo(() => Object.entries(groupedPermissions), [groupedPermissions]);
+    const enabledPermissionCount = roleFormData.permissions?.length || 0;
+
+    /** Enable or disable every feature inside one module at once. */
+    const toggleModule = (perms: typeof allPermissions, enable: boolean) => {
+        setRoleFormData(prev => {
+            const current = prev.permissions || [];
+            const ids = perms.map(p => p.id);
+            const next = enable
+                ? Array.from(new Set([...current, ...ids]))
+                : current.filter(id => !ids.includes(id));
+            return { ...prev, permissions: next };
+        });
+    };
+
+    const applyRoleTemplate = (template: (typeof roleTemplates)[number]) => {
+        setRoleFormData(prev => ({
+            ...prev,
+            name: prev.name || template.name,
+            permissions: [...template.permissions],
+        }));
+        toast({
+            title: `${template.name} template applied`,
+            description: `${template.permissions.length} features selected. Adjust anything before saving.`,
+        });
+    };
+
+    const selectAllPermissions = () => setRoleFormData(prev => ({ ...prev, permissions: allPermissions.map(p => p.id) }));
+    const clearAllPermissions = () => setRoleFormData(prev => ({ ...prev, permissions: [] }));
+
+    const handleResetToDefaultPassword = async (account: User) => {
+        try {
+            const result = await updateUserPassword({ uid: account.id, newPassword: DEFAULT_EMPLOYEE_PASSWORD });
+            if (!result.success) throw new Error(result.message);
+            await updateDocument('users', account.id, { mustChangePassword: true });
+            toast({
+                title: 'Password reset',
+                description: `${account.name} can sign in with ${account.email} and the default password ${DEFAULT_EMPLOYEE_PASSWORD}.`,
+            });
+        } catch (error: any) {
+            toast({
+                variant: 'destructive',
+                title: 'Reset failed',
+                description: error?.message || 'Could not reset this password.',
+            });
+        }
+    };
 
     const handleSelectRow = (userId: string) => {
         setSelectedUserIds(prev =>
@@ -428,7 +482,7 @@ export default function SettingsPage() {
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {Object.values(kpiData).map((kpi) => (
                         <Card key={kpi.title}>
-                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                            <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2 sm:pb-2">
                                 <CardTitle className="text-sm font-medium flex items-center gap-1.5">
                                     {kpi.title}
                                     <Tooltip>
@@ -531,7 +585,7 @@ export default function SettingsPage() {
                                                     <Badge variant="outline">{getRoleName(user.roleId)}</Badge>
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Badge variant={user.status === 'active' ? 'secondary' : 'outline'} className={cn(user.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700')}>{user.status}</Badge>
+                                                    <Badge variant={user.status === 'active' ? 'secondary' : 'outline'} className={cn(user.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-muted text-foreground/80')}>{user.status}</Badge>
                                                 </TableCell>
                                                 <TableCell className="text-right">
                                                     <DropdownMenu>
@@ -541,6 +595,9 @@ export default function SettingsPage() {
                                                             <DropdownMenuItem onClick={() => handleToggleUserStatus(user)}>
                                                                 {user.status === 'active' ? <UserX className="mr-2 h-4 w-4" /> : <KeyRound className="mr-2 h-4 w-4" />}
                                                                 {user.status === 'active' ? 'Deactivate' : 'Activate'}
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem onClick={() => handleResetToDefaultPassword(user)}>
+                                                                <KeyRound className="mr-2 h-4 w-4" />Reset to default password
                                                             </DropdownMenuItem>
                                                             <DropdownMenuSeparator />
                                                             <DropdownMenuItem onClick={() => setItemToDelete({ type: 'user', data: user })} className="text-destructive focus:text-destructive">
@@ -574,7 +631,11 @@ export default function SettingsPage() {
                                             <CardHeader className="flex flex-row justify-between items-start">
                                                 <div>
                                                     <CardTitle className="text-lg">{role.name}</CardTitle>
-                                                    <CardDescription>{role.permissions?.length || 0} permissions</CardDescription>
+                                                    <CardDescription>
+                                                        {role.permissions?.length || 0} of {allPermissions.length} features enabled
+                                                        {' · '}
+                                                        {permissionModules.filter(meta => allPermissions.some(p => p.module === meta.id && role.permissions?.includes(p.id))).length} modules
+                                                    </CardDescription>
                                                 </div>
                                                 <DropdownMenu>
                                                     <DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -586,7 +647,26 @@ export default function SettingsPage() {
                                             </CardHeader>
                                             <CardContent>
                                                 <div className="flex flex-wrap gap-2">
-                                                    {role.permissions?.map((p: string) => <Badge key={`${role.id}-${p}`} variant="secondary">{allPermissions.find(ap => ap.id === p)?.label || p}</Badge>)}
+                                                    {permissionModules.map(meta => {
+                                                        const modulePermissions = allPermissions.filter(p => p.module === meta.id);
+                                                        const enabled = modulePermissions.filter(p => role.permissions?.includes(p.id)).length;
+                                                        if (!enabled) return null;
+                                                        const complete = enabled === modulePermissions.length;
+                                                        return (
+                                                            <Badge
+                                                                key={`${role.id}-${meta.id}`}
+                                                                variant="secondary"
+                                                                className={cn('gap-1.5 font-medium', complete ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-foreground/80')}
+                                                                title={meta.description}
+                                                            >
+                                                                {meta.label}
+                                                                <span className="text-[10px] font-semibold opacity-70">{enabled}/{modulePermissions.length}</span>
+                                                            </Badge>
+                                                        );
+                                                    })}
+                                                    {(role.permissions?.length || 0) === 0 && (
+                                                        <p className="text-sm text-muted-foreground">No features enabled — this role cannot access the workspace.</p>
+                                                    )}
                                                 </div>
                                             </CardContent>
                                         </Card>
@@ -665,34 +745,108 @@ export default function SettingsPage() {
                             Configure the name and permissions for this role.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="grid gap-6 py-4 max-h-[60vh] overflow-y-auto p-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="role-name">Role Name</Label>
-                            <Input id="role-name" value={roleFormData.name || ''} onChange={(e) => handleRoleFormChange('name', e.target.value)} placeholder="e.g., Inventory Manager" />
-                        </div>
-                        <Separator />
-                        <div className="space-y-6">
-                            {Object.entries(groupedPermissions).map(([module, perms], index) => (
-                                <div key={module} className="space-y-4">
-                                    <div>
-                                        <h4 className="font-semibold text-lg">{module}</h4>
-                                        <p className="text-sm text-muted-foreground">Permissions related to the {module} module.</p>
-                                    </div>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {perms.map(perm => (
-                                            <div key={perm.id} className="flex items-center space-x-2">
-                                                <Checkbox
-                                                    id={perm.id}
-                                                    checked={(roleFormData.permissions || []).includes(perm.id)}
-                                                    onCheckedChange={(checked) => handlePermissionChange(perm.id, !!checked)}
-                                                />
-                                                <Label htmlFor={perm.id} className="text-sm font-normal">{perm.label}</Label>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    {index < Object.keys(groupedPermissions).length - 1 && <Separator className="mt-6" />}
+                    <div className="grid gap-5 py-4 max-h-[62vh] overflow-y-auto p-4">
+                        <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+                            <div className="space-y-2">
+                                <Label htmlFor="role-name">Role name</Label>
+                                <Input id="role-name" value={roleFormData.name || ''} onChange={(e) => handleRoleFormChange('name', e.target.value)} placeholder="e.g., Inventory Manager" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Start from a template</Label>
+                                <div className="flex flex-wrap gap-2">
+                                    {roleTemplates.map(template => (
+                                        <Button
+                                            key={template.id}
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            title={template.description}
+                                            onClick={() => applyRoleTemplate(template)}
+                                        >
+                                            {template.name}
+                                        </Button>
+                                    ))}
                                 </div>
-                            ))}
+                            </div>
+                        </div>
+
+                        <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex items-center gap-2 text-sm">
+                                <Shield className="h-4 w-4 text-primary" />
+                                <span className="font-semibold">{enabledPermissionCount}</span>
+                                <span className="text-muted-foreground">of {allPermissions.length} features enabled</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div className="relative">
+                                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                    <Input
+                                        value={permissionSearch}
+                                        onChange={(e) => setPermissionSearch(e.target.value)}
+                                        placeholder="Search features..."
+                                        className="h-9 w-[220px] pl-8"
+                                    />
+                                </div>
+                                <Button type="button" size="sm" variant="outline" onClick={selectAllPermissions}>Enable all</Button>
+                                <Button type="button" size="sm" variant="ghost" onClick={clearAllPermissions}>Clear all</Button>
+                            </div>
+                        </div>
+
+                        <div className="space-y-3">
+                            {visiblePermissionGroups.map(([module, perms]) => {
+                                const meta = permissionModules.find(m => m.id === module);
+                                const enabled = perms.filter(p => roleFormData.permissions?.includes(p.id)).length;
+                                const moduleState = enabled === perms.length ? true : enabled > 0 ? ('indeterminate' as const) : false;
+
+                                return (
+                                    <div key={module} className="overflow-hidden rounded-lg border">
+                                        <div className="flex flex-col gap-2 border-b bg-muted/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                                            <div className="flex items-start gap-3">
+                                                <Checkbox
+                                                    checked={moduleState}
+                                                    onCheckedChange={(checked) => toggleModule(perms, checked === true)}
+                                                    className="mt-0.5"
+                                                    aria-label={`Enable ${module}`}
+                                                />
+                                                <div>
+                                                    <p className="text-sm font-semibold">{meta?.label || module}</p>
+                                                    <p className="text-xs text-muted-foreground">{meta?.description || `Permissions for the ${module} module.`}</p>
+                                                </div>
+                                            </div>
+                                            <span
+                                                className={cn(
+                                                    'shrink-0 self-start rounded-full px-2.5 py-0.5 text-[11px] font-semibold sm:self-center',
+                                                    enabled === perms.length
+                                                        ? 'bg-emerald-100 text-emerald-700'
+                                                        : enabled > 0
+                                                            ? 'bg-amber-100 text-amber-700'
+                                                            : 'bg-muted text-muted-foreground'
+                                                )}
+                                            >
+                                                {enabled}/{perms.length} features
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-1 gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-2">
+                                            {perms.map(perm => (
+                                                <label
+                                                    key={perm.id}
+                                                    htmlFor={`${module}-${perm.id}`}
+                                                    className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 hover:bg-muted/50"
+                                                >
+                                                    <Checkbox
+                                                        id={`${module}-${perm.id}`}
+                                                        checked={(roleFormData.permissions || []).includes(perm.id)}
+                                                        onCheckedChange={(checked) => handlePermissionChange(perm.id, !!checked)}
+                                                    />
+                                                    <span className="text-sm">{perm.label}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                            {visiblePermissionGroups.length === 0 && (
+                                <p className="py-6 text-center text-sm text-muted-foreground">No features match “{permissionSearch}”.</p>
+                            )}
                         </div>
                     </div>
                     <DialogFooter><Button variant="outline" onClick={handleCloseDialog}>Cancel</Button><Button onClick={handleSave}>Save Role</Button></DialogFooter>

@@ -25,33 +25,31 @@ export function ChartCard({
     footer,
 }: ChartCardProps) {
     return (
-        <Card className={cn('hover:shadow-md transition-shadow duration-200', className)}>
-            <CardHeader>
-                <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                        {Icon && (
-                            <div className="p-2 rounded-lg bg-primary/10">
-                                <Icon className="h-5 w-5 text-primary" />
-                            </div>
-                        )}
-                        <div>
-                            <CardTitle className="text-lg">{title}</CardTitle>
-                            {description && (
-                                <CardDescription className="mt-1">{description}</CardDescription>
-                            )}
+        <Card className={cn('overflow-hidden border-border/70 shadow-card', className)}>
+            <CardHeader className="flex flex-row items-start justify-between gap-4 border-b border-border/60 pb-4">
+                <div className="flex items-center gap-3">
+                    {Icon && (
+                        <div className="grid h-9 w-9 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/15">
+                            <Icon className="h-[18px] w-[18px]" />
                         </div>
-                    </div>
-                    {headerAction && (
-                        <div>{headerAction}</div>
                     )}
+                    <div className="min-w-0">
+                        <CardTitle className="text-[15px]">{title}</CardTitle>
+                        {description && (
+                            <CardDescription className="mt-0.5">{description}</CardDescription>
+                        )}
+                    </div>
                 </div>
+                {headerAction && (
+                    <div className="shrink-0">{headerAction}</div>
+                )}
             </CardHeader>
-            <CardContent>
+            <CardContent className="pt-5">
                 <div className="w-full">
                     {children}
                 </div>
                 {footer && (
-                    <div className="mt-4 pt-4 border-t">
+                    <div className="mt-4 border-t border-border/60 pt-4">
                         {footer}
                     </div>
                 )}

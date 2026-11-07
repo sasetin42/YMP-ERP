@@ -68,17 +68,18 @@ export const setDocument = async (collectionName: string, id: string, data: Docu
   const sanitizedData = sanitizeData(data);
   if (batch) {
     batch.set(docRef, sanitizedData);
-  } else {
-    setDoc(docRef, sanitizedData, { merge: true })
-      .catch(async (serverError) => {
-        const permissionError = new FirestorePermissionError({
-          path: docRef.path,
-          operation: 'write',
-          requestResourceData: sanitizedData,
-        });
-        errorEmitter.emit('permission-error', permissionError);
-        throw serverError;
-      });
+    return;
+  }
+
+  try {
+    await setDoc(docRef, sanitizedData, { merge: true });
+  } catch (serverError) {
+    errorEmitter.emit('permission-error', new FirestorePermissionError({
+      path: docRef.path,
+      operation: 'write',
+      requestResourceData: sanitizedData,
+    }));
+    throw serverError;
   }
 };
 
@@ -89,17 +90,18 @@ export const updateDocument = async (collectionName: string, id: string, data: D
   const sanitizedData = sanitizeData(data);
   if (batch) {
     batch.update(docRef, sanitizedData);
-  } else {
-    updateDoc(docRef, sanitizedData)
-      .catch(async (serverError) => {
-        const permissionError = new FirestorePermissionError({
-          path: docRef.path,
-          operation: 'update',
-          requestResourceData: sanitizedData,
-        });
-        errorEmitter.emit('permission-error', permissionError);
-        throw serverError;
-      });
+    return;
+  }
+
+  try {
+    await updateDoc(docRef, sanitizedData);
+  } catch (serverError) {
+    errorEmitter.emit('permission-error', new FirestorePermissionError({
+      path: docRef.path,
+      operation: 'update',
+      requestResourceData: sanitizedData,
+    }));
+    throw serverError;
   }
 };
 
@@ -111,16 +113,17 @@ export const deleteDocument = async (collectionName: string, id: string, batch?:
   const docRef = doc(db, collectionName, id);
   if (batch) {
     batch.delete(docRef);
-  } else {
-    deleteDoc(docRef)
-      .catch(async (serverError) => {
-        const permissionError = new FirestorePermissionError({
-          path: docRef.path,
-          operation: 'delete',
-        });
-        errorEmitter.emit('permission-error', permissionError);
-        throw serverError;
-      });
+    return;
+  }
+
+  try {
+    await deleteDoc(docRef);
+  } catch (serverError) {
+    errorEmitter.emit('permission-error', new FirestorePermissionError({
+      path: docRef.path,
+      operation: 'delete',
+    }));
+    throw serverError;
   }
 };
 

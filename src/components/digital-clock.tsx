@@ -31,7 +31,7 @@ export function DigitalClock({ className, showSeconds = true, isTerminal = false
                 layout
                 className={cn(
                     "font-mono font-bold tracking-tighter leading-none transition-all duration-500",
-                    isTerminal ? "text-white text-6xl md:text-8xl drop-shadow-[0_0_20px_rgba(255,255,255,0.3)]" : "text-slate-900 text-4xl"
+                    isTerminal ? "text-white text-6xl md:text-8xl drop-shadow-[0_0_20px_rgba(255,255,255,0.3)]" : "text-foreground text-4xl"
                 )}
             >
                 {timeStr.split('').map((char, index) => (
@@ -50,7 +50,7 @@ export function DigitalClock({ className, showSeconds = true, isTerminal = false
                 animate={{ opacity: 0.6 }}
                 className={cn(
                     "mt-2 font-medium tracking-[0.2em] uppercase",
-                    isTerminal ? "text-white/60 text-xs md:text-sm" : "text-slate-400 text-[10px]"
+                    isTerminal ? "text-white/60 text-xs md:text-sm" : "text-muted-foreground/70 text-[10px]"
                 )}
             >
                 {dateStr}

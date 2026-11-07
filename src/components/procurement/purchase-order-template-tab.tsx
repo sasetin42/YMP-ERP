@@ -34,7 +34,7 @@ interface POTemplateSettings {
 
 const initialTemplateSettings: POTemplateSettings = {
     id: 'main',
-    accentColor: '#0c4a6e',
+    accentColor: '#0b3a8c',
     showDueDate: true,
     showNotes: true,
     showVatBreakdown: true,

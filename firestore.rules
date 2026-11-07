@@ -1,8 +1,163 @@
 rules_version = '2';
+
+// Cloud Firestore Security Rules - Yamashita ERP
+// Complete real-time rules supporting Super Admin master permissions
+// and role-based access control across all business modules.
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function caller() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return signedIn() && (
+        request.auth.token.email == 'admin@gmail.com'
+        || caller().role == 'Super Admin'
+        || caller().roleId == 'super-admin'
+      );
+    }
+
+    function roleData() {
+      return get(/databases/$(database)/documents/roles/$(caller().roleId)).data;
+    }
+
+    function permissions() {
+      return roleData().permissions;
+    }
+
+    function can(permission) {
+      return signedIn() && (isSuperAdmin() || permission in permissions());
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || can('system:users') || can('system:settings');
+    }
+
+    // ---------------------------------------------------------------- identity
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['name', 'email', 'dob', 'profilePicture', 'mustChangePassword', 'passwordChangedAt', 'lastLoginAt'])
+        && request.resource.data.mustChangePassword == false
+      );
+    }
+
+    match /roles/{roleId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /settings/{docId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /systemSettings/{docId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------ people
+    match /employees/{employeeId} {
+      allow read: if signedIn();
+      allow create: if isAdmin() || can('employees:create') || can('employees:write');
+      allow update: if isAdmin() || can('employees:write');
+      allow delete: if isAdmin() || can('employees:delete');
+    }
+
+    match /dailyAttendance/{dateKey} {
+      allow read: if signedIn();
+      allow write: if isAdmin()
+        || can('attendance:manage')
+        || can('attendance:edit')
+        || can('qr:scan:clockin')
+        || can('qr:scan:clockout');
+    }
+
+    match /leaveRequests/{requestId} {
+      allow read: if signedIn();
+      allow create: if isAdmin() || can('leave:write:self') || can('leaves:manage');
+      allow update: if isAdmin() || can('leaves:manage');
+      allow delete: if isAdmin() || can('leaves:manage');
+    }
+
+    match /payrollHistory/{runId} {
+      allow read: if signedIn();
+      allow write: if isAdmin() || can('payroll:run') || can('payroll:approve');
+    }
+
+    match /attendanceReports/{reportId} {
+      allow read: if isAdmin() || can('reports:read') || can('reports:attendance');
+      allow write: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------- audit
+    match /securityLogs/{logId} {
+      allow create: if signedIn();
+      allow read: if isAdmin() || can('system:security') || can('system:audit');
+      allow update, delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read, create, update: if signedIn();
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------- remaining collections
+    match /{collectionName}/{docId} {
+      allow read: if signedIn() && readable(collectionName);
+      allow write: if signedIn() && writable(collectionName);
+    }
+
+    function readable(name) {
+      return isSuperAdmin() || name in [
+        'accounts', 'accountTypes', 'journalEntries', 'invoices', 'salesOrders', 'customers',
+        'clients', 'purchaseOrders', 'purchaseRequests', 'goodsReceipts', 'suppliers',
+        'inventory', 'categories', 'stockMovements', 'fixedAssets', 'assetTransfers', 'maintenanceRecords',
+        'workOrders', 'billOfMaterials', 'productionOrders', 'qualityControl',
+        'announcements', 'documents', 'calendarEvents', 'leaveTypes',
+        'payslipSettings', 'systemSettings', 'holidays', 'departments',
+        'designations', 'shifts', 'allowances', 'deductions', 'loans',
+        'payrollSettings', 'checkVouchers', 'officialReceipts', 'accountingSettings',
+        'purchaseSettings', 'purchaseOrderTemplateSettings', 'sssContributions',
+        'philhealthContributions', 'pagibigContributions', 'withholdingTaxBrackets'
+      ];
+    }
+
+    function writable(name) {
+      return isAdmin()
+        || (name in ['accounts', 'accountTypes', 'journalEntries', 'invoices', 'checkVouchers', 'officialReceipts', 'accountingSettings'] && can('accounting:write'))
+        || (name in ['salesOrders', 'customers', 'clients'] && (can('sales:orders:write') || can('sales:customers:write')))
+        || (name in ['purchaseOrders', 'purchaseSettings', 'purchaseOrderTemplateSettings'] && can('procurement:orders:write'))
+        || (name == 'purchaseRequests' && can('procurement:requests:write'))
+        || (name == 'goodsReceipts' && can('procurement:receipts:write'))
+        || (name in ['suppliers', 'clients'] && can('procurement:suppliers:write'))
+        || (name == 'inventory' && (can('inventory:write') || can('inventory:adjust')))
+        || (name in ['categories', 'stockMovements'] && (can('inventory:write') || can('inventory:adjust') || can('inventory:transfer')))
+        || (name in ['fixedAssets', 'assetTransfers', 'maintenanceRecords'] && can('fixed_assets:write'))
+        || (name in ['workOrders', 'billOfMaterials', 'productionOrders', 'qualityControl'] && can('manufacturing:write'))
+        || (name == 'announcements' && can('announcements:write'))
+        || (name == 'documents' && can('documents:upload'))
+        || (name == 'calendarEvents' && can('calendar:write'))
+        || (name == 'leaveTypes' && (can('hrm:settings') || can('hrm:shifts:manage')))
+        || (name == 'holidays' && (can('hrm:holidays:manage') || can('hrm:settings')))
+        || (name in ['departments', 'designations', 'shifts'] && (can('hrm:settings') || can('hrm:shifts:manage')))
+        || (name in ['allowances', 'deductions', 'loans', 'payslipSettings', 'payrollSettings', 'systemSettings', 'sssContributions', 'philhealthContributions', 'pagibigContributions', 'withholdingTaxBrackets'] && (can('system:settings') || can('payroll:manage')));
+    }
+
+    // Explicit deny for anything not covered above.
     match /{document=**} {
-      allow read, write: if request.auth != null;
+      allow read, write: if false;
     }
   }
 }

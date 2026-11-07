@@ -1,7 +1,6 @@
-
-
-
 'use client';
+
+import { StatCard } from '@/components/stat-card';
 
 import { useState, useMemo, useRef, useEffect } from 'react';
 import * as htmlToImage from 'html-to-image';
@@ -15,7 +14,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, PlusCircle, Trash2, Calendar as CalendarIcon, Search, Download, Eye, Edit, Truck, CheckCircle, Loader2, XCircle, Mail, Printer, FileText, User, Home, Phone, Briefcase, ClipboardList, Upload, Save, DollarSign, AlertTriangle, Send, FileArchive, ChevronsUpDown, History } from "lucide-react";
+import { MoreHorizontal, PlusCircle, Trash2, Calendar as CalendarIcon, Search, Download, Eye, Edit, Truck, CheckCircle, Loader2, XCircle, Mail, Printer, FileText, User, Home, Phone, Briefcase, ClipboardList, Upload, Save, DollarSign, AlertTriangle, Send, FileArchive, ChevronsUpDown, History, Receipt, CheckCircle2 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
     DropdownMenu,
@@ -85,11 +84,11 @@ const getStatusBadgeVariant = (status: string) => {
         case "payment complete":
             return "bg-green-100 text-green-800 border-green-200";
         case "sent":
-            return "bg-blue-100 text-blue-800 border-blue-200";
+            return "bg-info/10 text-info border-info/25";
         case "overdue":
             return "bg-red-100 text-red-800 border-red-200";
         case "draft":
-            return "bg-gray-100 text-gray-800 border-gray-200";
+            return "bg-muted text-foreground/80 border-border";
         case "down payment":
         case "payment incomplete":
             return "bg-purple-100 text-purple-800 border-purple-200";
@@ -155,7 +154,7 @@ interface InvoiceTemplateSettings {
 
 const initialTemplateSettings: InvoiceTemplateSettings = {
     id: 'main',
-    accentColor: '#0c4a6e',
+    accentColor: '#0b3a8c',
     showDueDate: true,
     showNotes: true,
     showVatBreakdown: true,
@@ -194,7 +193,7 @@ const initialSystemSettings: SystemSettings = {
 }
 
 const RequiredLabel = ({ children, htmlFor }: { children: React.ReactNode, htmlFor?: string }) => (
-    <Label htmlFor={htmlFor} className="text-sm font-medium text-gray-700">
+    <Label htmlFor={htmlFor} className="text-sm font-medium text-foreground/80">
         {children} <span className="text-red-500">*</span>
     </Label>
 );
@@ -698,11 +697,11 @@ export function InvoicingTab({
                         </Button>
                     </div>
 
-                    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                        <div className="p-4 bg-[#F3F3FF] rounded-lg"><p className="text-muted-foreground text-sm">Total Invoices</p><p className="text-2xl font-bold">{kpiData.totalInvoicesThisMonth}</p><p className="text-xs text-muted-foreground">This month</p></div>
-                        <div className="p-4 bg-[#F3F3FF] rounded-lg"><p className="text-muted-foreground text-sm">Total Invoiced</p><p className="text-2xl font-bold">₱{kpiData.totalInvoiced.toLocaleString('en-US', { minimumFractionDigits: 0 })}</p><p className="text-xs text-muted-foreground">Invoice value</p></div>
-                        <div className="p-4 bg-[#F3F3FF] rounded-lg"><p className="text-muted-foreground text-sm">Paid Amount</p><p className="text-2xl font-bold text-green-600">₱{kpiData.paidAmount.toLocaleString('en-US', { minimumFractionDigits: 0 })}</p><p className="text-xs text-muted-foreground">Collected payments</p></div>
-                        <div className="p-4 bg-[#F3F3FF] rounded-lg"><p className="text-muted-foreground text-sm">Overdue Amount</p><p className="text-2xl font-bold text-red-600">₱{kpiData.overdueAmount.toLocaleString('en-US', { minimumFractionDigits: 0 })}</p><p className="text-xs text-muted-foreground">Past due invoices</p></div>
+                    <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                        <StatCard title="Total Invoices" value={kpiData.totalInvoicesThisMonth} icon={FileText} description="Invoices created this month." color="text-primary" />
+                        <StatCard title="Total Invoiced" value={"₱" + kpiData.totalInvoiced.toLocaleString("en-US", { minimumFractionDigits: 0 })} icon={Receipt} description="Total value of invoices issued." color="text-info" />
+                        <StatCard title="Paid Amount" value={"₱" + kpiData.paidAmount.toLocaleString("en-US", { minimumFractionDigits: 0 })} icon={CheckCircle2} description="Payments collected to date." color="text-success" />
+                        <StatCard title="Overdue Amount" value={"₱" + kpiData.overdueAmount.toLocaleString("en-US", { minimumFractionDigits: 0 })} icon={AlertTriangle} description="Invoices past their due date." color="text-destructive" />
                     </div>
 
                     <Card>
@@ -1265,7 +1264,7 @@ export function InvoicingTab({
                     </DialogHeader>
                     <div className="py-4 max-h-[60vh] overflow-y-auto">
                         <div className="grid grid-cols-3 gap-4 mb-4 text-lg">
-                            <div className="p-4 bg-blue-50 text-blue-700 rounded-lg">
+                            <div className="p-4 bg-info/10 text-info rounded-lg">
                                 <p className="text-sm font-semibold">Total Billed</p>
                                 <p className="font-bold">₱{customerFinancials.totalToPay.toLocaleString('en-US', { minimumFractionDigits: 2 })}</p>
                             </div>

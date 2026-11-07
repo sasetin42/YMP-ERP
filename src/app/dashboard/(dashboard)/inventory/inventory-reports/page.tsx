@@ -1,6 +1,6 @@
-
-
 'use client';
+
+import { StatCard } from '@/components/stat-card';
 
 import { useState, useMemo } from 'react';
 import type { DateRange } from 'react-day-picker';
@@ -25,7 +25,7 @@ import 'jspdf-autotable';
 const getStockStatusBadgeVariant = (item: InventoryItem) => {
   if (item.quantity <= 0) return 'bg-red-100 text-red-800 border-red-200';
   if (item.quantity <= item.reorderLevel) return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-  return 'bg-blue-100 text-blue-800 border-blue-200';
+  return 'bg-info/10 text-info border-info/25';
 };
 
 const getStockStatusText = (item: InventoryItem) => {
@@ -39,7 +39,7 @@ const getMovementBadgeVariant = (type: string) => {
         case 'In': return 'bg-green-100 text-green-800 border-green-200';
         case 'Out': return 'bg-red-100 text-red-800 border-red-200';
         case 'Transfer': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-        case 'Adjustment': return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'Adjustment': return 'bg-info/10 text-info border-info/25';
         default: return 'outline';
     }
 };
@@ -123,29 +123,20 @@ export default function InventoryReportsPage() {
         <TooltipProvider>
             <div className="space-y-6">
                 <div>
-                    <h1 className="text-3xl font-bold">Inventory Reports</h1>
-                    <p className="text-muted-foreground">Analyze stock levels, valuation, and movement history.</p>
+                    <h1 className="page-title">Inventory Reports</h1>
+                    <p className="page-subtitle">Analyze stock levels, valuation, and movement history.</p>
                 </div>
                 
-                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {Object.values(kpiData).map((kpi) => (
-                       <div key={kpi.title} className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                            <kpi.icon className="h-8 w-8 text-primary" />
-                            <div>
-                                <p className="text-muted-foreground text-sm font-medium flex items-center gap-1.5">
-                                    {kpi.title}
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" />
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                            <p>{kpi.description}</p>
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </p>
-                                <p className="text-2xl font-bold">{kpi.value}</p>
-                            </div>
-                        </div>
+                        <StatCard
+                            key={kpi.title}
+                            title={kpi.title}
+                            value={kpi.value}
+                            icon={kpi.icon}
+                            description={kpi.description}
+                            color="text-primary"
+                        />
                     ))}
                 </div>
 

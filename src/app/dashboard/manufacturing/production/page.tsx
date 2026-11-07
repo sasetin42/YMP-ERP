@@ -1,6 +1,8 @@
 
 'use client';
 
+import { StatCard } from '@/components/stat-card';
+
 import React, { useState, useMemo } from 'react';
 import {
   Table,
@@ -36,7 +38,7 @@ import { Label } from '@/components/ui/label';
 const getStatusBadgeVariant = (status: string) => {
     switch(status) {
         case 'Completed': return 'bg-green-100 text-green-800 border-green-200';
-        case 'In Progress': return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'In Progress': return 'bg-info/10 text-info border-info/25';
         case 'Pending': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
         default: return 'outline';
     }
@@ -156,11 +158,11 @@ export default function ProductionPage() {
     return (
         <>
             <div className="space-y-6">
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Active Work Orders</CardTitle><Loader2 className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.activeWos}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Completed Today</CardTitle><CheckCircle className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.completedToday}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Total Units in Production</CardTitle><Package className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.unitsInProduction.toLocaleString()}</div></CardContent></Card>
-                    <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Pending QC</CardTitle><Layers className="h-4 w-4 text-muted-foreground"/></CardHeader><CardContent><div className="text-2xl font-bold">{kpiData.pendingQc}</div></CardContent></Card>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    <StatCard title="Active Work Orders" value={<>{kpiData.activeWos}</>} icon={Loader2} color="text-primary" />
+                    <StatCard title="Completed Today" value={<>{kpiData.completedToday}</>} icon={CheckCircle} color="text-primary" />
+                    <StatCard title="Total Units in Production" value={<>{kpiData.unitsInProduction.toLocaleString()}</>} icon={Package} color="text-primary" />
+                    <StatCard title="Pending QC" value={<>{kpiData.pendingQc}</>} icon={Layers} color="text-primary" />
                 </div>
 
                 {inProgressWos.length > 0 ? (

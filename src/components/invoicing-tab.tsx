@@ -549,11 +549,22 @@ export function InvoicingTab({
         });
 
         try {
+            const totalDue = selectedInvoice.totalAmount + (selectedInvoice.vat || 0);
             const result = await sendEmail({
                 to: customer.email,
-                subject: `Invoice ${systemSettings.companyName} from ${systemSettings.companyName}`,
+                subject: `Invoice ${selectedInvoice.id} from ${systemSettings.companyName}`,
                 body: `Dear ${selectedInvoice.customerName},\n\nPlease find attached your invoice ${selectedInvoice.id}.\n\nThank you,\n${systemSettings.companyName}`,
-                documentId: selectedInvoice.id
+                documentId: selectedInvoice.id,
+                templateKey: 'invoice',
+                templateData: {
+                    customerName: selectedInvoice.customerName,
+                    invoiceNumber: selectedInvoice.id,
+                    amount: totalDue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                    currency: 'PHP',
+                    dueDate: selectedInvoice.dueDate,
+                    companyName: systemSettings.companyName,
+                    companyEmail: systemSettings.companyEmail,
+                },
             });
 
             if (result.success) {

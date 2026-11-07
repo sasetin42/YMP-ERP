@@ -20,7 +20,7 @@ const buttonVariants = cva(
         brand:
           "bg-gradient-to-br from-primary to-[hsl(213_90%_45%)] text-primary-foreground shadow-md shadow-primary/25 hover:brightness-110",
         destructive:
-          "bg-destructive text-destructive-foreground shadow-sm shadow-destructive/20 hover:bg-destructive/90",
+          "bg-destructive text-white shadow-sm shadow-destructive/30 hover:bg-destructive/90 hover:shadow-md hover:shadow-destructive/40 active:brightness-95 font-semibold",
         outline:
           "border border-border bg-card text-foreground shadow-xs hover:border-primary/30 hover:bg-primary/[0.04] hover:text-primary",
         secondary:

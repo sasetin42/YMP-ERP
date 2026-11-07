@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Remove duplicate Firebase Auth accounts and duplicate Firestore user profile
  * documents for the same email address, keeping the canonical login account.

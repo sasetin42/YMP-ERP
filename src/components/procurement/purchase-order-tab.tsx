@@ -280,11 +280,22 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
         });
 
         try {
+            const poNumber = selectedPO.orderNumber || selectedPO.id;
             const result = await sendEmail({
                 to: vendor.email,
-                subject: `Purchase Order ${selectedPO.orderNumber} from ${systemSettings.companyName}`,
-                body: `Dear ${selectedPO.vendorName},\n\nPlease find attached our purchase order ${selectedPO.orderNumber}.\n\nThank you,\n${systemSettings.companyName}`,
-                documentId: selectedPO.orderNumber
+                subject: `Purchase Order ${poNumber} from ${systemSettings.companyName}`,
+                body: `Dear ${selectedPO.vendorName},\n\nPlease find attached our purchase order ${poNumber}.\n\nThank you,\n${systemSettings.companyName}`,
+                documentId: poNumber,
+                templateKey: 'purchase-order',
+                templateData: {
+                    supplierName: selectedPO.vendorName,
+                    poNumber,
+                    amount: selectedPO.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                    currency: 'PHP',
+                    expectedDelivery: selectedPO.expectedDelivery,
+                    companyName: systemSettings.companyName,
+                    companyEmail: systemSettings.companyEmail,
+                },
             });
 
             if (result.success) {

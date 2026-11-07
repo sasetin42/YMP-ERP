@@ -11,7 +11,8 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useToast } from '@/hooks/use-toast';
-import { KeyRound, Loader2, LogOut, ShieldCheck } from 'lucide-react';
+import { KeyRound, Loader2, LogOut, ShieldCheck, Lock, Mail, CheckCircle2, AlertCircle } from 'lucide-react';
+import Image from 'next/image';
 
 interface ForcePasswordChangeProps {
   userId: string;
@@ -20,11 +21,6 @@ interface ForcePasswordChangeProps {
   onPasswordChanged: () => void;
 }
 
-/**
- * Full-screen gate shown instead of the dashboard while an account still has
- * the provisioned default password. The workspace is not mounted at all, so no
- * module or navigation is reachable until a private password is set.
- */
 export function ForcePasswordChange({ userId, userName, email, onPasswordChanged }: ForcePasswordChangeProps) {
   const router = useRouter();
   const { toast } = useToast();
@@ -33,6 +29,10 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
   const [confirmPassword, setConfirmPassword] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+
+  const isMinLength = newPassword.length >= 6;
+  const isMatching = newPassword.length > 0 && newPassword === confirmPassword;
+  const isDifferent = newPassword.length > 0 && currentPassword.length > 0 && newPassword !== currentPassword;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -69,14 +69,14 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
       });
 
       toast({
-        title: 'Password updated',
+        title: 'Password updated successfully',
         description: 'Your workspace is now unlocked. Use the new password next time you sign in.',
       });
       onPasswordChanged();
     } catch (err: any) {
       const message =
         err?.code === 'auth/wrong-password' || err?.code === 'auth/invalid-credential'
-          ? 'The current password is incorrect.'
+          ? 'The current password you entered is incorrect.'
           : err?.code === 'auth/weak-password'
             ? 'Firebase rejected that password as too weak. Try a stronger one.'
             : err?.code === 'auth/too-many-requests'
@@ -94,53 +94,84 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
   };
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center overflow-x-hidden bg-background p-3 sm:p-4">
-      <div className="w-full min-w-0 max-w-lg space-y-4">
-        <div className="flex items-center justify-center gap-2 text-sm font-semibold text-muted-foreground">
+    <div className="flex min-h-[100dvh] items-center justify-center overflow-x-hidden bg-gradient-to-br from-background via-muted/30 to-background p-4 sm:p-6">
+      <div className="w-full min-w-0 max-w-md space-y-4">
+        {/* Top security header badge */}
+        <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-widest text-primary">
           <ShieldCheck className="h-4 w-4 text-primary" />
-          Account security
+          Yamashita ERP Security Gate
         </div>
 
-        <Card>
-          <CardHeader>
-            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
-              <KeyRound className="h-5 w-5 text-primary" />
+        <Card className="border-border/80 shadow-elevated">
+          <CardHeader className="space-y-3 pb-4">
+            <div className="flex items-center justify-between">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 ring-1 ring-primary/20">
+                <KeyRound className="h-6 w-6 text-primary" />
+              </div>
+              <div className="relative h-10 w-28 overflow-hidden rounded-md">
+                <Image
+                  src="/ymplogo.png"
+                  alt="Yamashita Mold PH"
+                  fill
+                  sizes="112px"
+                  className="object-contain object-right"
+                  priority
+                />
+              </div>
             </div>
-            <CardTitle>Set a private password</CardTitle>
-            <CardDescription>
-              {userName ? `${userName}, your` : 'Your'} account still uses the default password. Choose your own
-              password to open the workspace. Nothing else is accessible until you do.
-            </CardDescription>
+
+            <div className="space-y-1">
+              <CardTitle className="text-xl font-bold tracking-tight">Set a private password</CardTitle>
+              <CardDescription className="text-xs leading-relaxed text-muted-foreground">
+                {userName ? `${userName}, your` : 'Your'} account still uses the default password. Choose your own
+                private password to unlock your workspace.
+              </CardDescription>
+            </div>
           </CardHeader>
+
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <Alert variant="destructive">
-                  <AlertTitle>Password not changed</AlertTitle>
-                  <AlertDescription>{error}</AlertDescription>
+                <Alert variant="destructive" className="py-2.5">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertTitle className="text-xs font-semibold">Action required</AlertTitle>
+                  <AlertDescription className="text-xs">{error}</AlertDescription>
                 </Alert>
               )}
 
-              <div className="rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                Signing in as <span className="font-medium text-foreground">{email}</span>
+              {/* User Email Info Tag */}
+              <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                <Mail className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">Signing in as <strong className="font-semibold text-foreground">{email}</strong></span>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="gate-current-password">Current password</Label>
-                <Input
-                  id="gate-current-password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                  placeholder="The password you just signed in with"
-                />
+              {/* Current Password */}
+              <div className="space-y-1.5">
+                <Label htmlFor="gate-current-password" className="text-xs font-medium flex items-center gap-1.5">
+                  <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
+                  Current Password
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="gate-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    placeholder="Enter the password you just signed in with"
+                    className="h-10 text-sm pl-3"
+                  />
+                </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="gate-new-password">New password</Label>
+              {/* New Password & Confirm Password */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="gate-new-password" className="text-xs font-medium flex items-center gap-1.5">
+                    <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+                    New Password
+                  </Label>
                   <Input
                     id="gate-new-password"
                     type="password"
@@ -148,10 +179,15 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
                     required
                     value={newPassword}
                     onChange={(event) => setNewPassword(event.target.value)}
+                    placeholder="Min. 6 chars"
+                    className="h-10 text-sm"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="gate-confirm-password">Confirm password</Label>
+                <div className="space-y-1.5">
+                  <Label htmlFor="gate-confirm-password" className="text-xs font-medium flex items-center gap-1.5">
+                    <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                    Confirm Password
+                  </Label>
                   <Input
                     id="gate-confirm-password"
                     type="password"
@@ -159,15 +195,43 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
                     required
                     value={confirmPassword}
                     onChange={(event) => setConfirmPassword(event.target.value)}
+                    placeholder="Repeat new password"
+                    className="h-10 text-sm"
                   />
                 </div>
               </div>
 
-              <Button type="submit" className="w-full" disabled={submitting}>
+              {/* Real-time Validation Hints */}
+              {newPassword.length > 0 && (
+                <div className="rounded-lg bg-muted/40 p-2.5 space-y-1 text-[11px] border border-border/50">
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className={`h-3 w-3 ${isMinLength ? 'text-emerald-600' : 'text-muted-foreground'}`} />
+                    <span className={isMinLength ? 'text-emerald-700 font-medium' : 'text-muted-foreground'}>
+                      At least 6 characters
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className={`h-3 w-3 ${isMatching ? 'text-emerald-600' : 'text-muted-foreground'}`} />
+                    <span className={isMatching ? 'text-emerald-700 font-medium' : 'text-muted-foreground'}>
+                      Passwords match
+                    </span>
+                  </div>
+                  {currentPassword && (
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2 className={`h-3 w-3 ${isDifferent ? 'text-emerald-600' : 'text-amber-600'}`} />
+                      <span className={isDifferent ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                        Different from current password
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <Button type="submit" className="w-full h-10 font-semibold" disabled={submitting}>
                 {submitting ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Updating password…
+                    Saving password…
                   </>
                 ) : (
                   'Save password and continue'
@@ -176,12 +240,12 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
 
               <Button
                 type="button"
-                variant="ghost"
-                className="w-full text-muted-foreground"
+                variant="destructive"
+                className="w-full h-9 text-xs font-medium"
                 onClick={handleSignOut}
                 disabled={submitting}
               >
-                <LogOut className="mr-2 h-4 w-4" />
+                <LogOut className="mr-2 h-3.5 w-3.5" />
                 Sign out
               </Button>
             </form>

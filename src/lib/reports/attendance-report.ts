@@ -222,7 +222,21 @@ export async function generateAttendanceReport(options: {
 
     try {
       await Promise.all(
-        recipients.map((to) => sendEmail({ to, subject, body, documentId: `attendance-${dateKey}` })),
+        recipients.map((to) => sendEmail({
+          to,
+          subject,
+          body,
+          documentId: `attendance-${dateKey}`,
+          templateKey: 'attendance-report',
+          templateData: {
+            date: dateKey,
+            present: String(summary.present),
+            totalEmployees: String(summary.totalEmployees),
+            late: String(summary.late),
+            absent: String(summary.absent),
+            completion: String(summary.completion),
+          },
+        })),
       );
       emailStatus = 'sent';
     } catch (error) {

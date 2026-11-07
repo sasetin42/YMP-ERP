@@ -1,52 +1,61 @@
-# 📋 Plan: Complete Live Real-time Firestore Architecture & Super Admin Seeding
+# Plan: Automatic Role-Based Landing Redirection After Login
 
-## 🎯 Objectives
-1. **Eliminate All Remaining Mock / Hardcoded Data**:
-   - Inspect and clean any remaining mock trends, mock currency rates, or dummy fallbacks across the system.
-   - Guarantee 100% of data is retrieved dynamically via Firestore `onSnapshot` subscriptions using the real-time `useCollection` hook.
-2. **Complete Cloud Firestore Database Schema & Realtime Contract**:
-   - Provide the complete, structured collection & document schema for all modules (Authentication, HRM & Attendance, Finance & Accounting, Sales & Invoicing, Procurement & Vendors, Inventory & Warehouse, Manufacturing, System Settings & Audit Logs).
-   - Document real-time triggers, indexes, and constraints.
-3. **Comprehensive Security Rules (`firestore.rules`)**:
-   - Ensure the rules are role-aware, production-ready, fully functional for real-time reads & writes across all 25+ collections, and strictly authorize the `Super Admin` role with unhindered master administration.
-4. **Super Admin Setup Script**:
-   - Create an automated, idempotent setup script to provision/update the Super Admin user in Firebase Authentication (`admin@gmail.com` / `123456#`), link their Firestore user document in `/users/`, and grant the `Super Admin` master role with full privileges.
-5. **Firebase Config Verification**:
-   - Ensure `src/lib/firebase/config.ts` connects seamlessly to the live project (`ymp-erp`), real-time database, and Cloud Storage.
+## Context & Objective
+Currently, when a user logs in via [src/app/login/page.tsx](file:///c:/Users/User/OneDrive/Desktop/SASE%20PROJECT/YAMASHITA%20PROJECT/YAMASHITA%20APP/src/app/login/page.tsx) or when an active session is revalidated by [src/hooks/useAuthSession.tsx](file:///c:/Users/User/OneDrive/Desktop/SASE%20PROJECT/YAMASHITA%20PROJECT/YAMASHITA%20APP/src/hooks/useAuthSession.tsx), users are routed generically:
+- If `mustChangePassword === true`, they go to `/dashboard/employee-page`.
+- Otherwise, they are routed to `/dashboard` (the executive operations overview).
 
----
-
-## 🏗️ Execution Breakdown
-
-### Phase 1: Database Architecture & Schema Specification
-- Document every collection, document ID scheme, field types, relational IDs, and indexes.
-- Ensure Firestore collection names match the real application usage:
-  - `users`, `roles`, `employees`, `dailyAttendance`, `attendanceReports`, `leaveRequests`
-  - `accounts`, `accountTypes`, `journalEntries`, `checkVouchers`, `officialReceipts`
-  - `invoices`, `salesOrders`, `customers`, `clients`
-  - `purchaseOrders`, `purchaseRequests`, `goodsReceipts`, `suppliers`
-  - `inventory`, `categories`, `stockMovements`
-  - `workOrders`, `billOfMaterials`, `productionOrders`, `qualityControl`
-  - `fixedAssets`, `assetTransfers`, `maintenanceRecords`
-  - `payrollHistory`, `payrollSettings`, `payslipSettings`, `sssContributions`, `philhealthContributions`, `pagibigContributions`, `withholdingTaxBrackets`
-  - `notifications`, `securityLogs`, `settings`, `systemSettings`
-
-### Phase 2: Super Admin Provisioning Script
-- Create `scripts/seed-super-admin.mjs` using the Firebase Admin SDK to:
-  - Create or fetch Firebase Auth user `admin@gmail.com` with password `123456#`.
-  - Create the `super-admin` role in `/roles/super-admin` containing all system permissions.
-  - Create or update the `/users/{uid}` document with `role: "Super Admin"`, `roleId: "super-admin"`, `email: "admin@gmail.com"`, and active status.
-
-### Phase 3: Firestore Rules Hardening
-- Expand `firestore.rules` to support Super Admin override (`roleData().name == 'Super Admin'` or `caller().role == 'Super Admin'`), as well as real-time queries for all active ERP modules.
-
-### Phase 4: Mock Data Removal & Dynamic Fallbacks
-- Remove `MOCK_RATES` and `MOCK_MONTHLY_TREND` in `financial-reports/page.tsx` and bind them to real-time sales/currency collections.
-- Ensure all dashboards display live data directly from Firestore.
-
-### Phase 5: Verification & Quality Check
-- Run tests (`npm test`), typecheck (`npm run typecheck`), build (`npm run build`).
+However, ordinary employees, HR specialists, supervisors, and department users should automatically and directly land on their specific authorized dashboard/portal matching their assigned user role:
+- **Employee (Self-Service)**: Lands directly on `/dashboard/employee-page` (their personal portal for attendance, leaves, payslips, and profile).
+- **HR Manager**: Lands on `/dashboard/employees` (or HR overview `/dashboard/hrm/report`).
+- **Supervisor**: Lands on `/dashboard/attendance`.
+- **Inventory Specialist / Officer**: Lands on `/dashboard/inventory/products`.
+- **Sales Specialist**: Lands on `/dashboard/sales/orders`.
+- **Procurement Officer**: Lands on `/dashboard/purchases/orders`.
+- **Accountant**: Lands on `/dashboard/accounting/chart-of-accounts`.
+- **Administrator / Super Admin**: Lands on `/dashboard` (Executive overview & operations KPI).
 
 ---
 
-Do you approve this plan to proceed with execution? (Y/N)
+## Architecture & Implementation Strategy
+
+### 1. Role-to-Route Resolver Utility (`src/lib/role-routing.ts`)
+Create a single source of truth for role dashboard routing that handles:
+1. Specific role template IDs and role names (`administrator`, `hr-manager`, `supervisor`, `employee`, `accounting`, `inventory`, `sales`, etc.).
+2. Fallback resolution based on user permissions:
+   - If user has `dashboard:main:read`, route to `/dashboard`.
+   - If user has `employees:read` or `payroll:read`, route to `/dashboard/employees`.
+   - If user has `attendance:read:all`, route to `/dashboard/attendance`.
+   - If user only has self-service permissions (`:self`), route to `/dashboard/employee-page`.
+3. Handles password change requirement: `mustChangePassword` always takes priority to `/dashboard/employee-page`.
+
+### 2. Update `useAuth.tsx` & `useAuthSession.tsx`
+- In `useAuth.tsx` `login()` function:
+  - Query user's role/permissions from Firestore.
+  - Compute target route via `getRoleLandingRoute(userData, role)`.
+  - Execute `router.push(targetRoute)` immediately.
+- In `useAuthSession.tsx`:
+  - When auto-redirecting from `/login` or `/` for an authenticated user, resolve their role and redirect directly to their role-specific dashboard instead of hardcoding `/dashboard`.
+
+### 3. Dashboard Root Guard (`src/app/dashboard/layout.tsx` or `/dashboard/page.tsx`)
+- If an employee who lacks `dashboard:main:read` tries to visit `/dashboard` directly via URL, automatically redirect them to `/dashboard/employee-page`.
+
+---
+
+## Agent Orchestration Plan
+1. **`project-planner`**: Formulate plan and role mapping schema (Completed in docs/PLAN.md).
+2. **`backend-specialist` & `frontend-specialist`**:
+   - Implement `src/lib/role-routing.ts`.
+   - Update `useAuth.tsx`, `useAuthSession.tsx`, and `/dashboard` guard.
+3. **`test-engineer`**:
+   - Add unit tests verifying route resolution for each role.
+   - Run `npm run typecheck`, `npm test`, and `npm run build`.
+
+---
+
+## Verification Criteria
+- [ ] Users logging in as Employee land directly on `/dashboard/employee-page`.
+- [ ] Users logging in as HR Manager land directly on their HR workspace.
+- [ ] Users logging in as Super Admin / Admin land on `/dashboard`.
+- [ ] Direct navigation to `/dashboard` for self-service accounts redirects to `/dashboard/employee-page`.
+- [ ] Unit tests pass and production build succeeds.

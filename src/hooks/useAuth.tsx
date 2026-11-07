@@ -13,6 +13,7 @@ import { doc, getDoc, serverTimestamp, collection, getDocs, query, where } from 
 import { addDocument } from '@/lib/firestore-server';
 import type { Role } from '@/lib/data';
 import { createUser } from '@/lib/cloudFunctions';
+import { getRoleLandingRoute } from '@/lib/role-routing';
 
 
 // Password validation regex: at least 6 characters.
@@ -152,7 +153,8 @@ export const useAuth = () => {
 
         // Employees still on the provisioned default password land on their
         // own workspace, where they can set a private password.
-        router.push(userData.mustChangePassword ? '/dashboard/employee-page' : '/dashboard');
+        const landingRoute = getRoleLandingRoute(userData, role);
+        router.push(landingRoute);
       } else {
         setError('User role not found. Please contact support.');
         await signOut(auth);

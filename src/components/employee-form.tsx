@@ -360,7 +360,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
             </div>
             {canManage && (
                 <DialogFooter className="pt-6">
-                    <Button variant="destructive" className="bg-red-600 text-white hover:bg-red-700 rounded-xl" onClick={onClose}>Cancel</Button>
+                    <Button variant="destructive" className="bg-destructive text-white hover:bg-destructive/90 rounded-xl" onClick={onClose}>Cancel</Button>
                     <Button onClick={onSave} className="rounded-xl">
                         Save Employee
                     </Button>

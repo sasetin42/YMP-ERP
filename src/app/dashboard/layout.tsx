@@ -7,6 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { PageTransition } from '@/components/page-transition';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { useAuthSession } from '@/hooks/useAuthSession';
+import { getRoleLandingRoute } from '@/lib/role-routing';
 import { PERF_MARKS, mark } from '@/lib/perf';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -393,6 +394,17 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
       setOpenMenu('');
     }
   }, [pathname, visiblePersonalDashboardItem, visibleCoreOperationItems, visibleSalesProcurementItems, visibleOperationsItems, visibleAdministrationsItems, visibleSettingsItems]);
+
+  // Route protection: If an employee or user without executive dashboard permission
+  // lands on the root /dashboard page, forward them directly to their role-specific dashboard.
+  useEffect(() => {
+    if (pathname !== '/dashboard' || !currentUserData || !roles || roles.length === 0) return;
+    const userRole = roles.find((r: any) => r.id === currentUserData.roleId);
+    const target = getRoleLandingRoute(currentUserData, userRole);
+    if (target && target !== '/dashboard') {
+      router.replace(target);
+    }
+  }, [pathname, currentUserData, roles, router]);
 
   const unreadCount = useMemo(() => notifications.filter(n => !n.read).length, [notifications]);
 
@@ -982,14 +994,14 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                   <DropdownMenuSeparator className="my-1.5 bg-border/60" />
                   <DropdownMenuItem
                     onSelect={handleLogout}
-                    className="cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-destructive focus:bg-destructive/10 focus:text-destructive"
+                    className="cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-white bg-destructive hover:bg-destructive/90 focus:bg-destructive/95 shadow-sm shadow-destructive/25 transition-colors font-medium"
                   >
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/20 text-white">
                       <LogOut className="h-4 w-4" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[12.5px] font-semibold">Logout</span>
-                      <span className="block text-[10px] text-destructive/70">End this secure session</span>
+                      <span className="block text-[10px] text-white/85">End this secure session</span>
                     </span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>

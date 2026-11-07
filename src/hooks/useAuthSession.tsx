@@ -6,11 +6,13 @@ import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, getDb } from '@/lib/firebase/config';
 import { useRouter, usePathname } from 'next/navigation';
 import { addDocument } from '@/lib/firestore-server';
+import { getRoleLandingRoute } from '@/lib/role-routing';
 
 const protectedRoutes = ['/dashboard']; // Add all routes/prefixes that require authentication
 
 interface AuthUser extends User {
   role?: string;
+  roleId?: string;
   displayName: string;
   mustChangePassword?: boolean;
 }
@@ -134,7 +136,8 @@ export const useAuthSession = () => {
     if (!user && isProtectedRoute) {
       router.push('/login');
     } else if (user && (pathname === '/login' || pathname === '/signup' || pathname === '/')) {
-      router.push(user.mustChangePassword ? '/dashboard/employee-page' : '/dashboard');
+      const targetRoute = getRoleLandingRoute(user, { id: user.roleId, name: user.role });
+      router.push(targetRoute);
     }
   }, [user, loading, pathname, router]);
 

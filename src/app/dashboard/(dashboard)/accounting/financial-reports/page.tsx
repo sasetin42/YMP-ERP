@@ -322,16 +322,16 @@ export default function FinancialReportsPage() {
 
     return (
         <div className="space-y-6">
-            <div className="flex justify-between items-start no-print">
+            <div className="flex flex-col gap-3 no-print sm:flex-row sm:items-start sm:justify-between">
                 <div>
                     <h1 className="text-3xl font-bold">Financial Reports</h1>
                     <p className="text-muted-foreground">{reportDescription}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                    <Button onClick={handleDownloadJpg} variant="outline">
+                <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto sm:items-center">
+                    <Button onClick={handleDownloadJpg} variant="outline" className="w-full sm:w-auto">
                         <ImageDown className="mr-2 h-4 w-4" /> Download JPG
                     </Button>
-                    <Button onClick={handlePrint} className="bg-[#2C812F] text-white hover:bg-[#2C812F]/90">
+                    <Button onClick={handlePrint} className="w-full bg-[#2C812F] text-white hover:bg-[#2C812F]/90 sm:w-auto">
                         <Printer className="mr-2 h-4 w-4" /> Print Report
                     </Button>
                 </div>

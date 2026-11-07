@@ -29,11 +29,37 @@ export interface SendEmailInput {
     subject: string;
     body: string;
     documentId?: string;
+    templateKey?: string;
+    templateData?: Record<string, unknown>;
 }
 
 export interface SendEmailOutput {
     success: boolean;
     message: string;
+    provider?: string;
+}
+
+export interface SaveEmailSettingsInput {
+    settings: Record<string, unknown>;
+    smtpPassword?: string;
+    clearSmtpPassword?: boolean;
+}
+
+export interface SaveEmailSettingsOutput {
+    success: boolean;
+    passwordSet: boolean;
+}
+
+export interface SendTestEmailInput {
+    to: string;
+    subject: string;
+    body: string;
+}
+
+export interface SendTestEmailOutput {
+    success: boolean;
+    message: string;
+    provider?: string;
 }
 
 export interface CreateUserInput {
@@ -105,6 +131,23 @@ export interface RecalculateSingleAccountBalanceOutput {
  */
 export async function sendEmail(data: SendEmailInput): Promise<SendEmailOutput> {
     const callable = httpsCallable<SendEmailInput, SendEmailOutput>(functions, 'sendEmail');
+    const result = await callable(data);
+    return result.data;
+}
+
+/**
+ * Save email/SMTP settings. The SMTP password is written to a server-only
+ * Firestore document by the callable and is never returned to the client.
+ */
+export async function saveEmailSettings(data: SaveEmailSettingsInput): Promise<SaveEmailSettingsOutput> {
+    const callable = httpsCallable<SaveEmailSettingsInput, SaveEmailSettingsOutput>(functions, 'saveEmailSettings');
+    const result = await callable(data);
+    return result.data;
+}
+
+/** Send a test email through the saved SMTP/Resend configuration. */
+export async function sendTestEmail(data: SendTestEmailInput): Promise<SendTestEmailOutput> {
+    const callable = httpsCallable<SendTestEmailInput, SendTestEmailOutput>(functions, 'sendTestEmail');
     const result = await callable(data);
     return result.data;
 }

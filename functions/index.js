@@ -17,7 +17,7 @@ admin.initializeApp();
 
 // Authorization helpers, real email delivery and the scheduled attendance report
 const { AUTH_OPTIONS, requirePermission, requireAnyPermission } = require("./rbac");
-const { deliverEmail } = require("./mailer");
+const { deliverEmail, renderTemplate } = require("./mailer");
 exports.nightlyAttendanceReport = require("./attendance-report").nightlyAttendanceReport;
 
 // Initialize Genkit
@@ -30,19 +30,51 @@ const ai = genkit({
 setGlobalOptions({ maxInstances: 10 });
 
 // ============================================================================
+// 0. EMAIL TEMPLATE RESOLUTION
+// ============================================================================
+async function resolveEmailTemplate(templateKey, templateData) {
+    if (!templateKey) return null;
+
+    const settingsSnap = await admin.firestore().collection("settings").doc("main").get();
+    const settings = settingsSnap.exists ? settingsSnap.data() : {};
+    const template = settings.emailTemplates?.[templateKey];
+    if (!template || template.enabled === false) return null;
+
+    const variables = {
+        companyName: settings.companyName || "",
+        companyEmail: settings.companyEmail || "",
+        companyPhone: settings.companyPhone || "",
+        ...(templateData || {}),
+    };
+
+    return {
+        subject: renderTemplate(template.subject, variables),
+        body: renderTemplate(template.body, variables),
+    };
+}
+
+// ============================================================================
 // 1. SEND EMAIL
 // ============================================================================
 exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
-    const { to, subject, body, documentId } = request.data;
+    const { to, subject, body, documentId, templateKey, templateData } = request.data || {};
 
-    if (!to || !subject || !body) {
-        throw new HttpsError("invalid-argument", "Missing required fields");
+    if (!to) {
+        throw new HttpsError("invalid-argument", "A recipient is required");
     }
 
     await requireAnyPermission(request, ["notifications:manage", "reports:export", "leaves:read:all"]);
 
     try {
-        const result = await deliverEmail({ to, subject, text: body });
+        const template = await resolveEmailTemplate(templateKey, templateData);
+        const finalSubject = template?.subject || subject;
+        const finalBody = template?.body || body;
+
+        if (!finalSubject || !finalBody) {
+            throw new HttpsError("invalid-argument", "Missing email subject or body");
+        }
+
+        const result = await deliverEmail({ to, subject: finalSubject, text: finalBody });
 
         await admin.firestore().collection("securityLogs").add({
             timestamp: admin.firestore.FieldValue.serverTimestamp(),
@@ -51,19 +83,131 @@ exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
             ip: "N/A",
             status: result.delivered ? "Success" : "Warning",
             details: result.delivered
-                ? `Email sent to ${to} for document ${documentId}`
+                ? `Email sent to ${to} for document ${documentId} via ${result.provider || "provider"}`
                 : `Email provider unavailable: ${result.reason}`,
         });
 
         return {
             success: result.delivered,
+            provider: result.provider,
             message: result.delivered
                 ? `Email successfully sent to ${to}.`
                 : result.reason || "Email provider is not configured.",
         };
     } catch (error) {
+        if (error instanceof HttpsError) throw error;
         console.error("Email sending failed:", error);
         throw new HttpsError("internal", "Failed to send email");
+    }
+});
+
+// ============================================================================
+// 1b. SAVE EMAIL SETTINGS (SMTP PASSWORD STAYS SERVER-SIDE)
+// ============================================================================
+const EMAIL_SETTING_KEYS = [
+    "emailDeliveryEnabled",
+    "emailProvider",
+    "emailFromName",
+    "emailFromAddress",
+    "emailReplyTo",
+    "emailBcc",
+    "emailSignature",
+    "emailSmtpHost",
+    "emailSmtpPort",
+    "emailSmtpSecure",
+    "emailSmtpRequireTls",
+    "emailSmtpRejectUnauthorized",
+    "emailSmtpUser",
+    "emailSmtpConnectionTimeout",
+    "emailTestRecipient",
+    "emailLastTestAt",
+    "emailLastTestStatus",
+    "emailLastTestMessage",
+    "emailTemplates",
+];
+
+exports.saveEmailSettings = onCall({ ...AUTH_OPTIONS }, async (request) => {
+    await requirePermission(request, "system:settings");
+    const input = request.data?.settings || {};
+    const smtpPassword = typeof request.data?.smtpPassword === "string" ? request.data.smtpPassword.trim() : "";
+    const clearSmtpPassword = request.data?.clearSmtpPassword === true;
+    const db = admin.firestore();
+    const settingsRef = db.collection("settings").doc("main");
+    const secretRef = db.collection("systemSecrets").doc("smtp");
+
+    const next = {};
+    for (const key of EMAIL_SETTING_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(input, key) && input[key] !== undefined) {
+            next[key] = input[key];
+        }
+    }
+
+    if (next.emailProvider && !["auto", "smtp", "resend"].includes(next.emailProvider)) {
+        next.emailProvider = "auto";
+    }
+    if (next.emailSmtpPort !== undefined) next.emailSmtpPort = Number(next.emailSmtpPort) || 587;
+    if (next.emailSmtpConnectionTimeout !== undefined) {
+        next.emailSmtpConnectionTimeout = Math.max(5, Math.min(120, Number(next.emailSmtpConnectionTimeout) || 20));
+    }
+
+    if (clearSmtpPassword) {
+        await secretRef.delete();
+        next.emailSmtpPasswordSet = false;
+    } else if (smtpPassword) {
+        await secretRef.set({ password: smtpPassword, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        next.emailSmtpPasswordSet = true;
+    } else {
+        const secretSnap = await secretRef.get();
+        next.emailSmtpPasswordSet = secretSnap.exists && Boolean(secretSnap.data()?.password);
+    }
+
+    await settingsRef.set(next, { merge: true });
+    return { success: true, passwordSet: Boolean(next.emailSmtpPasswordSet) };
+});
+
+// ============================================================================
+// 1c. SEND TEST EMAIL
+// ============================================================================
+exports.sendTestEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
+    await requirePermission(request, "system:settings");
+    const { to, subject, body } = request.data || {};
+
+    if (!to || !String(to).includes("@") || !subject || !body) {
+        throw new HttpsError("invalid-argument", "A valid recipient, subject, and body are required.");
+    }
+
+    const settingsRef = admin.firestore().collection("settings").doc("main");
+    const stamp = new Date().toISOString();
+
+    try {
+        const result = await deliverEmail({ to, subject, text: body });
+        await settingsRef.set({
+            emailLastTestAt: stamp,
+            emailLastTestStatus: result.delivered ? "success" : "failed",
+            emailLastTestMessage: result.delivered
+                ? `Test email sent to ${to} via ${result.provider || "provider"}.`
+                : String(result.reason || "Email provider is not configured.").slice(0, 500),
+        }, { merge: true });
+
+        if (!result.delivered) {
+            throw new HttpsError("failed-precondition", result.reason || "Email provider is not configured.");
+        }
+
+        return {
+            success: true,
+            provider: result.provider,
+            message: `Test email sent to ${to} via ${result.provider || "provider"}.`,
+        };
+    } catch (error) {
+        if (error instanceof HttpsError) throw error;
+        const message = String(error.message || "Email delivery failed.").slice(0, 500);
+        await settingsRef.set({
+            emailLastTestAt: stamp,
+            emailLastTestStatus: "failed",
+            emailLastTestMessage: message,
+        }, { merge: true });
+        console.error("Test email failed:", error);
+        throw new HttpsError("internal", message);
     }
 });
 

@@ -696,7 +696,7 @@ export default function EmployeesPage() {
                         <Button onClick={handleBulkSaveChanges}>
                             Save Changes
                         </Button>
-                        <Button variant="destructive" className="bg-red-600 text-white hover:bg-red-700" onClick={() => setIsBulkDialogOpen(false)}>Cancel</Button>
+                        <Button variant="destructive" className="bg-destructive text-white hover:bg-destructive/90" onClick={() => setIsBulkDialogOpen(false)}>Cancel</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

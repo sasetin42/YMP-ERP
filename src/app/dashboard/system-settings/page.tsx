@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, Cpu, WifiOff, CalendarClock, Download } from 'lucide-react';
+import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, Cpu, WifiOff, CalendarClock, Download, Building2, FileText, MapPin, Phone, Mail, Globe, Hash, Image as ImageIcon, CheckCircle2 } from 'lucide-react';
 import { useCollection, setDocument, updateDocument } from '@/lib/firestore';
 import { generateAttendanceReport } from '@/lib/reports/attendance-report';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -18,6 +18,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { SentryTerminalTab } from '@/components/system-settings/sentry-terminal-tab';
 import { OfflineAttendanceQueue } from '@/components/system-settings/offline-attendance-queue';
 import { OfflineSyncLog } from '@/components/system-settings/offline-sync-log';
+import { EmailSmtpTab } from '@/components/system-settings/email-smtp-tab';
+import { createDefaultEmailTemplates } from '@/lib/email-templates';
 
 const initialSettings = {
     id: 'main',
@@ -36,13 +38,34 @@ const initialSettings = {
     smsNotifications: false,
     pushNotifications: true,
     systemAlerts: true,
+    // Transactional email / SMTP
+    emailDeliveryEnabled: true,
+    emailProvider: 'auto',
+    emailFromName: 'Yamashita Mold Philippines Corporation',
+    emailFromAddress: '',
+    emailReplyTo: '',
+    emailBcc: '',
+    emailSignature: 'Yamashita Mold Philippines Corporation',
+    emailSmtpHost: '',
+    emailSmtpPort: 587,
+    emailSmtpSecure: false,
+    emailSmtpRequireTls: true,
+    emailSmtpRejectUnauthorized: true,
+    emailSmtpUser: '',
+    emailSmtpPasswordSet: false,
+    emailSmtpConnectionTimeout: 20,
+    emailTestRecipient: '',
+    emailLastTestAt: '',
+    emailLastTestStatus: 'not-tested',
+    emailLastTestMessage: '',
+    emailTemplates: createDefaultEmailTemplates(),
     backupFrequency: 'daily',
     retentionPeriod: 30,
     autoBackup: true,
     maintenanceMode: false,
     companyName: 'Yamashita Mold PH | ERP',
     invoiceHeaderName: 'Yamashita Mold PH | ERP',
-    companyLogo: 'https://firebasestorage.googleapis.com/v0/b/ymp-erp.appspot.com/o/defaults%2Fymplogo.png?alt=media&token=523c0309-8d72-4654-8c43-323679237951',
+    companyLogo: '/ymplogo.png',
     loadingScreenLogo: '',
     loadingScreenTitle: 'YAMASHITA MOLD PHILIPPINES CORPORATION',
     loadingScreenSubtitle: 'Initializing ERP System...',
@@ -244,17 +267,17 @@ export default function SystemSettingsPage() {
                     <h1 className="text-3xl font-bold tracking-tight">System Configuration</h1>
                     <p className="text-muted-foreground">Manage ERP branding, hardware terminals, security, and operational parameters.</p>
                 </div>
-                <div className="flex gap-2">
-                    <Button variant="outline" asChild>
+                <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
+                    <Button variant="outline" asChild className="w-full sm:w-auto">
                         <Link href="/dashboard/design-system"><Palette className="mr-2 h-4 w-4"/> Design System</Link>
                     </Button>
-                    <Button variant="outline" onClick={handleResetToDefault}><RefreshCw className="mr-2 h-4 w-4"/> Reset to Default</Button>
-                    <Button onClick={handleSaveConfiguration}><Save className="mr-2 h-4 w-4"/> Save All Settings</Button>
+                    <Button variant="outline" onClick={handleResetToDefault} className="w-full sm:w-auto"><RefreshCw className="mr-2 h-4 w-4"/> Reset to Default</Button>
+                    <Button onClick={handleSaveConfiguration} className="w-full sm:w-auto"><Save className="mr-2 h-4 w-4"/> Save All Settings</Button>
                 </div>
             </div>
             
             <Tabs defaultValue="sentry" className="space-y-6">
-                <TabsList className="grid w-full grid-cols-2 md:grid-cols-5 lg:w-auto h-auto p-1 gap-1">
+                <TabsList className="grid w-full grid-cols-2 md:grid-cols-3 lg:grid-cols-6 h-auto p-1 gap-1">
                     <TabsTrigger value="branding" className="flex items-center gap-2 py-2.5">
                         <Palette className="h-4 w-4" /> Branding & Appearance
                     </TabsTrigger>
@@ -266,6 +289,9 @@ export default function SystemSettingsPage() {
                     </TabsTrigger>
                     <TabsTrigger value="security" className="flex items-center gap-2 py-2.5">
                         <Shield className="h-4 w-4" /> Security & Alerts
+                    </TabsTrigger>
+                    <TabsTrigger value="email" className="flex items-center gap-2 py-2.5">
+                        <Mail className="h-4 w-4" /> Email &amp; SMTP
                     </TabsTrigger>
                     <TabsTrigger value="offline" className="flex items-center gap-2 py-2.5">
                         <WifiOff className="h-4 w-4" /> Offline Sync
@@ -284,115 +310,270 @@ export default function SystemSettingsPage() {
 
                 {/* BRANDING TAB */}
                 <TabsContent value="branding" className="space-y-6">
-                    <Card>
+                    <Card className="border-border/80 shadow-sm">
                         <CardHeader>
-                            <CardTitle className="flex items-center gap-2"><Palette className="h-5 w-5"/> Branding & Appearance</CardTitle>
-                            <CardDescription>Customize the look and feel of your ERP system.</CardDescription>
+                            <CardTitle className="flex items-center gap-2"><Palette className="h-5 w-5 text-primary"/> Branding & Company Identity</CardTitle>
+                            <CardDescription>Configure system branding, logos, and printed document headers displayed across the ERP.</CardDescription>
                         </CardHeader>
-                        <CardContent className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 items-start">
-                            <div className="space-y-4 lg:col-span-3 grid md:grid-cols-2 gap-6">
-                                 <div className="space-y-2">
-                                   <Label htmlFor="companyName">Company Name (for Sidebar)</Label>
-                                   <Input id="companyName" value={settings.companyName} onChange={e => handleInputChange('companyName', e.target.value)} placeholder="Your Company Name" />
-                                   <p className="text-sm text-muted-foreground">This name will appear in the sidebar.</p>
+                        <CardContent className="space-y-8">
+                            {/* Company Names */}
+                            <div className="grid gap-6 md:grid-cols-2">
+                                <div className="space-y-2">
+                                    <Label htmlFor="companyName" className="flex items-center gap-1.5 font-medium">
+                                        <Building2 className="h-4 w-4 text-primary" />
+                                        Company Name (Sidebar & Navigation)
+                                    </Label>
+                                    <Input id="companyName" value={settings.companyName} onChange={e => handleInputChange('companyName', e.target.value)} placeholder="Yamashita Mold PH | ERP" className="h-10" />
+                                    <p className="text-xs text-muted-foreground">Appears at the top of the sidebar and in system notifications.</p>
                                 </div>
-                                 <div className="space-y-2">
-                                   <Label htmlFor="invoiceHeaderName">Invoice Header Name</Label>
-                                   <Input id="invoiceHeaderName" value={settings.invoiceHeaderName} onChange={e => handleInputChange('invoiceHeaderName', e.target.value)} placeholder="Your Company Name" />
-                                   <p className="text-sm text-muted-foreground">This name will appear on printed documents like invoices.</p>
+                                <div className="space-y-2">
+                                    <Label htmlFor="invoiceHeaderName" className="flex items-center gap-1.5 font-medium">
+                                        <FileText className="h-4 w-4 text-primary" />
+                                        Document Header Name (Invoices & POs)
+                                    </Label>
+                                    <Input id="invoiceHeaderName" value={settings.invoiceHeaderName} onChange={e => handleInputChange('invoiceHeaderName', e.target.value)} placeholder="Yamashita Mold Philippines Corporation" className="h-10" />
+                                    <p className="text-xs text-muted-foreground">Printed on official invoices, receipts, and purchase orders.</p>
                                 </div>
                             </div>
-                            <div className="space-y-4">
-                                <Label>Company Logo (for Sidebar)</Label>
-                                <div className="flex items-center gap-4">
-                                    <Avatar className="h-20 w-20 rounded-md">
-                                        <AvatarImage src={settings.companyLogo} />
-                                        <AvatarFallback className="rounded-md">
-                                            {(settings.companyName || '').split(' ').map(n=>n[0]).join('')}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div>
-                                        <Button type="button" variant="outline" onClick={() => logoInputRef.current?.click()}>
-                                            <Upload className="mr-2 h-4 w-4"/> Upload Logo
-                                        </Button>
-                                        <Input ref={logoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'companyLogo')} />
-                                        <p className="text-xs text-muted-foreground mt-2">Recommended: 128x128px, under 50KB.</p>
+
+                            {/* Logo Display Section */}
+                            <div className="space-y-3">
+                                <div>
+                                    <h3 className="text-sm font-semibold tracking-tight flex items-center gap-2">
+                                        <ImageIcon className="h-4 w-4 text-primary" />
+                                        System Logos & Brand Assets
+                                    </h3>
+                                    <p className="text-xs text-muted-foreground mt-0.5">High-resolution previews of logos used throughout the workspace.</p>
+                                </div>
+
+                                <div className="grid gap-6 md:grid-cols-2">
+                                    {/* Sidebar Logo */}
+                                    <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3 shadow-xs">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="font-semibold text-sm flex items-center gap-1.5">
+                                                <Building2 className="h-3.5 w-3.5 text-primary" />
+                                                Company Logo (Sidebar)
+                                            </Label>
+                                            {settings.companyLogo ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                                    <CheckCircle2 className="h-3 w-3" /> Active
+                                                </span>
+                                            ) : (
+                                                <span className="text-[11px] text-muted-foreground">Default Fallback</span>
+                                            )}
+                                        </div>
+
+                                        <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
+                                            <div className="h-28 w-28 sm:h-24 sm:w-24 rounded-lg border-2 border-dashed border-border flex items-center justify-center bg-muted/20 p-2 overflow-hidden shrink-0 relative group">
+                                                {settings.companyLogo ? (
+                                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                                    <img
+                                                        src={settings.companyLogo}
+                                                        alt="Company Logo Preview"
+                                                        className="max-h-full max-w-full object-contain drop-shadow-xs"
+                                                    />
+                                                ) : (
+                                                    <div className="text-center p-2 text-muted-foreground">
+                                                        <ImageIcon className="h-8 w-8 mx-auto opacity-40 mb-1" />
+                                                        <span className="text-[10px] leading-tight block">No logo uploaded</span>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="space-y-2 text-center sm:text-left flex-1">
+                                                <Button type="button" variant="outline" size="sm" onClick={() => logoInputRef.current?.click()} className="w-full sm:w-auto font-medium">
+                                                    <Upload className="mr-2 h-3.5 w-3.5"/> {settings.companyLogo ? 'Replace Logo' : 'Upload Logo'}
+                                                </Button>
+                                                <Input ref={logoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'companyLogo')} />
+                                                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                                                    Rendered in the workspace sidebar. Recommended: 128×128px PNG/WebP, max 50KB.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Invoice Logo */}
+                                    <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3 shadow-xs">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="font-semibold text-sm flex items-center gap-1.5">
+                                                <FileText className="h-3.5 w-3.5 text-primary" />
+                                                Invoice & PO Document Logo
+                                            </Label>
+                                            {settings.invoiceLogo ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                                    <CheckCircle2 className="h-3 w-3" /> Active
+                                                </span>
+                                            ) : (
+                                                <span className="text-[11px] text-muted-foreground">Default Fallback</span>
+                                            )}
+                                        </div>
+
+                                        <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
+                                            <div className="h-28 w-28 sm:h-24 sm:w-24 rounded-lg border-2 border-dashed border-border flex items-center justify-center bg-muted/20 p-2 overflow-hidden shrink-0 relative group">
+                                                {settings.invoiceLogo ? (
+                                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                                    <img
+                                                        src={settings.invoiceLogo}
+                                                        alt="Invoice Logo Preview"
+                                                        className="max-h-full max-w-full object-contain drop-shadow-xs"
+                                                    />
+                                                ) : (
+                                                    <div className="text-center p-2 text-muted-foreground">
+                                                        <ImageIcon className="h-8 w-8 mx-auto opacity-40 mb-1" />
+                                                        <span className="text-[10px] leading-tight block">No logo uploaded</span>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="space-y-2 text-center sm:text-left flex-1">
+                                                <Button type="button" variant="outline" size="sm" onClick={() => invoiceLogoInputRef.current?.click()} className="w-full sm:w-auto font-medium">
+                                                    <Upload className="mr-2 h-3.5 w-3.5"/> {settings.invoiceLogo ? 'Replace Logo' : 'Upload Logo'}
+                                                </Button>
+                                                <Input ref={invoiceLogoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'invoiceLogo')} />
+                                                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                                                    Printed on receipts, invoices, and purchase orders. Transparent PNG recommended.
+                                                </p>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
-                             <div className="space-y-4">
-                                <Label>Invoice & Purchase Order Logo</Label>
-                                <div className="flex items-center gap-4">
-                                    <Avatar className="h-20 w-20 rounded-md">
-                                        <AvatarImage src={settings.invoiceLogo} />
-                                        <AvatarFallback className="rounded-md">
-                                            {(settings.invoiceHeaderName || '').split(' ').map(n=>n[0]).join('')}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div>
-                                        <Button type="button" variant="outline" onClick={() => invoiceLogoInputRef.current?.click()}>
-                                            <Upload className="mr-2 h-4 w-4"/> Upload Logo
-                                        </Button>
-                                        <Input ref={invoiceLogoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'invoiceLogo')} />
-                                        <p className="text-xs text-muted-foreground mt-2">Recommended: 128x128px, under 50KB.</p>
+
+                            {/* Contact & Registration Details */}
+                            <div className="space-y-4 pt-2 border-t border-border/60">
+                                <div>
+                                    <h3 className="text-sm font-semibold tracking-tight">Company Contact & Legal Information</h3>
+                                    <p className="text-xs text-muted-foreground mt-0.5">Used for billing statements, tax receipts, and official communications.</p>
+                                </div>
+
+                                <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                                    <div className="space-y-2 md:col-span-2 lg:col-span-3">
+                                        <Label className="flex items-center gap-1.5 font-medium">
+                                            <MapPin className="h-4 w-4 text-primary" />
+                                            Company Physical Address
+                                        </Label>
+                                        <Textarea
+                                            value={settings.companyAddress || ''}
+                                            onChange={e => handleInputChange('companyAddress', e.target.value)}
+                                            placeholder="123 Industrial Park, Special Economic Zone, Laguna, Philippines"
+                                            rows={2}
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label className="flex items-center gap-1.5 font-medium">
+                                            <Phone className="h-4 w-4 text-primary" />
+                                            Official Phone Number
+                                        </Label>
+                                        <Input
+                                            value={settings.companyPhone || ''}
+                                            onChange={e => handleInputChange('companyPhone', e.target.value)}
+                                            placeholder="(049) 541-1234 / +63 917 123 4567"
+                                            className="h-10"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label className="flex items-center gap-1.5 font-medium">
+                                            <Mail className="h-4 w-4 text-primary" />
+                                            Corporate Email Address
+                                        </Label>
+                                        <Input
+                                            type="email"
+                                            value={settings.companyEmail || ''}
+                                            onChange={e => handleInputChange('companyEmail', e.target.value)}
+                                            placeholder="contact@yamashitamold.ph"
+                                            className="h-10"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label className="flex items-center gap-1.5 font-medium">
+                                            <Globe className="h-4 w-4 text-primary" />
+                                            Corporate Website
+                                        </Label>
+                                        <Input
+                                            value={settings.companyWebsite || ''}
+                                            onChange={e => handleInputChange('companyWebsite', e.target.value)}
+                                            placeholder="https://yamashitamold.ph"
+                                            className="h-10"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label className="flex items-center gap-1.5 font-medium">
+                                            <Hash className="h-4 w-4 text-primary" />
+                                            Tax Identification Number (TIN)
+                                        </Label>
+                                        <Input
+                                            value={settings.companyTin || ''}
+                                            onChange={e => handleInputChange('companyTin', e.target.value)}
+                                            placeholder="000-123-456-000-VAT"
+                                            className="h-10 font-mono"
+                                        />
                                     </div>
                                 </div>
-                            </div>
-                            <div className="space-y-2 md:col-span-full lg:col-span-2">
-                                <Label>Company Address</Label>
-                                <Textarea value={settings.companyAddress || ''} onChange={e => handleInputChange('companyAddress', e.target.value)} placeholder="123 Industrial Park, Laguna, Philippines" />
-                            </div>
-                            <div className="space-y-2">
-                                <Label>Company Phone</Label>
-                                <Input value={settings.companyPhone || ''} onChange={e => handleInputChange('companyPhone', e.target.value)} placeholder="(049) 541-1234" />
-                            </div>
-                             <div className="space-y-2">
-                                <Label>Company Email</Label>
-                                <Input type="email" value={settings.companyEmail || ''} onChange={e => handleInputChange('companyEmail', e.target.value)} placeholder="contact@yourcompany.ph" />
-                            </div>
-                            <div className="space-y-2">
-                                <Label>Company Website</Label>
-                                <Input value={settings.companyWebsite || ''} onChange={e => handleInputChange('companyWebsite', e.target.value)} placeholder="www.yourcompany.ph" />
-                            </div>
-                             <div className="space-y-2">
-                                <Label>Company TIN</Label>
-                                <Input value={settings.companyTin || ''} onChange={e => handleInputChange('companyTin', e.target.value)} placeholder="e.g., 000-123-456-789" />
                             </div>
                         </CardContent>
                     </Card>
 
-                    <Card>
+                    {/* LOADING SCREEN CUSTOMIZATION */}
+                    <Card className="border-border/80 shadow-sm">
                         <CardHeader>
-                            <CardTitle className="flex items-center gap-2"><MonitorPlay className="h-5 w-5"/> System Loading Screen</CardTitle>
-                            <CardDescription>Customize the initial loading screen that users see.</CardDescription>
+                            <CardTitle className="flex items-center gap-2"><MonitorPlay className="h-5 w-5 text-primary"/> System Loading Screen</CardTitle>
+                            <CardDescription>Customize the splash screen displayed during initial workspace boot and session restore.</CardDescription>
                         </CardHeader>
                         <CardContent className="grid gap-6 md:grid-cols-2 items-start">
-                             <div className="space-y-4">
-                                <Label>Loading Screen Logo</Label>
-                                <div className="flex items-center gap-4">
-                                    <Avatar className="h-20 w-20 rounded-md">
-                                        <AvatarImage src={settings.loadingScreenLogo} />
-                                        <AvatarFallback className="rounded-md">
-                                            {(settings.companyName || '').split(' ').map(n=>n[0]).join('')}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div>
-                                        <Button type="button" variant="outline" onClick={() => loadingLogoInputRef.current?.click()}>
-                                            <Upload className="mr-2 h-4 w-4"/> Upload Logo
+                            <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3 shadow-xs">
+                                <div className="flex items-center justify-between">
+                                    <Label className="font-semibold text-sm flex items-center gap-1.5">
+                                        <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                                        Splash Logo
+                                    </Label>
+                                    {settings.loadingScreenLogo ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                            <CheckCircle2 className="h-3 w-3" /> Active
+                                        </span>
+                                    ) : (
+                                        <span className="text-[11px] text-muted-foreground">Default Fallback</span>
+                                    )}
+                                </div>
+
+                                <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
+                                    <div className="h-28 w-28 sm:h-24 sm:w-24 rounded-lg border-2 border-dashed border-border flex items-center justify-center bg-muted/20 p-2 overflow-hidden shrink-0">
+                                        {settings.loadingScreenLogo ? (
+                                            /* eslint-disable-next-line @next/next/no-img-element */
+                                            <img
+                                                src={settings.loadingScreenLogo}
+                                                alt="Loading Screen Logo Preview"
+                                                className="max-h-full max-w-full object-contain drop-shadow-xs"
+                                            />
+                                        ) : (
+                                            <div className="text-center p-2 text-muted-foreground">
+                                                <ImageIcon className="h-8 w-8 mx-auto opacity-40 mb-1" />
+                                                <span className="text-[10px] leading-tight block">No logo</span>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="space-y-2 text-center sm:text-left flex-1">
+                                        <Button type="button" variant="outline" size="sm" onClick={() => loadingLogoInputRef.current?.click()} className="w-full sm:w-auto font-medium">
+                                            <Upload className="mr-2 h-3.5 w-3.5"/> {settings.loadingScreenLogo ? 'Replace Logo' : 'Upload Logo'}
                                         </Button>
                                         <Input ref={loadingLogoInputRef} type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(e, 'loadingScreenLogo')} />
-                                        <p className="text-xs text-muted-foreground mt-2">Recommended: 128x128px, under 50KB.</p>
+                                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                                            Rendered on the startup boot screen. Max 50KB.
+                                        </p>
                                     </div>
                                 </div>
                             </div>
+
                             <div className="space-y-4">
                                 <div className="space-y-2">
-                                    <Label htmlFor="loadingScreenTitle">Loading Screen Title</Label>
-                                    <Input id="loadingScreenTitle" value={settings.loadingScreenTitle} onChange={e => handleInputChange('loadingScreenTitle', e.target.value)} placeholder="e.g., Your Company Name" />
+                                    <Label htmlFor="loadingScreenTitle" className="font-medium">Loading Screen Title</Label>
+                                    <Input id="loadingScreenTitle" value={settings.loadingScreenTitle} onChange={e => handleInputChange('loadingScreenTitle', e.target.value)} placeholder="Yamashita Mold PH | ERP" className="h-10" />
+                                    <p className="text-xs text-muted-foreground">Primary greeting header on the boot screen.</p>
                                 </div>
-                                 <div className="space-y-2">
-                                    <Label htmlFor="loadingScreenSubtitle">Loading Screen Subtitle</Label>
-                                    <Input id="loadingScreenSubtitle" value={settings.loadingScreenSubtitle} onChange={e => handleInputChange('loadingScreenSubtitle', e.target.value)} placeholder="e.g., Initializing System..." />
+                                <div className="space-y-2">
+                                    <Label htmlFor="loadingScreenSubtitle" className="font-medium">Loading Screen Subtitle</Label>
+                                    <Input id="loadingScreenSubtitle" value={settings.loadingScreenSubtitle} onChange={e => handleInputChange('loadingScreenSubtitle', e.target.value)} placeholder="Initializing System & Real-Time Sync..." className="h-10" />
+                                    <p className="text-xs text-muted-foreground">Secondary progress label during session initialization.</p>
                                 </div>
                             </div>
                         </CardContent>
@@ -557,6 +738,16 @@ export default function SystemSettingsPage() {
                             <div className="flex items-center justify-between rounded-lg border p-4"><div className="space-y-0.5"><Label className="text-base">System Alerts</Label><p className="text-sm text-muted-foreground">Show critical system alerts</p></div><Switch checked={settings.systemAlerts} onCheckedChange={c => handleSwitchChange('systemAlerts', c)} /></div>
                         </CardContent>
                     </Card>
+                </TabsContent>
+
+                {/* EMAIL / SMTP TAB */}
+                <TabsContent value="email">
+                    <EmailSmtpTab
+                        settings={settings}
+                        onInputChange={handleInputChange}
+                        onSwitchChange={handleSwitchChange}
+                        onSaveConfiguration={handleSaveConfiguration}
+                    />
                 </TabsContent>
 
                 {/* OFFLINE ATTENDANCE SYNC TAB */}

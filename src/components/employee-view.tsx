@@ -263,7 +263,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
         </div>
         <DialogFooter className="pt-4 border-t sm:justify-between">
             <div className="flex gap-2">
-                <Button variant="destructive" onClick={onDelete} className="rounded-xl bg-red-600 text-white hover:bg-red-700 shadow-md hover:shadow-lg transition-shadow">
+                <Button variant="destructive" onClick={onDelete} className="rounded-xl bg-destructive text-white hover:bg-destructive/90 shadow-md hover:shadow-lg transition-shadow">
                     <Trash2 className="mr-2 h-4 w-4" /> Delete
                 </Button>
                 <Button 

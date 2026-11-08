@@ -21,6 +21,7 @@ import { format, parseISO, getMonth, getYear, isAfter } from 'date-fns';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import type { Invoice } from '@/lib/data';
+import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
 import Link from 'next/link';
 
 const getStatusBadgeVariant = (status: string) => {
@@ -62,7 +63,7 @@ export default function SalesReportPage() {
     
     const calculateInvoiceStatus = (invoice: Invoice): Invoice['status'] => {
         const totalPaid = (invoice.payments || []).reduce((sum, p) => sum + p.amount, 0);
-        const totalDue = invoice.totalAmount + (invoice.vat || 0);
+        const totalDue = getInvoiceGrandTotal(invoice);
         
         if (totalPaid >= totalDue) return 'Paid';
         if (totalPaid > 0 && totalPaid < totalDue) {
@@ -427,7 +428,7 @@ export default function SalesReportPage() {
                                         <TableCell>{invoice.id}</TableCell>
                                         <TableCell>{format(parseISO(invoice.date), 'PPP')}</TableCell>
                                         <TableCell>{format(parseISO(invoice.dueDate), 'PPP')}</TableCell>
-                                        <TableCell>₱{(invoice.totalAmount + (invoice.vat || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
+                                        <TableCell>₱{getInvoiceGrandTotal(invoice).toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
                                         <TableCell>
                                             <Badge className={getStatusBadgeVariant(invoice.status)}>{invoice.status}</Badge>
                                         </TableCell>

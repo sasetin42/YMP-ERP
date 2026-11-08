@@ -4,12 +4,13 @@ import { useEffect } from 'react';
 
 export function PWARegister() {
     useEffect(() => {
-        if (!('serviceWorker' in navigator)) return;
+        if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+        if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') return;
         var n = parseInt(sessionStorage.getItem('__sw_n') || '0', 10);
         if (n > 0) return;
         window.addEventListener('load', async function() {
             try {
-                var reg = await navigator.serviceWorker.register('/sw.js');
+                await navigator.serviceWorker.register('/sw.js');
             } catch (e) {}
         });
     }, []);

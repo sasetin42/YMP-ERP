@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, PlusCircle, Trash2, Calendar as CalendarIcon, Search, Download, Eye, Edit, Truck, CheckCircle, Loader2, XCircle, Mail, Printer, FileText, User, Home, Phone, Briefcase, ClipboardList, Upload, Save, DollarSign, AlertTriangle, Send, FileArchive, ChevronsUpDown, History, Receipt, CheckCircle2 } from 'lucide-react';
+import { MoreHorizontal, PlusCircle, Trash2, Calendar as CalendarIcon, Search, Download, Eye, Edit, Truck, CheckCircle, Loader2, XCircle, Mail, Printer, FileText, User, Home, Phone, Briefcase, ClipboardList, Upload, Save, DollarSign, AlertTriangle, Send, FileArchive, ChevronsUpDown, History, Receipt, CheckCircle2, Bell } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
     DropdownMenu,
@@ -62,6 +62,8 @@ import { Separator } from './ui/separator';
 import { Switch } from './ui/switch';
 import { Avatar, AvatarImage, AvatarFallback } from './ui/avatar';
 import { PayslipView } from './payslip-view';
+import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
+import { getInvoicePaymentSummary, sendInvoicePaymentReminder, sendInvoicePaymentReceipt } from '@/lib/invoice-email-events';
 import { sendEmail } from '@/lib/cloudFunctions';
 import { Toaster } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
@@ -269,6 +271,7 @@ export function InvoicingTab({
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [selectedInvoice, setSelectedInvoice] = useState<(Invoice & { salesOrder?: SalesOrder }) | null>(null);
     const [isSendingEmail, setIsSendingEmail] = useState(false);
+    const [paymentEmailAction, setPaymentEmailAction] = useState<string | null>(null);
     const [paymentFormData, setPaymentFormData] = useState({
         amount: 0,
         date: new Date(),
@@ -318,7 +321,7 @@ export function InvoicingTab({
 
     const calculateInvoiceStatus = (invoice: Invoice): Invoice['status'] => {
         const totalPaid = (invoice.payments || []).reduce((sum, p) => sum + p.amount, 0);
-        const totalDue = invoice.totalAmount + (invoice.vat || 0);
+        const totalDue = getInvoiceGrandTotal(invoice);
 
         if (totalPaid >= totalDue) return 'Paid';
         if (totalPaid > 0 && totalPaid < totalDue) {
@@ -346,9 +349,9 @@ export function InvoicingTab({
     }, [liveInvoices, searchTerm, statusFilter]);
 
     const kpiData = useMemo(() => {
-        const totalInvoiced = liveInvoices.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
-        const paidAmount = liveInvoices.filter(inv => inv.status === 'Paid').reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
-        const overdueAmount = liveInvoices.filter(inv => inv.status === 'Overdue').reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
+        const totalInvoiced = liveInvoices.reduce((sum, inv) => sum + getInvoiceGrandTotal(inv), 0);
+        const paidAmount = liveInvoices.filter(inv => inv.status === 'Paid').reduce((sum, inv) => sum + getInvoiceGrandTotal(inv), 0);
+        const overdueAmount = liveInvoices.filter(inv => inv.status === 'Overdue').reduce((sum, inv) => sum + getInvoiceGrandTotal(inv), 0);
         const totalInvoicesThisMonth = liveInvoices.filter(inv => isToday(parseISO(inv.date)) || format(parseISO(inv.date), 'yyyy-MM') === format(new Date(), 'yyyy-MM')).length;
         return { totalInvoicesThisMonth, totalInvoiced, paidAmount, overdueAmount };
     }, [liveInvoices]);
@@ -360,7 +363,7 @@ export function InvoicingTab({
 
     const handleOpenRecordPayment = (invoice: Invoice) => {
         setInvoiceToPay(invoice);
-        const totalDue = invoice.totalAmount + (invoice.vat || 0);
+        const totalDue = getInvoiceGrandTotal(invoice);
         const totalPaid = (invoice.payments || []).reduce((sum, p) => sum + p.amount, 0);
         setPaymentFormData({
             amount: totalDue - totalPaid,
@@ -392,7 +395,7 @@ export function InvoicingTab({
         const so = (salesOrders || []).find(s => s.orderNumber === invoiceToPay.soId);
 
         const totalPaid = updatedPayments.reduce((sum, p) => sum + p.amount, 0);
-        const totalDue = invoiceToPay.totalAmount + (invoiceToPay.vat || 0);
+        const totalDue = getInvoiceGrandTotal(invoiceToPay);
 
         let newStatus: Invoice['status'] = invoiceToPay.status;
         if (totalPaid >= totalDue) {
@@ -549,7 +552,7 @@ export function InvoicingTab({
         });
 
         try {
-            const totalDue = selectedInvoice.totalAmount + (selectedInvoice.vat || 0);
+            const totalDue = getInvoiceGrandTotal(selectedInvoice);
             const result = await sendEmail({
                 to: customer.email,
                 subject: `Invoice ${selectedInvoice.id} from ${systemSettings.companyName}`,
@@ -577,6 +580,40 @@ export function InvoicingTab({
             update({ id: toastId, variant: 'destructive', title: 'Email Failed', description: 'Could not send the email.' });
         } finally {
             setIsSendingEmail(false);
+        }
+    };
+
+    const handleSendPaymentReminder = async (invoice: Invoice) => {
+        const customer = (clients || []).find(c => c.companyName === invoice.customerName);
+        setPaymentEmailAction(`reminder-${invoice.id}`);
+        try {
+            const result = await sendInvoicePaymentReminder({ invoice, customer, settings: systemSettings });
+            toast({ title: 'Payment reminder sent', description: result.message });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Reminder not sent',
+                description: error instanceof Error ? error.message : 'Could not send the payment reminder.',
+            });
+        } finally {
+            setPaymentEmailAction(null);
+        }
+    };
+
+    const handleSendPaymentReceipt = async (invoice: Invoice) => {
+        const customer = (clients || []).find(c => c.companyName === invoice.customerName);
+        setPaymentEmailAction(`receipt-${invoice.id}`);
+        try {
+            const result = await sendInvoicePaymentReceipt({ invoice, customer, settings: systemSettings });
+            toast({ title: 'Payment receipt sent', description: result.message });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Receipt not sent',
+                description: error instanceof Error ? error.message : 'Could not send the payment receipt.',
+            });
+        } finally {
+            setPaymentEmailAction(null);
         }
     };
 
@@ -674,7 +711,7 @@ export function InvoicingTab({
 
         const customerInvoices = invoices.filter(inv => inv.customerName === selectedCustomerForLog.companyName);
 
-        const totalToPay = customerInvoices.reduce((sum, inv) => sum + (inv.totalAmount + (inv.vat || 0)), 0);
+        const totalToPay = customerInvoices.reduce((sum, inv) => sum + getInvoiceGrandTotal(inv), 0);
 
         const history = customerInvoices
             .flatMap(inv => (inv.payments || []).map(p => ({ ...p, invoiceId: inv.id })))
@@ -765,6 +802,7 @@ export function InvoicingTab({
                                     {filteredInvoices.map((invoice) => {
                                         const client = clients.find(c => c.companyName === invoice.customerName);
                                         const so = salesOrders.find(s => s.orderNumber === invoice.soId);
+                                        const paymentSummary = getInvoicePaymentSummary(invoice);
                                         return (
                                             <TableRow key={invoice.id}>
                                                 <TableCell>
@@ -787,7 +825,7 @@ export function InvoicingTab({
                                                 <TableCell>
                                                     {format(parseISO(invoice.dueDate), 'M/dd/yyyy')}
                                                 </TableCell>
-                                                <TableCell>₱{(invoice.totalAmount + (invoice.vat || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
+                                                <TableCell>₱{getInvoiceGrandTotal(invoice).toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
                                                 <TableCell>
                                                     <Badge variant="outline" className={getStatusBadgeVariant(invoice.status)}>
                                                         {invoice.status}
@@ -799,6 +837,12 @@ export function InvoicingTab({
                                                         <DropdownMenuContent align="end">
                                                             <DropdownMenuItem onClick={() => handleViewInvoice(invoice)}><Eye className="mr-2 h-4 w-4" /> View/Print Invoice</DropdownMenuItem>
                                                             <DropdownMenuItem onClick={() => handleSendInvoice(invoice.id)} disabled={invoice.status !== 'Draft'}><Send className="mr-2 h-4 w-4" /> Send Invoice</DropdownMenuItem>
+                                                            {paymentSummary.balanceDue > 0 && invoice.status !== 'Draft' && invoice.status !== 'Cancelled' && (
+                                                                <DropdownMenuItem onClick={() => handleSendPaymentReminder(invoice)} disabled={paymentEmailAction === `reminder-${invoice.id}`}><Bell className="mr-2 h-4 w-4" /> Send Payment Reminder</DropdownMenuItem>
+                                                            )}
+                                                            {paymentSummary.latestPayment && (
+                                                                <DropdownMenuItem onClick={() => handleSendPaymentReceipt(invoice)} disabled={paymentEmailAction === `receipt-${invoice.id}`}><Receipt className="mr-2 h-4 w-4" /> Send Payment Receipt</DropdownMenuItem>
+                                                            )}
                                                             <DropdownMenuItem onClick={() => handleOpenRecordPayment(invoice)} disabled={invoice.status === 'Paid'}><DollarSign className="mr-2 h-4 w-4" /> Record Payment</DropdownMenuItem>
                                                             <DropdownMenuSeparator />
                                                             <DropdownMenuItem onClick={() => handleOpenInvoiceDialog('edit', invoice)}><Edit className="mr-2 h-4 w-4" /> Edit</DropdownMenuItem>
@@ -1261,6 +1305,18 @@ export function InvoicingTab({
                             {isSendingEmail ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
                             Send via Email
                         </Button>
+                        {selectedInvoice && selectedInvoice.status !== 'Draft' && selectedInvoice.status !== 'Cancelled' && getInvoicePaymentSummary(selectedInvoice).balanceDue > 0 && (
+                            <Button variant="outline" onClick={() => handleSendPaymentReminder(selectedInvoice)} disabled={paymentEmailAction === `reminder-${selectedInvoice.id}`}>
+                                {paymentEmailAction === `reminder-${selectedInvoice.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Bell className="mr-2 h-4 w-4" />}
+                                Send Reminder
+                            </Button>
+                        )}
+                        {selectedInvoice && getInvoicePaymentSummary(selectedInvoice).latestPayment && (
+                            <Button variant="outline" onClick={() => handleSendPaymentReceipt(selectedInvoice)} disabled={paymentEmailAction === `receipt-${selectedInvoice.id}`}>
+                                {paymentEmailAction === `receipt-${selectedInvoice.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Receipt className="mr-2 h-4 w-4" />}
+                                Send Receipt
+                            </Button>
+                        )}
                         <Button onClick={handlePrint}>
                             <Printer className="mr-2 h-4 w-4" /> Print Invoice
                         </Button>

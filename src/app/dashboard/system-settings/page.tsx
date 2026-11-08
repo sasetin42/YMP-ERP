@@ -10,16 +10,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, Cpu, WifiOff, CalendarClock, Download, Building2, FileText, MapPin, Phone, Mail, Globe, Hash, Image as ImageIcon, CheckCircle2 } from 'lucide-react';
+import { Cog, Shield, Bell, Database, CheckCircle, RefreshCw, Save, Palette, Upload, MonitorPlay, WifiOff, CalendarClock, Download, Building2, FileText, MapPin, Phone, Mail, Globe, Hash, Image as ImageIcon, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useCollection, setDocument, updateDocument } from '@/lib/firestore';
 import { generateAttendanceReport } from '@/lib/reports/attendance-report';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Textarea } from '@/components/ui/textarea';
-import { SentryTerminalTab } from '@/components/system-settings/sentry-terminal-tab';
 import { OfflineAttendanceQueue } from '@/components/system-settings/offline-attendance-queue';
 import { OfflineSyncLog } from '@/components/system-settings/offline-sync-log';
 import { EmailSmtpTab } from '@/components/system-settings/email-smtp-tab';
-import { createDefaultEmailTemplates } from '@/lib/email-templates';
+import { createDefaultEmailTemplates, defaultEmailTemplateDesign, validateEmailTemplateSet } from '@/lib/email-templates';
 
 const initialSettings = {
     id: 'main',
@@ -59,6 +58,8 @@ const initialSettings = {
     emailLastTestStatus: 'not-tested',
     emailLastTestMessage: '',
     emailTemplates: createDefaultEmailTemplates(),
+    emailLogo: '',
+    emailTemplateDesign: defaultEmailTemplateDesign,
     backupFrequency: 'daily',
     retentionPeriod: 30,
     autoBackup: true,
@@ -69,19 +70,12 @@ const initialSettings = {
     loadingScreenLogo: '',
     loadingScreenTitle: 'YAMASHITA MOLD PHILIPPINES CORPORATION',
     loadingScreenSubtitle: 'Initializing ERP System...',
-    invoiceLogo: '',
+    invoiceLogo: '/ymplogo.png',
     companyAddress: '',
     companyPhone: '',
     companyEmail: '',
     companyWebsite: '',
     companyTin: '',
-    // SENTRY Terminal Settings
-    sentryTerminalIp: '192.168.1.150',
-    sentryPort: '8080',
-    sentryApiKey: 'sen_live_98327189427198a',
-    sentryAutoSync: true,
-    sentrySyncInterval: 5,
-    sentryTerminalLocation: 'Main Gate Terminal 01 (Biometric)',
     // QR attendance kiosk defaults
     kioskIdleSeconds: 60,
     kioskSummarySeconds: 20,
@@ -90,9 +84,16 @@ const initialSettings = {
     attendanceReportTime: '22:00',
     attendanceReportRecipients: '',
     attendanceReportLastRun: '',
+    settingsLastSavedAt: '',
 };
 
 type Settings = typeof initialSettings;
+
+const serializeSettings = (value: Settings) => JSON.stringify(
+    Object.fromEntries(
+        Object.entries(value).filter(([key]) => key !== 'id' && key !== 'settingsLastSavedAt')
+    )
+);
 
 const usePersistentSingleDocState = <T extends object>(collectionName: string, docId: string, defaultValue: T) => {
     const [state, setState] = useState<T>(defaultValue);
@@ -111,11 +112,13 @@ const usePersistentSingleDocState = <T extends object>(collectionName: string, d
         }
     }, [collectionName, docId, loading, data, isInitialized, defaultValue]);
     
-    const handleSave = useCallback(() => {
-        if (isInitialized) {
-             const { id, ...dataToSave } = state as any;
-             updateDocument(collectionName, docId, dataToSave);
-        }
+    const handleSave = useCallback(async () => {
+        if (!isInitialized) return '';
+        const dataToSave = { ...(state as any) };
+        delete dataToSave.id;
+        const settingsLastSavedAt = new Date().toISOString();
+        await updateDocument(collectionName, docId, { ...dataToSave, settingsLastSavedAt });
+        return settingsLastSavedAt;
     }, [state, collectionName, docId, isInitialized]);
     
     return [state, setState, handleSave, isInitialized] as const;
@@ -128,6 +131,9 @@ export default function SystemSettingsPage() {
     const logoInputRef = useRef<HTMLInputElement>(null);
     const invoiceLogoInputRef = useRef<HTMLInputElement>(null);
     const loadingLogoInputRef = useRef<HTMLInputElement>(null);
+    const settingsImportRef = useRef<HTMLInputElement>(null);
+    const [savedSnapshot, setSavedSnapshot] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
 
     // Nightly attendance report data + actions
     const { data: reportEmployees } = useCollection<any>('employees');
@@ -141,6 +147,145 @@ export default function SystemSettingsPage() {
             .slice(0, 5),
         [attendanceReports]
     );
+
+    const templateIssues = validateEmailTemplateSet(settings.emailTemplates);
+    const templateCount = Object.keys(settings.emailTemplates || {}).length;
+    const hasUnsavedChanges = Boolean(savedSnapshot) && serializeSettings(settings) !== savedSnapshot;
+    const lastSavedDate = settings.settingsLastSavedAt ? new Date(settings.settingsLastSavedAt) : null;
+    const lastSavedLabel = lastSavedDate && !Number.isNaN(lastSavedDate.getTime())
+        ? lastSavedDate.toLocaleString()
+        : 'Not saved from this page yet';
+    const emailDeliveryReady = Boolean(
+        settings.emailFromAddress
+        && (settings.emailProvider === 'resend'
+            ? true
+            : settings.emailSmtpHost && settings.emailSmtpUser && settings.emailSmtpPasswordSet)
+    );
+
+    useEffect(() => {
+        if (isInitialized && !savedSnapshot) {
+            setSavedSnapshot(serializeSettings(settings));
+        }
+    }, [isInitialized, savedSnapshot, settings]);
+
+    const handleEmailSettingsSaved = useCallback((saved?: Record<string, unknown>) => {
+        const savedValues = { ...(saved || {}) };
+        const savedAt = typeof savedValues.settingsLastSavedAt === 'string'
+            && !Number.isNaN(new Date(savedValues.settingsLastSavedAt).getTime())
+            ? savedValues.settingsLastSavedAt
+            : new Date().toISOString();
+        delete savedValues.settingsLastSavedAt;
+        setSettings(prev => ({ ...prev, ...savedValues, settingsLastSavedAt: savedAt }) as Settings);
+        setSavedSnapshot(prev => {
+            if (!prev) return prev;
+            try {
+                const parsed = JSON.parse(prev);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return prev;
+                return JSON.stringify({ ...parsed, ...savedValues });
+            } catch {
+                return prev;
+            }
+        });
+    }, [setSettings]);
+
+    const handleDiscardChanges = () => {
+        if (!savedSnapshot) return;
+        try {
+            const saved = JSON.parse(savedSnapshot) as Partial<Settings>;
+            setSettings(prev => ({ ...prev, ...saved, id: 'main', settingsLastSavedAt: prev.settingsLastSavedAt }));
+            toast({
+                title: 'Changes discarded',
+                description: 'The last saved configuration has been restored.',
+            });
+        } catch {
+            toast({
+                variant: 'destructive',
+                title: 'Could not discard changes',
+                description: 'The saved configuration snapshot is unavailable.',
+            });
+        }
+    };
+
+    const handleExportSettings = () => {
+        const exportable = { ...(settings as any) };
+        delete exportable.id;
+        delete exportable.settingsLastSavedAt;
+        const payload = {
+            format: 'ymp-erp-system-settings',
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            settings: exportable,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `ymp-erp-settings-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        toast({
+            title: 'Configuration exported',
+            description: 'The JSON backup excludes passwords and the saved timestamp.',
+        });
+    };
+
+    const handleImportSettings = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                const parsed = JSON.parse(String(reader.result || '{}'));
+                const imported = parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.settings && typeof parsed.settings === 'object'
+                    ? parsed.settings
+                    : parsed;
+                if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
+                    throw new Error('The file does not contain a settings object.');
+                }
+                const next: Record<string, any> = {};
+                for (const key of Object.keys(initialSettings)) {
+                    if (key === 'id' || key === 'settingsLastSavedAt' || !(key in imported)) continue;
+                    const expected = (initialSettings as any)[key];
+                    const value = (imported as any)[key];
+                    const typeMatches = Array.isArray(expected)
+                        ? Array.isArray(value)
+                        : expected !== null && typeof expected === 'object'
+                            ? value !== null && typeof value === 'object' && !Array.isArray(value)
+                            : typeof value === typeof expected;
+                    if (!typeMatches) continue;
+                    if (typeof expected === 'number' && (!Number.isFinite(value) || value < 0)) continue;
+                    next[key] = value;
+                }
+                if (!Object.keys(next).length) {
+                    throw new Error('No recognized settings were found in this file.');
+                }
+                setSettings(prev => ({ ...prev, ...(next as Partial<Settings>) }));
+                toast({
+                    title: 'Configuration imported',
+                    description: `${Object.keys(next).length} settings loaded. Review them and click Save All Settings to persist.`,
+                });
+            } catch (error) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Import failed',
+                    description: error instanceof Error ? error.message : 'The selected file is not a valid settings export.',
+                });
+            } finally {
+                if (settingsImportRef.current) settingsImportRef.current.value = '';
+            }
+        };
+        reader.onerror = () => {
+            toast({
+                variant: 'destructive',
+                title: 'Import failed',
+                description: 'The selected file could not be read.',
+            });
+            if (settingsImportRef.current) settingsImportRef.current.value = '';
+        };
+        reader.readAsText(file);
+    };
 
     const handleRunReportNow = async () => {
         setReportRunning(true);
@@ -242,13 +387,41 @@ export default function SystemSettingsPage() {
         reader.readAsDataURL(file);
     };
 
-    const handleSaveConfiguration = () => {
-        saveSettings();
-        toast({
-            title: "Configuration Saved & Stored",
-            description: "All system settings, including SENTRY Terminal configuration, have been saved to Firestore.",
-            action: <CheckCircle className="text-green-500" />,
-        });
+    const handleSaveConfiguration = async () => {
+        if (templateIssues.length) {
+            const firstIssue = templateIssues[0];
+            const details = [
+                firstIssue.missing.length ? `missing ${firstIssue.missing.map((name) => `{{${name}}}`).join(', ')}` : '',
+                firstIssue.unknown.length ? `unknown ${firstIssue.unknown.map((name) => `{{${name}}}`).join(', ')}` : '',
+            ].filter(Boolean).join('; ');
+            toast({
+                variant: 'destructive',
+                title: 'Fix email template placeholders first',
+                description: `${firstIssue.label}: ${details}`,
+            });
+            return;
+        }
+        const snapshotBeforeSave = serializeSettings(settings);
+        setIsSaving(true);
+        try {
+            const savedAt = await saveSettings();
+            if (!savedAt) throw new Error('Settings are still loading.');
+            setSettings(prev => ({ ...prev, settingsLastSavedAt: savedAt }));
+            setSavedSnapshot(snapshotBeforeSave);
+            toast({
+                title: 'Configuration Saved & Stored',
+                description: 'All system settings have been saved to Firestore.',
+                action: <CheckCircle className="text-green-500" />,
+            });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Save failed',
+                description: error instanceof Error ? error.message : 'Could not save settings to Firestore.',
+            });
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     const handleResetToDefault = () => {
@@ -265,24 +438,70 @@ export default function SystemSettingsPage() {
              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight">System Configuration</h1>
-                    <p className="text-muted-foreground">Manage ERP branding, hardware terminals, security, and operational parameters.</p>
+                    <p className="text-muted-foreground">Manage ERP branding, security, email, and operational parameters.</p>
                 </div>
                 <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
                     <Button variant="outline" asChild className="w-full sm:w-auto">
                         <Link href="/dashboard/design-system"><Palette className="mr-2 h-4 w-4"/> Design System</Link>
                     </Button>
                     <Button variant="outline" onClick={handleResetToDefault} className="w-full sm:w-auto"><RefreshCw className="mr-2 h-4 w-4"/> Reset to Default</Button>
-                    <Button onClick={handleSaveConfiguration} className="w-full sm:w-auto"><Save className="mr-2 h-4 w-4"/> Save All Settings</Button>
+                    <Button onClick={handleSaveConfiguration} disabled={isSaving} className="w-full sm:w-auto">
+                        {isSaving ? <RefreshCw className="mr-2 h-4 w-4 animate-spin"/> : <Save className="mr-2 h-4 w-4"/>}
+                        {isSaving ? 'Saving...' : 'Save All Settings'}
+                    </Button>
                 </div>
             </div>
-            
-            <Tabs defaultValue="sentry" className="space-y-6">
-                <TabsList className="grid w-full grid-cols-2 md:grid-cols-3 lg:grid-cols-6 h-auto p-1 gap-1">
+
+            <Card className="border-border/80 shadow-sm">
+                <CardContent className="space-y-4 p-4 sm:p-5">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                        <div className="flex items-start gap-3">
+                            <div className={`rounded-full p-2 ${hasUnsavedChanges ? 'bg-amber-500/10 text-amber-600' : 'bg-emerald-500/10 text-emerald-600'}`}>
+                                {hasUnsavedChanges ? <AlertTriangle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
+                            </div>
+                            <div>
+                                <p className="font-medium">{hasUnsavedChanges ? 'Unsaved configuration changes' : 'Configuration is up to date'}</p>
+                                <p className="text-sm text-muted-foreground">
+                                    {hasUnsavedChanges ? 'Save to apply the changes across the ERP.' : `Last saved: ${lastSavedLabel}`}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <Button variant="outline" size="sm" onClick={handleExportSettings}>
+                                <Download className="mr-2 h-3.5 w-3.5" /> Export
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => settingsImportRef.current?.click()}>
+                                <Upload className="mr-2 h-3.5 w-3.5" /> Import
+                            </Button>
+                            {hasUnsavedChanges && (
+                                <Button variant="ghost" size="sm" onClick={handleDiscardChanges}>
+                                    <RefreshCw className="mr-2 h-3.5 w-3.5" /> Discard
+                                </Button>
+                            )}
+                        </div>
+                    </div>
+                    <div className="grid gap-3 border-t pt-4 sm:grid-cols-3">
+                        <div className="flex items-center gap-2 text-sm">
+                            {templateIssues.length === 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <AlertTriangle className="h-4 w-4 text-amber-600" />}
+                            <span>{templateIssues.length === 0 ? `${templateCount} email templates valid` : `${templateIssues.length} email template issue${templateIssues.length === 1 ? '' : 's'}`}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-sm">
+                            {emailDeliveryReady ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <AlertTriangle className="h-4 w-4 text-amber-600" />}
+                            <span>{emailDeliveryReady ? 'Email delivery configured' : 'Email delivery needs setup'}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-sm">
+                            {settings.autoBackup ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <AlertTriangle className="h-4 w-4 text-amber-600" />}
+                            <span>{settings.autoBackup ? `${settings.backupFrequency} backup schedule` : 'Auto backup is off'}</span>
+                        </div>
+                    </div>
+                    <input ref={settingsImportRef} type="file" accept="application/json,.json" className="hidden" onChange={handleImportSettings} />
+                </CardContent>
+            </Card>
+
+            <Tabs defaultValue="branding" className="space-y-6">
+                <TabsList className="grid w-full grid-cols-2 md:grid-cols-3 lg:grid-cols-5 h-auto p-1 gap-1">
                     <TabsTrigger value="branding" className="flex items-center gap-2 py-2.5">
                         <Palette className="h-4 w-4" /> Branding & Appearance
-                    </TabsTrigger>
-                    <TabsTrigger value="sentry" className="flex items-center gap-2 py-2.5 font-semibold text-primary">
-                        <Cpu className="h-4 w-4 text-emerald-500" /> SENTRY Terminal
                     </TabsTrigger>
                     <TabsTrigger value="general" className="flex items-center gap-2 py-2.5">
                         <Cog className="h-4 w-4" /> General & Database
@@ -297,16 +516,6 @@ export default function SystemSettingsPage() {
                         <WifiOff className="h-4 w-4" /> Offline Sync
                     </TabsTrigger>
                 </TabsList>
-
-                {/* SENTRY TERMINAL TAB */}
-                <TabsContent value="sentry">
-                    <SentryTerminalTab
-                        settings={settings}
-                        onInputChange={handleInputChange}
-                        onSwitchChange={handleSwitchChange}
-                        onSaveConfiguration={handleSaveConfiguration}
-                    />
-                </TabsContent>
 
                 {/* BRANDING TAB */}
                 <TabsContent value="branding" className="space-y-6">
@@ -747,6 +956,7 @@ export default function SystemSettingsPage() {
                         onInputChange={handleInputChange}
                         onSwitchChange={handleSwitchChange}
                         onSaveConfiguration={handleSaveConfiguration}
+                        onSettingsSaved={handleEmailSettingsSaved}
                     />
                 </TabsContent>
 

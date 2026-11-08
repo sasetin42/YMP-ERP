@@ -54,6 +54,8 @@ export interface SendTestEmailInput {
     to: string;
     subject: string;
     body: string;
+    templateKey?: string;
+    templateData?: Record<string, unknown>;
 }
 
 export interface SendTestEmailOutput {

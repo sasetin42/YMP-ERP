@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, Search, FileText, Landmark, AlertTriangle, CheckCircle, History, Link as LinkIcon, HelpCircle } from "lucide-react";
+import { MoreHorizontal, Search, FileText, Landmark, AlertTriangle, CheckCircle, History, Link as LinkIcon, HelpCircle, Bell, Receipt } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +23,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Input } from '@/components/ui/input';
 import { useCollection } from '@/lib/firestore';
 import type { Invoice, SalesOrder } from '@/lib/data';
+import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
 import { format, isAfter, parseISO } from 'date-fns';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
@@ -55,9 +56,11 @@ const getStatusBadgeVariant = (status: string) => {
 interface CollectionTabProps {
     handleViewInvoice: (invoice: Invoice) => void;
     handleOpenPaymentsLog: (invoice: Invoice) => void;
+    onSendPaymentReminder?: (invoice: Invoice) => void;
+    onSendPaymentReceipt?: (invoice: Invoice) => void;
 }
 
-export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: CollectionTabProps) {
+export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog, onSendPaymentReminder, onSendPaymentReceipt }: CollectionTabProps) {
     const { data: invoices } = useCollection<Invoice>('invoices');
     const { data: accounts } = useCollection<Account>('accounts');
     const { data: clients } = useCollection<any>('clients');
@@ -73,7 +76,7 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
 
     const calculateInvoiceStatus = (invoice: Invoice): Invoice['status'] => {
         const totalPaid = (invoice.payments || []).reduce((sum, p) => sum + p.amount, 0);
-        const totalDue = invoice.totalAmount + (invoice.vat || 0);
+        const totalDue = getInvoiceGrandTotal(invoice);
         
         if (totalPaid >= totalDue) return 'Paid';
         if (totalPaid > 0 && totalPaid < totalDue) {
@@ -103,7 +106,7 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
             .filter(inv => inv.status !== 'Paid' && inv.status !== 'Draft' && inv.status !== 'Cancelled')
             .reduce((sum, inv) => {
                 const totalPaid = (inv.payments || []).reduce((pSum, p) => pSum + p.amount, 0);
-                const balance = (inv.totalAmount + (inv.vat || 0)) - totalPaid;
+                const balance = getInvoiceGrandTotal(inv) - totalPaid;
                 return sum + balance;
             }, 0);
 
@@ -115,7 +118,7 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
         
         const totalInvoiced = liveInvoices
             .filter(inv => inv.status !== 'Draft' && inv.status !== 'Cancelled')
-            .reduce((sum, inv) => sum + (inv.totalAmount + (inv.vat || 0)), 0);
+            .reduce((sum, inv) => sum + getInvoiceGrandTotal(inv), 0);
 
         return {
             totalInvoiced: { title: "Total Invoiced", value: `₱${totalInvoiced.toLocaleString('en-US', {minimumFractionDigits: 2})}`, icon: FileText, description: "Total value of all sent invoices, regardless of payment status." },
@@ -187,9 +190,12 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
                             </TableHeader>
                             <TableBody>
                                 {filteredInvoices.map(invoice => {
-                                    const totalDue = invoice.totalAmount + (invoice.vat || 0);
+                                const totalDue = getInvoiceGrandTotal(invoice);
                                     const totalPaid = (invoice.payments || []).reduce((sum, p) => sum + p.amount, 0);
                                     const balance = totalDue - totalPaid;
+                                    const latestPayment = [...(invoice.payments || [])]
+                                        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
+                                    const canRemind = balance > 0 && invoice.status !== 'Draft' && invoice.status !== 'Cancelled';
                                     const client = clients?.find(c => c.companyName === invoice.customerName);
                                     const so = salesOrders?.find(s => s.orderNumber === invoice.soId);
                                     return (
@@ -262,6 +268,18 @@ export function CollectionTab({ handleViewInvoice, handleOpenPaymentsLog }: Coll
                                                         <FileText className="mr-2 h-4 w-4" />
                                                         View Invoice
                                                     </DropdownMenuItem>
+                                                    {canRemind && onSendPaymentReminder && (
+                                                        <DropdownMenuItem onClick={() => onSendPaymentReminder(invoice)}>
+                                                            <Bell className="mr-2 h-4 w-4" />
+                                                            Send Payment Reminder
+                                                        </DropdownMenuItem>
+                                                    )}
+                                                    {latestPayment && onSendPaymentReceipt && (
+                                                        <DropdownMenuItem onClick={() => onSendPaymentReceipt(invoice)}>
+                                                            <Receipt className="mr-2 h-4 w-4" />
+                                                            Send Payment Receipt
+                                                        </DropdownMenuItem>
+                                                    )}
                                                 </DropdownMenuContent>
                                             </DropdownMenu>
                                         </TableCell>

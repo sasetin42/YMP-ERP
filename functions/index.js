@@ -18,7 +18,9 @@ admin.initializeApp();
 // Authorization helpers, real email delivery and the scheduled attendance report
 const { AUTH_OPTIONS, requirePermission, requireAnyPermission } = require("./rbac");
 const { deliverEmail, renderTemplate } = require("./mailer");
+const { normalizeEmailTemplateDesign } = require("./email-design");
 exports.nightlyAttendanceReport = require("./attendance-report").nightlyAttendanceReport;
+exports.sendOverduePaymentReminders = require("./payment-reminders").sendOverduePaymentReminders;
 
 // Initialize Genkit
 const ai = genkit({
@@ -63,7 +65,24 @@ exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
         throw new HttpsError("invalid-argument", "A recipient is required");
     }
 
-    await requireAnyPermission(request, ["notifications:manage", "reports:export", "leaves:read:all"]);
+    // Invoice/PO senders have their own send permissions; report and payroll
+    // users can also send generated reports. Previously only three unrelated
+    // permissions were accepted, so normal sales/procurement users got
+    // permission-denied from the Send button.
+    await requireAnyPermission(request, [
+        "notifications:manage",
+        "reports:export",
+        "reports:attendance",
+        "attendance:export",
+        "leaves:read:all",
+        "sales:invoices:send",
+        "sales:invoices:write",
+        "sales:collections:record",
+        "sales:collections:read",
+        "procurement:orders:send",
+        "procurement:orders:write",
+        "payroll:read",
+    ]);
 
     try {
         const template = await resolveEmailTemplate(templateKey, templateData);
@@ -74,7 +93,27 @@ exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
             throw new HttpsError("invalid-argument", "Missing email subject or body");
         }
 
-        const result = await deliverEmail({ to, subject: finalSubject, text: finalBody });
+        const result = await deliverEmail({
+            to,
+            subject: finalSubject,
+            text: finalBody,
+            templateKey,
+            templateData,
+        });
+
+        // A manual reminder starts the same cooldown as the scheduled job, so a
+        // customer does not receive an automated follow-up immediately after.
+        if (result.delivered && templateKey === "payment-reminder" && documentId) {
+            try {
+                await admin.firestore().collection("invoices").doc(String(documentId)).set({
+                    lastReminderAt: admin.firestore.FieldValue.serverTimestamp(),
+                    lastReminderType: "manual",
+                    lastReminderProvider: result.provider || null,
+                }, { merge: true });
+            } catch (error) {
+                console.error("Could not record manual payment reminder cooldown:", error);
+            }
+        }
 
         await admin.firestore().collection("securityLogs").add({
             timestamp: admin.firestore.FieldValue.serverTimestamp(),
@@ -124,6 +163,8 @@ const EMAIL_SETTING_KEYS = [
     "emailLastTestStatus",
     "emailLastTestMessage",
     "emailTemplates",
+    "emailLogo",
+    "emailTemplateDesign",
 ];
 
 exports.saveEmailSettings = onCall({ ...AUTH_OPTIONS }, async (request) => {
@@ -149,6 +190,19 @@ exports.saveEmailSettings = onCall({ ...AUTH_OPTIONS }, async (request) => {
     if (next.emailSmtpConnectionTimeout !== undefined) {
         next.emailSmtpConnectionTimeout = Math.max(5, Math.min(120, Number(next.emailSmtpConnectionTimeout) || 20));
     }
+    if (next.emailLogo !== undefined) {
+        const emailLogo = String(next.emailLogo || "").trim();
+        if (emailLogo.length > 350000) {
+            throw new HttpsError("invalid-argument", "The email logo is too large. Upload an optimized image under 250 KB.");
+        }
+        if (emailLogo && !/^(data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,|https?:\/\/)/i.test(emailLogo)) {
+            throw new HttpsError("invalid-argument", "The email logo must be an inline image or a public image URL.");
+        }
+        next.emailLogo = emailLogo;
+    }
+    if (next.emailTemplateDesign !== undefined) {
+        next.emailTemplateDesign = normalizeEmailTemplateDesign(next.emailTemplateDesign);
+    }
 
     if (clearSmtpPassword) {
         await secretRef.delete();
@@ -170,7 +224,7 @@ exports.saveEmailSettings = onCall({ ...AUTH_OPTIONS }, async (request) => {
 // ============================================================================
 exports.sendTestEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
     await requirePermission(request, "system:settings");
-    const { to, subject, body } = request.data || {};
+    const { to, subject, body, templateKey, templateData } = request.data || {};
 
     if (!to || !String(to).includes("@") || !subject || !body) {
         throw new HttpsError("invalid-argument", "A valid recipient, subject, and body are required.");
@@ -180,7 +234,7 @@ exports.sendTestEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
     const stamp = new Date().toISOString();
 
     try {
-        const result = await deliverEmail({ to, subject, text: body });
+        const result = await deliverEmail({ to, subject, text: body, templateKey, templateData });
         await settingsRef.set({
             emailLastTestAt: stamp,
             emailLastTestStatus: result.delivered ? "success" : "failed",
@@ -324,7 +378,8 @@ exports.updateUserPassword = onCall({ ...AUTH_OPTIONS }, async (request) => {
 // ============================================================================
 // 4. CALCULATE WITHHOLDING TAX (AI-Powered)
 // ============================================================================
-exports.calculateWithholdingTax = onCall(async (request) => {
+exports.calculateWithholdingTax = onCall({ ...AUTH_OPTIONS }, async (request) => {
+    await requireAnyPermission(request, ["accounting:tax:verify", "accounting:write", "payroll:read"]);
     const { taxableIncome, taxTable } = request.data;
 
     if (!taxableIncome || !taxTable) {
@@ -366,7 +421,8 @@ exports.calculateWithholdingTax = onCall(async (request) => {
 // ============================================================================
 // 5. VERIFY TAX CALCULATIONS (AI-Powered)
 // ============================================================================
-exports.verifyTaxCalculations = onCall(async (request) => {
+exports.verifyTaxCalculations = onCall({ ...AUTH_OPTIONS }, async (request) => {
+    await requireAnyPermission(request, ["accounting:tax:verify", "accounting:write", "payroll:read"]);
     const { taxableIncome, taxWithheld, taxTable } = request.data;
 
     if (!taxableIncome || !taxWithheld || !taxTable) {
@@ -409,7 +465,8 @@ exports.verifyTaxCalculations = onCall(async (request) => {
 // ============================================================================
 // 6. RECALCULATE ACCOUNT BALANCES
 // ============================================================================
-exports.recalculateAccountBalances = onCall(async (request) => {
+exports.recalculateAccountBalances = onCall({ ...AUTH_OPTIONS }, async (request) => {
+    await requirePermission(request, "accounting:write");
     try {
         const db = admin.firestore();
         const accountsSnapshot = await db.collection("accounts").get();
@@ -495,7 +552,8 @@ exports.recalculateAccountBalances = onCall(async (request) => {
 // ============================================================================
 // 7. RECALCULATE SINGLE ACCOUNT BALANCE
 // ============================================================================
-exports.recalculateSingleAccountBalance = onCall(async (request) => {
+exports.recalculateSingleAccountBalance = onCall({ ...AUTH_OPTIONS }, async (request) => {
+    await requirePermission(request, "accounting:write");
     const { accountId } = request.data;
 
     if (!accountId) {

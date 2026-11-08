@@ -15,6 +15,7 @@ import { format, addDays } from 'date-fns';
 import { InvoicingTab } from '@/components/invoicing-tab';
 import { accountingService } from '@/lib/services/accounting';
 import type { JournalSplit } from '@/lib/journalData';
+import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
 
 type VatType = 'Vatable' | 'VAT-Exempt' | 'Zero-Rated';
 
@@ -189,10 +190,33 @@ export default function InvoicingPage() {
             status: status,
             totalAmount: totalSales,
             vat: totalVat,
+            discountAmount,
+            grandTotal,
             vatableSales,
             vatExemptSales,
             zeroRatedSales,
         };
+
+        const amountDue = getInvoiceGrandTotal(invoiceData);
+        const arAccount = chartOfAccounts?.find(a => a.code === '1120' || a.name === 'Accounts Receivable');
+        const salesAccount = chartOfAccounts?.find(a => a.code === '6200' || a.name === 'Local Sales');
+        const outputVatAccount = chartOfAccounts?.find(a => a.name === 'Output VAT Payable' || a.name.includes('Output VAT'));
+
+        // Do not save an invoice as Sent when its journal entry cannot be
+        // balanced. The previous code silently posted an unbalanced entry when
+        // the Output VAT account was missing.
+        if (status === 'Sent') {
+            if (!chartOfAccounts?.length || !arAccount || !salesAccount) {
+                toast({ variant: 'destructive', title: 'Accounting Setup Required', description: 'Accounts Receivable and Local Sales accounts are required before an invoice can be sent.' });
+                setIsSaving(false);
+                return;
+            }
+            if (totalVat > 0 && !outputVatAccount) {
+                toast({ variant: 'destructive', title: 'Accounting Setup Required', description: 'An Output VAT Payable account is required for a VAT invoice.' });
+                setIsSaving(false);
+                return;
+            }
+        }
 
         try {
             await writeBatchOperation(async (batch) => {
@@ -207,35 +231,24 @@ export default function InvoicingPage() {
                 }
             });
 
-            if (status === 'Sent' && chartOfAccounts) {
-                const arAccount = chartOfAccounts.find(a => a.code === '1120' || a.name === 'Accounts Receivable');
-                const salesAccount = chartOfAccounts.find(a => a.code === '6200' || a.name === 'Local Sales');
-                let outputVatAccount = chartOfAccounts.find(a => a.name === 'Output VAT Payable' || a.name.includes('Output VAT'));
+            if (status === 'Sent' && chartOfAccounts && arAccount && salesAccount) {
+                const splits: JournalSplit[] = [
+                    { id: 1, accountId: arAccount.id, debit: amountDue, credit: 0, description: `Invoice ${invoiceData.id}` },
+                    { id: 2, accountId: salesAccount.id, debit: 0, credit: amountDue - invoiceData.vat, description: `Invoice ${invoiceData.id}` }
+                ];
 
-                // Fallback for Output VAT if missing
-                if (!outputVatAccount && invoiceData.vat > 0) {
-                    outputVatAccount = chartOfAccounts.find(a => a.code === '4110' || a.type === 'Liability'); 
+                if (invoiceData.vat > 0 && outputVatAccount) {
+                    splits.push({ id: 3, accountId: outputVatAccount.id, debit: 0, credit: invoiceData.vat, description: `VAT for ${invoiceData.id}` });
                 }
 
-                if (arAccount && salesAccount) {
-                    const splits: JournalSplit[] = [
-                        { id: 1, accountId: arAccount.id, debit: invoiceData.totalAmount, credit: 0, description: `Invoice ${invoiceData.id}` },
-                        { id: 2, accountId: salesAccount.id, debit: 0, credit: invoiceData.totalAmount - invoiceData.vat, description: `Invoice ${invoiceData.id}` }
-                    ];
-
-                    if (invoiceData.vat > 0 && outputVatAccount) {
-                        splits.push({ id: 3, accountId: outputVatAccount.id, debit: 0, credit: invoiceData.vat, description: `VAT for ${invoiceData.id}` });
-                    }
-
-                    // We use a predictable ID for idempotency (though recordJournalEntry currently needs originalEntry to reverse balances properly)
-                    await accountingService.recordJournalEntry({
-                        id: `JE-INV-${invoiceData.id}`,
-                        journalNumber: `JE-INV-${invoiceData.id}`,
-                        date: invoiceData.date,
-                        description: `Sales Invoice ${invoiceData.id}`,
-                        splits
-                    }, chartOfAccounts);
-                }
+                // We use a predictable ID for idempotency.
+                await accountingService.recordJournalEntry({
+                    id: `JE-INV-${invoiceData.id}`,
+                    journalNumber: `JE-INV-${invoiceData.id}`,
+                    date: invoiceData.date,
+                    description: `Sales Invoice ${invoiceData.id}`,
+                    splits
+                }, chartOfAccounts);
             }
 
             toast({ title: 'Success', description: `Invoice ${invoiceData.id} saved as ${status}.`});
@@ -246,7 +259,7 @@ export default function InvoicingPage() {
             setIsSaving(false);
         }
 
-    }, [invoiceFormData, clients, toast, handleCloseDialog, totalSales, totalVat, dialogMode, invoiceSettings, vatableSales, vatExemptSales, zeroRatedSales]);
+    }, [invoiceFormData, clients, toast, handleCloseDialog, totalSales, totalVat, discountAmount, grandTotal, dialogMode, invoiceSettings, vatableSales, vatExemptSales, zeroRatedSales, chartOfAccounts]);
     
     return (
         <div className="space-y-6">

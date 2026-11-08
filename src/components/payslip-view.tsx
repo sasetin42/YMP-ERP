@@ -8,6 +8,7 @@ import { Building2 } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Separator } from './ui/separator';
 import { useCollection } from '@/lib/firestore';
+import { getInvoiceGrandTotal, getPurchaseOrderGrandTotal } from '@/lib/invoice-totals';
 import type { InventoryItem } from '@/lib/data';
 import NextImage from 'next/image';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
@@ -67,12 +68,17 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
         if (!payslip) return null;
 
         const printColor = payslipSettings?.accentColor || 'hsl(221, 88%, 34%)';
+        const documentLogo = systemSettings?.invoiceLogo || systemSettings?.companyLogo || '/ymplogo.png';
 
         // Adapt for both Payslip and Invoice
         const invoiceItems = payslip.items || payslip.salesOrder?.items || [];
         const invoiceNotes = payslip.notes || payslip.salesOrder?.notes || payslipSettings.defaultNotes;
 
-        const totalAmountDue = isInvoice || isPurchaseOrder ? (payslip.totalAmount - discountAmount + payslip.vat) : (payslip.netPay || 0);
+        const totalAmountDue = isInvoice
+            ? getInvoiceGrandTotal(payslip)
+            : isPurchaseOrder
+                ? getPurchaseOrderGrandTotal(payslip)
+                : (payslip.netPay || 0);
 
         const billToLabel = isPurchaseOrder ? 'SUPPLIER:' : 'BILL TO:';
         const billToName = isPurchaseOrder ? payslip.vendorName : (isInvoice ? payslip.customerName : payslip.employeeName);
@@ -84,9 +90,9 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
             <div ref={ref} id="printable-content" className="p-8 bg-white text-black font-body text-xs flex flex-col min-h-[1000px]" style={{ '--print-color': printColor } as React.CSSProperties}>
                 <header className="flex justify-between items-start pb-4 border-b-2" style={{ borderColor: 'var(--print-color)' }}>
                     <div className="flex-1 flex gap-4 items-start">
-                        {systemSettings?.invoiceLogo ? (
+                        {documentLogo ? (
                             <NextImage 
-                                src={systemSettings.invoiceLogo} 
+                                src={documentLogo}
                                 alt="Company Logo" 
                                 width={120} 
                                 height={80} 

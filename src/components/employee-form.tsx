@@ -11,7 +11,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import QRCode from 'react-qr-code';
-import { Upload, Trash2, Calendar, PlusCircle, DollarSign, TrendingUp, TrendingDown, University, Building2, User, Mail, Phone, Home, Heart, Flag, Briefcase, Clock, FileText, Info, Lock } from 'lucide-react';
+import { Upload, Trash2, Calendar, PlusCircle, DollarSign, TrendingUp, TrendingDown, University, Building2, User, Mail, Phone, Home, Heart, Flag, Briefcase, Clock, FileText, Info, Lock, Shield, FolderOpen } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 import { useEmployeeForm, type EmployeeFormData, type AssignedLoan } from '@/hooks/useEmployeeForm';
 import { useToast } from '@/hooks/use-toast';

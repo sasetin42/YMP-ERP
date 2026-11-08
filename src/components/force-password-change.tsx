@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useToast } from '@/hooks/use-toast';
-import { KeyRound, Loader2, LogOut, ShieldCheck, Lock, Mail, CheckCircle2, AlertCircle } from 'lucide-react';
+import { KeyRound, Loader2, LogOut, ShieldCheck, Lock, Mail, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import Image from 'next/image';
 
 interface ForcePasswordChangeProps {
@@ -27,6 +27,9 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
   const [currentPassword, setCurrentPassword] = React.useState('');
   const [newPassword, setNewPassword] = React.useState('');
   const [confirmPassword, setConfirmPassword] = React.useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = React.useState(false);
+  const [showNewPassword, setShowNewPassword] = React.useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
@@ -154,14 +157,22 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
                 <div className="relative">
                   <Input
                     id="gate-current-password"
-                    type="password"
+                    type={showCurrentPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     required
                     value={currentPassword}
                     onChange={(event) => setCurrentPassword(event.target.value)}
                     placeholder="Enter the password you just signed in with"
-                    className="h-10 text-sm pl-3"
+                    className="h-10 text-sm pl-3 pr-10"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPassword((prev) => !prev)}
+                    aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
               </div>
 
@@ -172,32 +183,52 @@ export function ForcePasswordChange({ userId, userName, email, onPasswordChanged
                     <Lock className="h-3.5 w-3.5 text-muted-foreground" />
                     New Password
                   </Label>
-                  <Input
-                    id="gate-new-password"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    value={newPassword}
-                    onChange={(event) => setNewPassword(event.target.value)}
-                    placeholder="Min. 6 chars"
-                    className="h-10 text-sm"
-                  />
+                  <div className="relative">
+                    <Input
+                      id="gate-new-password"
+                      type={showNewPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={newPassword}
+                      onChange={(event) => setNewPassword(event.target.value)}
+                      placeholder="Min. 6 chars"
+                      className="h-10 text-sm pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="gate-confirm-password" className="text-xs font-medium flex items-center gap-1.5">
                     <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
                     Confirm Password
                   </Label>
-                  <Input
-                    id="gate-confirm-password"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    placeholder="Repeat new password"
-                    className="h-10 text-sm"
-                  />
+                  <div className="relative">
+                    <Input
+                      id="gate-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={confirmPassword}
+                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      placeholder="Repeat new password"
+                      className="h-10 text-sm pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 

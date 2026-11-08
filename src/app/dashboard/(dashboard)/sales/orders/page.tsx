@@ -193,6 +193,8 @@ export default function SalesOrdersPage() {
             status: status,
             totalAmount: totalSales,
             vat: totalVat,
+            discountAmount,
+            grandTotal,
             vatableSales,
             vatExemptSales,
             zeroRatedSales,
@@ -218,7 +220,7 @@ export default function SalesOrdersPage() {
             setIsSaving(false);
         }
 
-    }, [invoiceFormData, clients, toast, handleCloseDialog, totalSales, totalVat, dialogMode, invoiceSettings, vatableSales, vatExemptSales, zeroRatedSales]);
+    }, [invoiceFormData, clients, toast, handleCloseDialog, totalSales, totalVat, discountAmount, grandTotal, dialogMode, invoiceSettings, vatableSales, vatExemptSales, zeroRatedSales]);
 
     return (
         <div className="space-y-6">

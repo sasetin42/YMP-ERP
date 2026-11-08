@@ -9,11 +9,13 @@ import { useCollection } from '@/lib/firestore';
 import type { Invoice, SalesOrder } from '@/lib/data';
 import type { Client } from '@/components/customer-tab';
 import { PayslipView } from '@/components/payslip-view';
+import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
 import { useToast } from '@/hooks/use-toast';
 import * as htmlToImage from 'html-to-image';
 import jsPDF from 'jspdf';
-import { Mail, Printer, Download, Loader2, History } from 'lucide-react';
+import { Mail, Printer, Download, Loader2, History, Bell, Receipt } from 'lucide-react';
 import { sendEmail } from '@/lib/cloudFunctions';
+import { getInvoicePaymentSummary, sendInvoicePaymentReminder, sendInvoicePaymentReceipt } from '@/lib/invoice-email-events';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { format, parseISO } from 'date-fns';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -29,6 +31,7 @@ export default function CollectionsPage() {
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [selectedInvoice, setSelectedInvoice] = useState<Invoice & { salesOrder?: SalesOrder } | null>(null);
     const [isSendingEmail, setIsSendingEmail] = useState(false);
+    const [paymentEmailAction, setPaymentEmailAction] = useState<string | null>(null);
     const [isPaymentsLogOpen, setIsPaymentsLogOpen] = useState(false);
     const [selectedCustomerForLog, setSelectedCustomerForLog] = useState<Client | null>(null);
 
@@ -59,7 +62,7 @@ export default function CollectionsPage() {
 
         const customerInvoices = (invoices || []).filter(inv => inv.customerName === selectedCustomerForLog.companyName);
 
-        const totalBilled = customerInvoices.reduce((sum, inv) => sum + (inv.totalAmount + (inv.vat || 0)), 0);
+        const totalBilled = customerInvoices.reduce((sum, inv) => sum + getInvoiceGrandTotal(inv), 0);
 
         const history = customerInvoices
             .flatMap(inv => (inv.payments || []).map(p => ({ ...p, invoiceId: inv.id })))
@@ -113,7 +116,7 @@ export default function CollectionsPage() {
         });
 
         try {
-            const totalDue = selectedInvoice.totalAmount + (selectedInvoice.vat || 0);
+            const totalDue = getInvoiceGrandTotal(selectedInvoice);
             const result = await sendEmail({
                 to: customer.email,
                 subject: `Invoice ${selectedInvoice.id} from ${systemSettings.companyName}`,
@@ -144,9 +147,51 @@ export default function CollectionsPage() {
     };
 
 
+    const handleSendPaymentReminder = async (invoice: Invoice) => {
+        const customer = allClients?.find(c => c.companyName === invoice.customerName);
+        setPaymentEmailAction(`reminder-${invoice.id}`);
+        try {
+            const result = await sendInvoicePaymentReminder({ invoice, customer, settings: systemSettings });
+            toast({ title: 'Payment reminder sent', description: result.message });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Reminder not sent',
+                description: error instanceof Error ? error.message : 'Could not send the payment reminder.',
+            });
+        } finally {
+            setPaymentEmailAction(null);
+        }
+    };
+
+    const handleSendPaymentReceipt = async (invoice: Invoice) => {
+        const customer = allClients?.find(c => c.companyName === invoice.customerName);
+        setPaymentEmailAction(`receipt-${invoice.id}`);
+        try {
+            const result = await sendInvoicePaymentReceipt({ invoice, customer, settings: systemSettings });
+            toast({ title: 'Payment receipt sent', description: result.message });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Receipt not sent',
+                description: error instanceof Error ? error.message : 'Could not send the payment receipt.',
+            });
+        } finally {
+            setPaymentEmailAction(null);
+        }
+    };
+
+    const selectedPaymentSummary = selectedInvoice ? getInvoicePaymentSummary(selectedInvoice) : null;
+
+
     return (
         <>
-            <CollectionTab handleViewInvoice={handleViewInvoice} handleOpenPaymentsLog={handleOpenPaymentsLog} />
+            <CollectionTab
+                handleViewInvoice={handleViewInvoice}
+                handleOpenPaymentsLog={handleOpenPaymentsLog}
+                onSendPaymentReminder={handleSendPaymentReminder}
+                onSendPaymentReceipt={handleSendPaymentReceipt}
+            />
             <Dialog open={isViewModalOpen} onOpenChange={setIsViewModalOpen}>
                 <DialogContent className="sm:max-w-4xl">
                     <DialogHeader>
@@ -168,6 +213,18 @@ export default function CollectionsPage() {
                             {isSendingEmail ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
                             Send via Email
                         </Button>
+                        {selectedInvoice && selectedPaymentSummary && selectedInvoice.status !== 'Draft' && selectedInvoice.status !== 'Cancelled' && selectedPaymentSummary.balanceDue > 0 && (
+                            <Button variant="outline" onClick={() => handleSendPaymentReminder(selectedInvoice)} disabled={paymentEmailAction === `reminder-${selectedInvoice.id}`}>
+                                {paymentEmailAction === `reminder-${selectedInvoice.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Bell className="mr-2 h-4 w-4" />}
+                                Send Reminder
+                            </Button>
+                        )}
+                        {selectedInvoice && selectedPaymentSummary?.latestPayment && (
+                            <Button variant="outline" onClick={() => handleSendPaymentReceipt(selectedInvoice)} disabled={paymentEmailAction === `receipt-${selectedInvoice.id}`}>
+                                {paymentEmailAction === `receipt-${selectedInvoice.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Receipt className="mr-2 h-4 w-4" />}
+                                Send Receipt
+                            </Button>
+                        )}
                         <Button onClick={handlePrint}>
                             <Printer className="mr-2 h-4 w-4" /> Print Invoice
                         </Button>

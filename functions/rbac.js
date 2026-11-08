@@ -9,6 +9,7 @@ const admin = require('firebase-admin');
 const { HttpsError } = require('firebase-functions/v2/https');
 
 const AUTH_OPTIONS = {
+    cors: true,
     enforceAppCheck: process.env.APP_CHECK_ENFORCEMENT === 'true',
 };
 

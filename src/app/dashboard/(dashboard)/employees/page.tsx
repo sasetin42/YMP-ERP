@@ -54,11 +54,21 @@ import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { EmployeeView } from '@/components/employee-view';
 import { EmployeeForm } from '@/components/employee-form';
-import { Separator } from '@/components/ui/separator';
 import { format } from 'date-fns';
 import Link from 'next/link';
 import { getEmployeePermalink } from '@/lib/employeePermalink';
 import { DEFAULT_EMPLOYEE_PASSWORD } from '@/lib/data';
+
+const formatEmpNo = (value?: string) => {
+    const raw = (value || '').trim();
+    if (!raw) return '—';
+    return /^\d+$/.test(raw) ? raw.padStart(3, '0') : raw;
+};
+
+const formatEmploymentType = (value?: Employee['employmentType']) => {
+    if (value === 'Proby') return 'Probationary';
+    return value || '—';
+};
 
 export default function EmployeesPage() {
     const { hasPermission } = useAuthPermission();
@@ -115,18 +125,30 @@ export default function EmployeesPage() {
 
     const filteredEmployees = useMemo(() => {
         if (!employees) return [];
+        const query = searchTerm.trim().toLowerCase();
         return employees.filter(emp => {
-            const searchMatch = (emp.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (emp.employeeId || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (emp.empNo || '').toLowerCase().includes(searchTerm.toLowerCase());
+            const searchMatch = !query || [
+                emp.name,
+                emp.empNo,
+                emp.email,
+                emp.phone,
+                emp.designation,
+                emp.department,
+            ].some(value => (value || '').toLowerCase().includes(query));
             const statusMatch = filterStatus === 'all' || emp.status === filterStatus;
             const shiftMatch = filterShift === 'all' || emp.shift === filterShift;
             const departmentMatch = filterDepartment === 'all' || emp.departmentId === filterDepartment;
             return searchMatch && statusMatch && shiftMatch && departmentMatch;
         }).sort((a, b) => {
-            const numA = parseInt((a.employeeId || '0').replace(/[^0-9]/g, ''), 10);
-            const numB = parseInt((b.employeeId || '0').replace(/[^0-9]/g, ''), 10);
-            return numA - numB;
+            const numA = parseInt((a.empNo || '').replace(/[^0-9]/g, ''), 10);
+            const numB = parseInt((b.empNo || '').replace(/[^0-9]/g, ''), 10);
+            const hasNumA = Number.isFinite(numA);
+            const hasNumB = Number.isFinite(numB);
+
+            if (hasNumA && hasNumB) return numA - numB;
+            if (hasNumA) return -1;
+            if (hasNumB) return 1;
+            return (a.name || '').localeCompare(b.name || '');
         });
     }, [employees, searchTerm, filterStatus, filterShift, filterDepartment]);
 
@@ -137,7 +159,7 @@ export default function EmployeesPage() {
             employee.sss && employee.philhealth && employee.pagibig && employee.tin;
 
         const companyComplete =
-            employee.departmentId && employee.designationId && employee.dateOfJoining &&
+            employee.empNo?.trim() && employee.departmentId && employee.designationId && employee.dateOfJoining &&
             employee.employmentType && employee.shift !== 'Not Assigned';
 
         const salaryComplete =
@@ -419,17 +441,17 @@ export default function EmployeesPage() {
                         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                             <div>
                                 <CardTitle className="text-2xl">Employee Database</CardTitle>
-                                <CardDescription>Manage your company's employee data.</CardDescription>
+                                <CardDescription>Manage employee records with Emp. No. as the unique reference.</CardDescription>
                             </div>
                             {canManageEmployees && (
                                 <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:flex md:w-auto">
-                                    <Button asChild className='w-full rounded-full bg-primary text-white shadow-sm transition-shadow hover:bg-primary/90 hover:shadow-md md:w-auto'>
+                                    <Button asChild size="sm" className='h-8 w-full rounded-full bg-primary px-3 text-xs text-white shadow-sm transition-shadow hover:bg-primary/90 hover:shadow-md md:w-auto'>
                                         <Link href="/dashboard/alphalist">
-                                            <FileText className="mr-2 h-4 w-4" /> Alphalist Report
+                                            <FileText className="mr-1.5 h-3.5 w-3.5" /> Alphalist Report
                                         </Link>
                                     </Button>
-                                    <Button onClick={() => handleOpenDialog('add')} className='w-full rounded-full bg-success text-white shadow-sm transition-shadow hover:bg-success/90 hover:shadow-md md:w-auto'>
-                                        <PlusCircle className="mr-2 h-4 w-4" /> Add Employee
+                                    <Button onClick={() => handleOpenDialog('add')} size="sm" className='h-8 w-full rounded-full bg-success px-3 text-xs text-white shadow-sm transition-shadow hover:bg-success/90 hover:shadow-md md:w-auto'>
+                                        <PlusCircle className="mr-1.5 h-3.5 w-3.5" /> Add Employee
                                     </Button>
                                 </div>
                             )}
@@ -445,7 +467,7 @@ export default function EmployeesPage() {
                             <div className="relative w-full md:flex-grow">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
                                 <Input
-                                    placeholder="Search by name, Employee ID, or Emp. No..."
+                                    placeholder="Search by name, email, or Emp. No..."
                                     className="pl-10 text-sm rounded-full"
                                     value={searchTerm}
                                     onChange={e => setSearchTerm(e.target.value)}
@@ -482,12 +504,13 @@ export default function EmployeesPage() {
                             )}
                         </div>
                     </CardHeader>
-                    <CardContent>
-                        <Table>
+                    <CardContent className="p-3 sm:p-4">
+                        <div className="overflow-hidden rounded-xl border border-border/60 bg-card">
+                        <Table className="min-w-[1040px]">
                             <TableHeader>
                                 <TableRow>
                                     {canManageEmployees && (
-                                        <TableHead className="w-[50px] uppercase text-[14px] text-primary font-medium">
+                                        <TableHead className="w-10 pl-4 uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">
                                             <Checkbox
                                                 checked={isAllFilteredSelected ? true : (isSomeFilteredSelected ? "indeterminate" : false)}
                                                 onCheckedChange={(checked) => handleSelectAll(checked)}
@@ -495,20 +518,20 @@ export default function EmployeesPage() {
                                             />
                                         </TableHead>
                                     )}
-                                    <TableHead className="uppercase text-[14px] text-primary font-medium">Name</TableHead>
-                                    <TableHead className="uppercase text-[14px] text-primary font-medium">Position</TableHead>
-                                    <TableHead className="uppercase text-[14px] text-primary font-medium">Date Hired</TableHead>
-                                    <TableHead className="uppercase text-[14px] text-primary font-medium">Work Shift</TableHead>
-                                    <TableHead className="uppercase text-[14px] text-primary font-medium">Status</TableHead>
-                                    <TableHead className="uppercase text-[14px] text-primary font-medium">Alphalist</TableHead>
-                                    <TableHead className="text-right uppercase text-[14px] text-primary font-medium">Actions</TableHead>
+                                    <TableHead className="w-[92px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Emp. No.</TableHead>
+                                    <TableHead className="min-w-[220px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employee</TableHead>
+                                    <TableHead className="min-w-[170px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Position</TableHead>
+                                    <TableHead className="min-w-[145px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employment</TableHead>
+                                    <TableHead className="min-w-[130px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Work Shift</TableHead>
+                                    <TableHead className="min-w-[110px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Status</TableHead>
+                                    <TableHead className="w-[56px] pr-4 text-right uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {filteredEmployees.map((employee) => {
                                     const alphalistStatus = getAlphalistStatus(employee);
                                     return (
-                                        <TableRow key={employee.id} data-state={selectedEmployeeIds.includes(employee.id) && "selected"}>
+                                        <TableRow key={employee.id} data-state={selectedEmployeeIds.includes(employee.id) && "selected"} className="group">
                                             {canManageEmployees && (
                                                 <TableCell>
                                                     <Checkbox
@@ -519,42 +542,73 @@ export default function EmployeesPage() {
                                                 </TableCell>
                                             )}
                                             <TableCell>
-                                                <div className="flex items-center gap-3">
-                                                    <Avatar className="rounded-lg">
+                                                <span
+                                                    className={cn(
+                                                        "inline-flex min-w-[64px] items-center justify-center rounded-md border px-2 py-1 font-mono text-[11px] font-semibold tracking-tight",
+                                                        employee.empNo
+                                                            ? "border-primary/15 bg-primary/[0.04] text-primary"
+                                                            : "border-dashed border-border text-muted-foreground"
+                                                    )}
+                                                    title={employee.empNo ? `Emp. No. ${formatEmpNo(employee.empNo)}` : 'No Emp. No. assigned'}
+                                                >
+                                                    {formatEmpNo(employee.empNo)}
+                                                </span>
+                                            </TableCell>
+                                            <TableCell>
+                                                <div className="flex items-center gap-2.5">
+                                                    <Avatar className="h-9 w-9 rounded-xl ring-1 ring-border/60">
                                                         <AvatarImage src={employee.profilePicture} alt={employee.name || ''} data-ai-hint="person face" />
-                                                        <AvatarFallback className="rounded-lg">{(employee.name || '').split(' ').map(n => n[0]).join('')}</AvatarFallback>
+                                                        <AvatarFallback className="rounded-xl bg-primary/10 text-[10px] font-semibold text-primary">{(employee.name || '').split(' ').map(n => n[0]).join('')}</AvatarFallback>
                                                     </Avatar>
-                                                    <div>
-                                                        <Link 
+                                                    <div className="min-w-0">
+                                                        <Link
                                                             href={getEmployeePermalink(employee)}
-                                                            className="font-medium hover:underline hover:text-primary transition-colors cursor-pointer"
+                                                            className="block max-w-[220px] truncate text-[13px] font-semibold leading-5 hover:text-primary hover:underline transition-colors cursor-pointer"
                                                         >
                                                             {employee.name}
                                                         </Link>
-                                                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                            <span>{employee.employeeId}</span>
-                                                            <Separator orientation="vertical" className="h-3" />
-                                                            <span>Emp. No. {employee.empNo || 'N/A'}</span>
+                                                        <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground" title={employee.email || undefined}>
+                                                            <Mail className="h-3 w-3 shrink-0" />
+                                                            <span className="max-w-[195px] truncate">{employee.email || 'No email'}</span>
                                                         </div>
                                                     </div>
                                                 </div>
                                             </TableCell>
                                             <TableCell>
-                                                <div className="capitalize text-xs">{employee.designation}</div>
-                                                <div className="capitalize text-xs text-muted-foreground">{employee.department}</div>
+                                                <div className="max-w-[170px] truncate text-[12px] font-medium capitalize leading-5">{employee.designation || '—'}</div>
+                                                <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground">
+                                                    <Building2 className="h-3 w-3 shrink-0" />
+                                                    <span className="max-w-[150px] truncate capitalize">{employee.department || 'Unassigned'}</span>
+                                                </div>
                                             </TableCell>
                                             <TableCell>
-                                                {employee.dateOfJoining ? format(new Date(employee.dateOfJoining), 'MMM dd, yyyy') : 'N/A'}
+                                                <Badge
+                                                    variant="outline"
+                                                    className={cn(
+                                                        "h-5 rounded-md border px-1.5 text-[10px] font-medium",
+                                                        employee.employmentType === 'Regular'
+                                                            ? "border-primary/20 bg-primary/[0.04] text-primary"
+                                                            : "border-warning/30 bg-warning/[0.06] text-warning"
+                                                    )}
+                                                >
+                                                    {formatEmploymentType(employee.employmentType)}
+                                                </Badge>
+                                                <div className="mt-1 flex items-center gap-1 text-[10.5px] leading-4 text-muted-foreground">
+                                                    <Calendar className="h-3 w-3 shrink-0" />
+                                                    <span className="truncate">{employee.dateOfJoining ? `Hired ${format(new Date(employee.dateOfJoining), 'MMM d, yyyy')}` : 'No hire date'}</span>
+                                                </div>
                                             </TableCell>
                                             <TableCell>
                                                 <Select value={employee.shift} onValueChange={(newShift) => handleShiftChange(employee.id, newShift)}>
                                                     <SelectTrigger
                                                         className={cn(
-                                                            "h-9 font-medium text-xs w-auto rounded-full shadow-sm text-white",
+                                                            "h-6 min-w-[100px] gap-1 rounded-full border px-2.5 text-[10px] font-medium shadow-none focus:ring-1 focus:ring-ring [&_svg]:opacity-70",
+                                                            employee.shift === 'Day Shift'
+                                                                ? "border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 [&_svg]:text-blue-700"
+                                                                : employee.shift === 'Night Shift'
+                                                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 [&_svg]:text-emerald-700"
+                                                                : "border-border/60 bg-muted/50 text-foreground hover:bg-muted"
                                                         )}
-                                                        style={{
-                                                            backgroundColor: employee.shift === 'Day Shift' ? 'hsl(var(--primary))' : employee.shift === 'Night Shift' ? 'hsl(var(--accent))' : undefined
-                                                        }}
                                                     >
                                                         <SelectValue />
                                                     </SelectTrigger>
@@ -564,19 +618,21 @@ export default function EmployeesPage() {
                                                 </Select>
                                             </TableCell>
                                             <TableCell>
-                                                <Badge variant={employee.status === 'Active' ? 'secondary' : 'outline'} className={cn('font-normal rounded-full', employee.status === 'Active' ? 'bg-green-100 text-green-800' : employee.status === 'On Leave' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-700')}>
-                                                    {employee.status}
-                                                </Badge>
+                                                <div className="flex flex-col items-start gap-1">
+                                                    <Badge variant="outline" className={cn('gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium', employee.status === 'Active' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : employee.status === 'On Leave' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-red-200 bg-red-50 text-red-700')}>
+                                                        <span className={cn('h-1.5 w-1.5 rounded-full', employee.status === 'Active' ? 'bg-emerald-500' : employee.status === 'On Leave' ? 'bg-amber-500' : 'bg-red-500')} />
+                                                        {employee.status}
+                                                    </Badge>
+                                                    <Badge variant="outline" className={cn('gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium', alphalistStatus === 'Completed' ? 'border-green-200 bg-green-50 text-green-700' : 'border-amber-200 bg-amber-50 text-amber-700')} title={`Alphalist: ${alphalistStatus}`}>
+                                                        <span className={cn('h-1 w-1 rounded-full', alphalistStatus === 'Completed' ? 'bg-green-500' : 'bg-amber-500')} />
+                                                        Alphalist: {alphalistStatus}
+                                                    </Badge>
+                                                </div>
                                             </TableCell>
-                                            <TableCell>
-                                                <Badge variant="outline" className={cn('rounded-full', alphalistStatus === 'Completed' ? 'text-green-700 border-green-300' : 'text-warning border-warning/30')}>
-                                                    {alphalistStatus}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="text-right">
+                                            <TableCell className="pr-4 text-right">
                                                 <DropdownMenu>
                                                     <DropdownMenuTrigger asChild>
-                                                        <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
+                                                        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground opacity-70 group-hover:opacity-100"><MoreHorizontal className="h-4 w-4" /></Button>
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end">
                                                         <DropdownMenuItem asChild>
@@ -605,13 +661,20 @@ export default function EmployeesPage() {
                                 })}
                                 {filteredEmployees.length === 0 && (
                                     <TableRow>
-                                        <TableCell colSpan={8} className="h-24 text-center">
+                                        <TableCell colSpan={canManageEmployees ? 8 : 7} className="h-24 text-center text-[12px] text-muted-foreground">
                                             No employees found.
                                         </TableCell>
                                     </TableRow>
                                 )}
                             </TableBody>
                         </Table>
+                        <div className="flex flex-col gap-1 border-t border-border/60 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <p className="text-[11px] text-muted-foreground">
+                                Showing <span className="font-semibold text-foreground">{filteredEmployees.length}</span> of {employees?.length || 0} employees
+                            </p>
+                            <p className="text-[10px] text-muted-foreground">Emp. No. is the primary employee reference.</p>
+                        </div>
+                        </div>
                     </CardContent>
                 </Card>
             </div>

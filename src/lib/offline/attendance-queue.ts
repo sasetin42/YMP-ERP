@@ -178,8 +178,11 @@ function appendAttendanceSyncLog(scans: QueuedAttendanceScan[]) {
  * Overlay queued scans onto the Firestore attendance map so the scanner
  * screen shows offline check-ins exactly like synced ones.
  */
-export function applyQueuedScans(base: Record<string, any>): Record<string, any> {
-  const scans = getQueuedScans();
+export function applyQueuedScans(
+  base: Record<string, any>,
+  queuedScans: QueuedAttendanceScan[] = getQueuedScans()
+): Record<string, any> {
+  const scans = queuedScans;
   if (!scans.length) return base;
 
   const merged: Record<string, any> = { ...base };

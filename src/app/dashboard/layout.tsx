@@ -103,10 +103,14 @@ import {
   CheckCircle,
   TrendingUp,
   Upload,
+  CheckCheck,
+  Trash2,
+  Clock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { useCollection, updateDocument } from '@/lib/firestore';
 import { auth } from '@/lib/firebase/config';
@@ -119,7 +123,6 @@ import { LoadingScreen } from '@/components/loading-screen';
 import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import { PWARegister } from '@/components/pwa-register';
 import { InstallPrompt } from '@/components/install-prompt';
-import { LiveStatusIndicator } from '@/components/live-status-indicator';
 import { OfflineSyncIndicator } from '@/components/offline-sync-indicator';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
@@ -277,7 +280,8 @@ function SidebarAutoClose() {
 
 function DashboardLayoutContent({ children }: { children: ReactNode }) {
   const { user, loading: authLoading, handleSignOut } = useAuthSession();
-  const { notifications, markAsRead, addNotification } = useNotification();
+  const { notifications, unreadCount, addNotification, markAsRead, markAllAsRead, clearAll, deleteNotification } = useNotification();
+  const [isSyncing, setIsSyncing] = useState(false);
   const { data: currentUserData, loading: loadingUsersCollection } = useCurrentUserDoc<any>();
   const { data: roles } = useCollection<any>('roles');
   const { data: settingsData } = useCollection<any>('settings');
@@ -406,7 +410,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     }
   }, [pathname, currentUserData, roles, router]);
 
-  const unreadCount = useMemo(() => notifications.filter(n => !n.read).length, [notifications]);
+  // unreadCount managed live in NotificationContext
 
   const profileDisplayName = currentUserData?.name || user?.displayName || 'User';
   const profileEmail = currentUserData?.email || user?.email || '';
@@ -626,30 +630,38 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     return 'Workspace';
   }, [pathname, visibleCoreOperationItems, visibleSalesProcurementItems, visibleOperationsItems, visibleAdministrationsItems, visibleSettingsItems]);
 
-  const handleSync = () => {
-    const { id, update } = toast({
-      title: <div className="flex items-center gap-2"><Loader2 className="h-5 w-5 animate-spin" /><span>Optimizing System...</span></div>,
-      description: "Clearing local cache and synchronizing data.",
+  const handleSync = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    toast({
+      title: (
+        <div className="flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span>Realtime System Sync...</span>
+        </div>
+      ),
+      description: "Refreshing realtime cache and synchronizing data.",
     });
 
-    Object.keys(localStorage).forEach(key => {
-      if (key.startsWith('firebase:') || ['inventory', 'clients', 'salesOrders', 'purchaseOrders', 'purchaseRequests', 'goodsReceipts'].includes(key)) {
-        localStorage.removeItem(key);
-      }
-    });
-
-    setTimeout(() => {
-      update({
-        id,
-        title: <div className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-green-600" /><span>Optimization Complete</span></div>,
-        description: "System cache cleared. Data will be re-fetched from the server."
+    try {
+      Object.keys(localStorage).forEach(key => {
+        if (['inventory', 'clients', 'salesOrders', 'purchaseOrders', 'purchaseRequests', 'goodsReceipts'].includes(key)) {
+          localStorage.removeItem(key);
+        }
       });
-
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000);
-
-    }, 2500);
+      await new Promise(r => setTimeout(r, 600));
+      toast({
+        title: (
+          <div className="flex items-center gap-2">
+            <CheckCircle className="h-4 w-4 text-emerald-500" />
+            <span>System Synchronized</span>
+          </div>
+        ),
+        description: "Realtime data and cache are now fully up to date.",
+      });
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const renderMenuItems = useCallback((items: any[]) => {
@@ -851,25 +863,39 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
           </div>
 
           {currentTime && (
-            <div className="mr-1 hidden items-center gap-2 rounded-lg border border-border/60 bg-card/70 px-3 py-1.5 text-[12px] text-muted-foreground shadow-xs lg:flex">
-              <CalendarClock className="h-3.5 w-3.5 text-primary/70" />
-              <span className="font-medium text-foreground/80">
-                {currentTime.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
-              </span>
-              <Separator orientation="vertical" className="h-3.5" />
-              <span className="tabular-nums">{currentTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+            <div className="mr-1 hidden items-center rounded-lg border border-border/70 bg-gradient-to-r from-card/90 via-card/75 to-card/90 p-1 shadow-2xs backdrop-blur-md lg:flex">
+              <div className="flex items-center gap-1.5 px-2.5 py-0.5 text-[11.5px] font-semibold text-foreground/90">
+                <Calendar className="h-3.5 w-3.5 text-primary" />
+                <span>
+                  {currentTime.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+                </span>
+              </div>
+              <div className="h-3.5 w-px bg-border/70" />
+              <div className="flex items-center gap-1.5 px-2.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                <span className="font-mono tabular-nums text-foreground/85">
+                  {currentTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </div>
             </div>
           )}
 
           <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1.5 md:gap-2">
             <ThemeToggle />
-            <div className="hidden sm:block">
-              <LiveStatusIndicator />
-            </div>
             <OfflineSyncIndicator />
-            <Button variant="outline" size="sm" onClick={handleSync} className="hidden h-9 gap-1.5 px-2.5 sm:inline-flex sm:px-3">
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span className="hidden text-[12px] sm:inline">Optimize</span>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={handleSync}
+              disabled={isSyncing}
+              title="Realtime Sync & Cache Optimization"
+              className="h-9 w-9 rounded-lg border-border/70 hover:border-primary/40 hover:bg-card"
+            >
+              <RefreshCw className={cn("h-4 w-4 text-foreground/80 transition-transform", isSyncing && "animate-spin text-primary")} />
+              <span className="sr-only">Realtime Sync</span>
             </Button>
             <Popover>
               <PopoverTrigger asChild>
@@ -877,50 +903,134 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                   <Bell className="h-[18px] w-[18px]" />
                   {unreadCount > 0 && (
                     <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground ring-2 ring-background">
-                      {unreadCount}
+                      {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
                   <span className="sr-only">Open notifications</span>
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-[min(340px,calc(100vw-1rem))] overflow-hidden p-0">
-                <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
-                  <h3 className="text-[13px] font-semibold tracking-tight">Notifications</h3>
-                  <span className="rounded-md bg-primary/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-primary">{unreadCount} new</span>
-                </div>
-                <div className="max-h-80 divide-y divide-border/60 overflow-y-auto">
-                  {notifications.length > 0 ? (
-                    notifications.map((notification) => (
-                      <div
-                        key={notification.id}
-                        className={cn(
-                          "flex items-start gap-3 p-4 hover:bg-muted/50 cursor-pointer",
-                          !notification.read && "bg-primary/[0.045]"
-                        )}
-                        onClick={() => markAsRead(notification.id)}
+              <PopoverContent align="end" className="w-[min(390px,calc(100vw-1rem))] overflow-hidden p-0 shadow-lg">
+                <div className="flex items-center justify-between border-b border-border/70 bg-card px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[13px] font-semibold tracking-tight text-foreground">Notifications</h3>
+                    <Badge variant={unreadCount > 0 ? "default" : "secondary"} className="h-5 px-1.5 text-[10px] font-medium">
+                      {unreadCount > 0 ? `${unreadCount} new` : 'Live'}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {unreadCount > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => { e.stopPropagation(); markAllAsRead(); }}
+                        title="Mark all as read"
+                        className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                       >
-                        <Avatar className="h-8 w-8">
-                          <AvatarImage src={notification.profilePicture} data-ai-hint="person face" />
-                          <AvatarFallback>{notification.avatar}</AvatarFallback>
-                        </Avatar>
-                        <div className="flex-1 text-sm">
-                          <p>
-                            <span className="font-semibold">{notification.user}</span> {notification.action}
-                          </p>
-                          <p className="text-xs text-muted-foreground">{notification.time}</p>
+                        <CheckCheck className="mr-1 h-3.5 w-3.5 text-primary" />
+                        Mark read
+                      </Button>
+                    )}
+                    {notifications.length > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => { e.stopPropagation(); clearAll(); }}
+                        title="Clear all notifications"
+                        className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="mr-1 h-3.5 w-3.5 text-destructive" />
+                        Clear all
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="max-h-[380px] divide-y divide-border/50 overflow-y-auto">
+                  {notifications.length > 0 ? (
+                    notifications.map((notification) => {
+                      const categoryColors: Record<string, string> = {
+                        leave: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300',
+                        auth: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300',
+                        payroll: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300',
+                        hr: 'border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-purple-300',
+                        system: 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300',
+                        general: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300',
+                      };
+                      const catBadge = categoryColors[notification.category || 'general'] || categoryColors.general;
+
+                      return (
+                        <div
+                          key={notification.id}
+                          className={cn(
+                            "group relative flex items-start gap-3 p-3.5 transition-colors hover:bg-muted/60 cursor-pointer",
+                            !notification.read && "bg-primary/[0.035]"
+                          )}
+                          onClick={() => markAsRead(notification.id)}
+                        >
+                          <Avatar className="h-9 w-9 shrink-0 ring-1 ring-border/60">
+                            {notification.profilePicture ? (
+                              <AvatarImage src={notification.profilePicture} alt={notification.user} />
+                            ) : null}
+                            <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
+                              {notification.avatar || (notification.user ? notification.user.slice(0, 2).toUpperCase() : 'NT')}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 mb-0.5">
+                              <span className="truncate text-[12.5px] font-semibold text-foreground">
+                                {notification.user}
+                              </span>
+                              {notification.category && (
+                                <span className={cn("inline-flex items-center rounded-sm px-1.5 py-0 text-[9.5px] font-medium border uppercase tracking-wider", catBadge)}>
+                                  {notification.category}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[12px] leading-snug text-muted-foreground line-clamp-2">
+                              {notification.action}
+                            </p>
+                            <div className="mt-1 flex items-center gap-2 text-[10.5px] text-muted-foreground/75">
+                              <span title={notification.fullDate}>{notification.time}</span>
+                              {!notification.read && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-primary">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                                  Unread
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteNotification(notification.id);
+                            }}
+                            title="Delete notification"
+                            className="h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 text-muted-foreground/70 hover:text-destructive hover:bg-destructive/10 transition-opacity"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span className="sr-only">Delete</span>
+                          </Button>
                         </div>
-                        {!notification.read && <div className="h-2 w-2 rounded-full bg-primary mt-1.5 self-center"></div>}
-                      </div>
-                    ))
+                      );
+                    })
                   ) : (
-                    <p className="p-4 text-sm text-center text-muted-foreground">
-                      No new notifications.
-                    </p>
+                    <div className="flex flex-col items-center justify-center p-8 text-center">
+                      <div className="grid h-11 w-11 place-items-center rounded-full bg-primary/10 text-primary mb-2.5">
+                        <Bell className="h-5 w-5 text-primary" />
+                      </div>
+                      <p className="text-[13px] font-semibold text-foreground">All caught up!</p>
+                      <p className="text-[11.5px] text-muted-foreground mt-0.5 max-w-[200px]">
+                        No active notifications. Live events will appear here in real time.
+                      </p>
+                    </div>
                   )}
                 </div>
-                <div className="border-t border-border/70 bg-muted/30 p-1.5">
-                  <Button variant="ghost" size="sm" className="w-full text-[12px] text-primary hover:text-primary" asChild>
-                    <Link href="/dashboard/notifications">View all notifications</Link>
+
+                <div className="border-t border-border/70 bg-muted/20 p-2 text-center">
+                  <Button variant="ghost" size="sm" className="w-full h-8 text-[12px] font-medium text-primary hover:text-primary hover:bg-primary/5" asChild>
+                    <Link href="/dashboard/notifications">View all notification history</Link>
                   </Button>
                 </div>
               </PopoverContent>

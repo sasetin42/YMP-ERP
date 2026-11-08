@@ -1,7 +1,7 @@
 'use client';
 
 import { Card, CardContent } from '@/components/ui/card';
-import { LucideIcon, TrendingUp, TrendingDown, Minus, ArrowUpRight } from 'lucide-react';
+import { LucideIcon, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useEffect, useState, useRef } from 'react';
 import type { ReactNode } from 'react';
@@ -84,30 +84,30 @@ export function StatCard({ title, value, icon: Icon, description, color = "text-
 
     return (
         <Card className={cn(
-            "group relative flex h-full flex-col overflow-hidden border-border/70 shadow-card transition-all duration-300",
-            "hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-elevated",
+            "group relative flex flex-col overflow-hidden border-border/70 shadow-xs transition-all duration-300",
+            "hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-md",
             className
         )}>
-            <div className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-primary/[0.05] blur-2xl transition-opacity duration-500 group-hover:opacity-100 sm:opacity-0" />
-            <CardContent className="relative flex flex-1 flex-col justify-between p-4.5 sm:p-5">
-                {/* Zone 1: Title & Icon (Uniform Row Height & Equal Padding) */}
-                <div className="flex items-start justify-between gap-3">
-                    <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+            <div className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-primary/[0.04] blur-2xl transition-opacity duration-500 group-hover:opacity-100 sm:opacity-0" />
+            <CardContent className="relative flex flex-1 flex-col justify-between p-3.5 sm:p-4">
+                {/* Header: Title & Icon */}
+                <div className="flex items-center justify-between gap-2.5">
+                    <p className="truncate text-[11px] font-medium tracking-wide uppercase text-muted-foreground">
                         {title}
                     </p>
-                    <div className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-300 group-hover:scale-105", iconTone)}>
-                        <Icon className="h-[18px] w-[18px]" />
+                    <div className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg ring-1 ring-inset transition-transform duration-200 group-hover:scale-105", iconTone)}>
+                        <Icon className="h-4 w-4" />
                     </div>
                 </div>
 
-                {/* Zone 2: Value & Trend Badge (Normalized vertical height & baseline) */}
-                <div className="my-auto space-y-2 py-1">
-                    <p className={cn("text-[26px] font-semibold leading-none tabular-nums tracking-tight text-foreground transition-all", isAnimating && "animate-pulse-value")}>
+                {/* Body: Value */}
+                <div className="pt-2">
+                    <p className={cn("text-2xl font-bold leading-none tabular-nums tracking-tight text-foreground transition-all", isAnimating && "animate-pulse-value")}>
                         {value}
                     </p>
 
-                    <div className="flex min-h-[22px] items-center">
-                        {trend ? (
+                    {trend && (
+                        <div className="mt-2 flex items-center">
                             <span className={cn(
                                 "inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset",
                                 trendTone
@@ -116,19 +116,18 @@ export function StatCard({ title, value, icon: Icon, description, color = "text-
                                 <span>{Math.abs(trend.value)}%</span>
                                 <span className="font-medium opacity-80">{trend.label}</span>
                             </span>
-                        ) : (
-                            <span className="h-5 block" aria-hidden="true" />
-                        )}
-                    </div>
+                        </div>
+                    )}
                 </div>
 
-                {/* Zone 3: Footer & Baseline Description (Guaranteed equal alignment) */}
-                <div className="mt-auto flex min-h-[32px] items-end justify-between gap-2 pt-2.5 border-t border-border/40">
-                    <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                        {description || "\u00A0"}
-                    </p>
-                    <ArrowUpRight className="mb-0.5 h-4 w-4 shrink-0 text-muted-foreground/0 transition-all duration-300 group-hover:text-primary group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-                </div>
+                {/* Footer: Description if provided */}
+                {description && (
+                    <div className="mt-2 pt-2 border-t border-border/40">
+                        <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                            {description}
+                        </p>
+                    </div>
+                )}
             </CardContent>
         </Card>
     );

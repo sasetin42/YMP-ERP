@@ -48,8 +48,8 @@ const DialogContent = React.forwardRef<
     >
       <DialogPrimitive.Description className="sr-only" />
       {children}
-      <DialogPrimitive.Close className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none sm:right-4 sm:top-4">
-        <X className="h-4 w-4" />
+      <DialogPrimitive.Close className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg bg-red-600 text-white shadow-sm transition-all hover:bg-red-700 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:pointer-events-none sm:right-4 sm:top-4 z-50">
+        <X className="h-4 w-4 stroke-[2.5]" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>

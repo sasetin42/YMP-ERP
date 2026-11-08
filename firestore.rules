@@ -41,7 +41,11 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------- identity
     match /users/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      // Keep self-profile reads independent of role lookups. A missing or
+      // malformed role document must never stop a signed-in user from loading
+      // the profile that the dashboard needs. Admin user lists still use the
+      // role-checked `list` rule below.
+      allow get: if signedIn() && request.auth.uid == uid;
       allow list: if isAdmin();
       allow create, delete: if isAdmin();
       allow update: if isAdmin() || (
@@ -65,12 +69,6 @@ service cloud.firestore {
     match /systemSettings/{docId} {
       allow read: if signedIn();
       allow write: if isAdmin();
-    }
-
-    // SMTP credentials are written only by the saveEmailSettings callable using
-    // the Admin SDK. Browser clients must never be able to read this document.
-    match /systemSecrets/{docId} {
-      allow read, write: if false;
     }
 
     // ------------------------------------------------------------------ people
@@ -126,7 +124,6 @@ service cloud.firestore {
     }
 
     function readable(name) {
-      if (name == 'systemSecrets') return false;
       return isSuperAdmin() || name in [
         'accounts', 'accountTypes', 'journalEntries', 'invoices', 'salesOrders', 'customers',
         'clients', 'purchaseOrders', 'purchaseRequests', 'goodsReceipts', 'suppliers',
@@ -142,7 +139,6 @@ service cloud.firestore {
     }
 
     function writable(name) {
-      if (name == 'systemSecrets') return false;
       return isAdmin()
         || (name in ['accounts', 'accountTypes', 'journalEntries', 'invoices', 'checkVouchers', 'officialReceipts', 'accountingSettings'] && can('accounting:write'))
         || (name in ['salesOrders', 'customers', 'clients'] && (can('sales:orders:write') || can('sales:customers:write')))

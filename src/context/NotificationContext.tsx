@@ -1,15 +1,13 @@
-
 'use client';
 
-import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
-import { useCollection, addDocument, updateDocument, setDocument, deleteDocument } from '@/lib/firestore';
+import { createContext, useContext, useCallback, useMemo, ReactNode } from 'react';
+import { useCollection, updateDocument, deleteDocument } from '@/lib/firestore';
 import { useAuthSession } from '@/hooks/useAuthSession';
-import { format, getDate, lastDayOfMonth, isToday, parseISO, formatDistanceToNowStrict } from 'date-fns';
+import { format, formatDistanceToNowStrict } from 'date-fns';
 import { toJSDate } from '@/lib/utils';
 import { getDb } from '@/lib/firebase/config';
-import { collection, query, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
+import { serverTimestamp, writeBatch, doc } from 'firebase/firestore';
 import { addDocument as addDocumentServer } from '@/lib/firestore-server';
-
 
 export interface Notification {
   id: string;
@@ -17,17 +15,22 @@ export interface Notification {
   action: string;
   avatar: string;
   profilePicture?: string;
+  category?: 'hr' | 'leave' | 'auth' | 'system' | 'payroll' | 'general' | string;
   createdAt: any; 
   read: boolean;
   userId: string; // 'all' or a specific user ID
   time?: string;
+  fullDate?: string;
 }
 
 interface NotificationContextType {
   notifications: Notification[];
-  addNotification: (notification: Omit<Notification, 'id' | 'createdAt' | 'read'>) => void;
-  markAsRead: (id: string) => void;
-  clearAll: () => void;
+  unreadCount: number;
+  addNotification: (notification: Omit<Notification, 'id' | 'createdAt' | 'read'>) => Promise<void>;
+  markAsRead: (id: string) => Promise<void>;
+  markAllAsRead: () => Promise<void>;
+  clearAll: () => Promise<void>;
+  deleteNotification: (id: string) => Promise<void>;
 }
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
@@ -42,7 +45,8 @@ export function useNotification() {
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const { user } = useAuthSession();
-  const { data: notifications } = useCollection<Notification>('notifications');
+  // Live real-time Firestore listener on the notifications collection
+  const { data: rawNotifications } = useCollection<Notification>('notifications');
 
   const addNotification = useCallback(async (notification: Omit<Notification, 'id' | 'createdAt' | 'read'>) => {
     const newNotification = {
@@ -53,82 +57,52 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     await addDocumentServer('notifications', newNotification);
   }, []);
 
-  const generateSystemNotifications = useCallback(async () => {
-    const today = new Date();
-    const dayOfMonth = getDate(today);
-    const endOfMonth = getDate(lastDayOfMonth(today));
-    const db = getDb();
-    const todayStr = format(today, 'yyyy-MM-dd');
-
-    // One read for the whole daily check instead of one query per reminder.
-    const recentSnapshot = await getDocs(
-      query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(50))
-    );
-    const sentToday = new Set(
-      recentSnapshot.docs
-        .map(doc => doc.data())
-        .filter(notif => {
-          const date = toJSDate(notif.createdAt);
-          return !!date && format(date, 'yyyy-MM-dd') === todayStr;
-        })
-        .map(notif => notif.action)
-    );
-
-    const reminders = new Set<string>();
-
-    // Payroll Reminder
-    if (dayOfMonth >= 13 && dayOfMonth <= 15) {
-      reminders.add('Payroll for the 1st cutoff is due on the 15th.');
-    } else if (dayOfMonth >= endOfMonth - 2 && dayOfMonth <= endOfMonth) {
-      reminders.add(`Payroll for the 2nd cutoff is due on the ${endOfMonth}th.`);
-    }
-
-    // Birthdays are checked from a one-off read, not a live employees listener.
-    // The daily flag keeps this off the critical path after the first run.
-    const employeesSnapshot = await getDocs(collection(db, 'employees'));
-    employeesSnapshot.forEach(doc => {
-        const emp = doc.data();
-        if (!emp.dob) return;
-        const [, month, day] = emp.dob.split('-').map(Number);
-        if (month === today.getMonth() + 1 && day === today.getDate()) {
-            reminders.add(`Wishing ${emp.name} a wonderful day!`);
-        }
-    });
-
-    for (const action of reminders) {
-      if (!sentToday.has(action)) {
-        await addNotification({ user: "System Alert", action, avatar: "SA", userId: 'all' });
-      }
-    }
-
-  }, [addNotification]);
-
-  useEffect(() => {
-    // Never read Firestore before auth resolves: an unauthenticated getDocs is
-    // rejected by the rules and surfaced as a permission error.
-    if (!user) return;
-
-    // Run system notification check once a day
-    const lastCheck = localStorage.getItem('lastNotificationCheck');
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-    if (lastCheck !== todayStr) {
-      generateSystemNotifications();
-      localStorage.setItem('lastNotificationCheck', todayStr);
-    }
-  }, [generateSystemNotifications, user]);
-
   const markAsRead = useCallback(async (id: string) => {
+    if (!id) return;
     await updateDocument('notifications', id, { read: true });
   }, []);
 
-  const clearAll = useCallback(async () => {
-    for (const notif of notifications) {
-      await deleteDocument('notifications', notif.id);
+  const markAllAsRead = useCallback(async () => {
+    const unread = (rawNotifications || []).filter(n => !n.read && n.id);
+    if (unread.length === 0) return;
+
+    try {
+      const db = getDb();
+      const batch = writeBatch(db);
+      for (const item of unread) {
+        batch.update(doc(db, 'notifications', item.id), { read: true });
+      }
+      await batch.commit();
+    } catch {
+      await Promise.allSettled(unread.map(n => updateDocument('notifications', n.id, { read: true })));
     }
-  }, [notifications]);
-  
+  }, [rawNotifications]);
+
+  const clearAll = useCallback(async () => {
+    const current = (rawNotifications || []).filter(n => Boolean(n.id));
+    if (current.length === 0) return;
+
+    try {
+      const db = getDb();
+      const batch = writeBatch(db);
+      for (const item of current) {
+        batch.delete(doc(db, 'notifications', item.id));
+      }
+      await batch.commit();
+    } catch {
+      await Promise.allSettled(current.map(n => deleteDocument('notifications', n.id)));
+    }
+  }, [rawNotifications]);
+
+  const deleteNotification = useCallback(async (id: string) => {
+    if (!id) return;
+    await deleteDocument('notifications', id);
+  }, []);
+
   const formattedNotifications = useMemo(() => {
-    return (notifications || [])
+    return (rawNotifications || [])
+      // Filter out notifications intended for other specific users
+      .filter(n => !n.userId || n.userId === 'all' || (user && n.userId === user.uid))
       .sort((a, b) => {
         const dateA = toJSDate(a.createdAt);
         const dateB = toJSDate(b.createdAt);
@@ -138,19 +112,46 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       })
       .map(n => {
         const date = toJSDate(n.createdAt);
+        const timeAgo = date
+          ? formatDistanceToNowStrict(date, { addSuffix: true })
+          : 'just now';
+        const formattedFull = date
+          ? format(date, 'MMM d, yyyy · h:mm a')
+          : format(new Date(), 'MMM d, yyyy · h:mm a');
+
+        // Infer category if not explicitly provided
+        let category: Notification['category'] = n.category;
+        if (!category) {
+          const act = (n.action || '').toLowerCase();
+          if (act.includes('leave') || act.includes('vacation') || act.includes('sick')) category = 'leave';
+          else if (act.includes('logged') || act.includes('password') || act.includes('login') || act.includes('auth')) category = 'auth';
+          else if (act.includes('payroll') || act.includes('salary') || act.includes('payslip')) category = 'payroll';
+          else if (act.includes('attendance') || act.includes('check-in') || act.includes('kiosk')) category = 'hr';
+          else if (act.includes('alert') || act.includes('system') || act.includes('security')) category = 'system';
+          else category = 'general';
+        }
+
         return {
           ...n,
-          time: date ? formatDistanceToNowStrict(date, { addSuffix: true }) : 'just now'
+          category,
+          time: timeAgo,
+          fullDate: formattedFull,
         };
       });
-  }, [notifications]);
+  }, [rawNotifications, user]);
 
+  const unreadCount = useMemo(() => {
+    return formattedNotifications.filter(n => !n.read).length;
+  }, [formattedNotifications]);
 
   const value = {
     notifications: formattedNotifications,
+    unreadCount,
     addNotification,
     markAsRead,
+    markAllAsRead,
     clearAll,
+    deleteNotification,
   };
 
   return (

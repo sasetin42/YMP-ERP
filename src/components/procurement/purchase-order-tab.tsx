@@ -211,6 +211,8 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
         const orderToSave = {
             ...dataToSave,
             totalAmount: grandTotal,
+            grandTotal,
+            discountAmount,
             vatableSales,
             vatExemptSales,
             zeroRatedSales,

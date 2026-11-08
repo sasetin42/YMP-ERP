@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev.mjs",
     "emulators": "node scripts/emulators.mjs",
     "emulators:seed": "node functions/seed-emulator.js",
     "dev:emulator": "node scripts/dev-emulator.mjs",

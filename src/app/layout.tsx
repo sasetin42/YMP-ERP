@@ -62,20 +62,33 @@ export default function RootLayout({
         `}} />
         <script dangerouslySetInnerHTML={{ __html: `
           (function() {
-            var originalWarn = console.warn;
-            console.warn = function() {
-              var args = Array.prototype.slice.call(arguments);
-              var msg = args.join(' ');
-              if (msg.indexOf('ObjectMultiplex') >= 0 || msg.indexOf('MaxListenersExceededWarning') >= 0 || msg.indexOf('contentscript.js') >= 0) {
-                return;
-              }
-              originalWarn.apply(console, arguments);
-            };
             window.addEventListener('unhandledrejection', function(e) {
               var m = e.reason ? (e.reason.message || String(e.reason)) : '';
               if (m.indexOf('message channel closed') >= 0) { e.preventDefault(); e.stopPropagation(); }
             });
-            if (typeof navigator === 'undefined' || !navigator.serviceWorker || typeof caches === 'undefined') return;
+
+            if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+
+            var isDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+            if (isDev) {
+              // Completely disable and unregister service workers on localhost.
+              // Prevents stale cache, chunk interception, and 404 deadlocks during development.
+              if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.getRegistrations().then(function(regs) {
+                  regs.forEach(function(r) { r.unregister(); });
+                });
+              }
+              if ('caches' in window) {
+                caches.keys().then(function(keys) {
+                  keys.forEach(function(k) { caches.delete(k); });
+                });
+              }
+              return;
+            }
+
+            // Production only: PWA Service Worker registration and error recovery
+            if (!navigator.serviceWorker || typeof caches === 'undefined') return;
             var n = parseInt(sessionStorage.getItem('__sw_n') || '0', 10);
             if (n >= 2) return;
             var working = false;
@@ -118,4 +131,3 @@ export default function RootLayout({
     </html>
   );
 }
-

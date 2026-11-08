@@ -14,7 +14,8 @@ import { KioskScreensaver } from '@/components/kiosk-screensaver';
 import { audioFeedback } from '@/lib/audio-feedback';
 import { errorEmitter } from '@/lib/firebase/error-emitter';
 import { FirestorePermissionError } from '@/lib/firebase/errors';
-import { getDb } from '@/lib/firebase/config';
+import { auth, getDb } from '@/lib/firebase/config';
+import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 import { doc, onSnapshot, where, documentId } from 'firebase/firestore';
 import { validateShiftTime } from '@/lib/attendance-logic';
 import { getLogicalDate } from '@/lib/time-utils';
@@ -133,11 +134,16 @@ export default function QrAttendancePage() {
 
     const { online: isOnline } = useNetworkStatus();
     const [queuedCount, setQueuedCount] = React.useState(0);
+    const [queuedScans, setQueuedScans] = React.useState<ReturnType<typeof getQueuedScans>>([]);
     const flushingRef = React.useRef(false);
 
     React.useEffect(() => {
-        setQueuedCount(getQueuedCount());
-        return subscribeAttendanceQueue(() => setQueuedCount(getQueuedCount()));
+        const refreshQueue = () => {
+            setQueuedCount(getQueuedCount());
+            setQueuedScans(getQueuedScans());
+        };
+        refreshQueue();
+        return subscribeAttendanceQueue(refreshQueue);
     }, []);
 
     const employees = React.useMemo(() => {
@@ -150,8 +156,8 @@ export default function QrAttendancePage() {
             return acc;
         }, {});
         // Overlay scans captured while offline so they are visible before syncing
-        return applyQueuedScans(base as Record<string, any>) as Record<string, DailyAttendanceDoc>;
-    }, [dailyAttendance, queuedCount]);
+        return applyQueuedScans(base as Record<string, any>, queuedScans) as Record<string, DailyAttendanceDoc>;
+    }, [dailyAttendance, queuedScans]);
 
     // Combine real-time feed with persisted local history and Firestore data
     const memoizedLiveFeed = React.useMemo(() => {
@@ -238,9 +244,6 @@ export default function QrAttendancePage() {
     const [passwordError, setPasswordError] = React.useState('');
     const [showPassword, setShowPassword] = React.useState(false);
     const [lastScanResult, setLastScanResult] = React.useState<ScanData | null>(null);
-
-    // Admin password - secured via environment variable with a local fallback
-    const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'Sasetin4242#';
 
     // --- PREMIUM SENSORY FEEDBACK (Integrated Utility) ---
     const playAudio = React.useCallback((type: 'success' | 'error' | 'warning' | 'startup') => {
@@ -1013,18 +1016,26 @@ export default function QrAttendancePage() {
         }
     }, []);
 
-    // Validate password and exit
-    const validatePassword = React.useCallback(() => {
-        if (password === ADMIN_PASSWORD) {
+    // Re-authenticate the signed-in operator instead of checking a public
+    // NEXT_PUBLIC password (which was embedded in the browser bundle).
+    const validatePassword = React.useCallback(async () => {
+        const firebaseUser = auth.currentUser;
+        if (!firebaseUser?.email) {
+            setPasswordError('Your session expired. Sign in again before leaving kiosk mode.');
+            return;
+        }
+        try {
+            const credential = EmailAuthProvider.credential(firebaseUser.email, password);
+            await reauthenticateWithCredential(firebaseUser, credential);
             exitFullScreen();
             setShowPasswordDialog(false);
             setPassword('');
             setPasswordError('');
             toast({ title: 'Success', description: 'Exited full-screen mode.' });
-        } else {
+        } catch {
             setPasswordError('Incorrect password. Please try again.');
         }
-    }, [password, ADMIN_PASSWORD, exitFullScreen, toast]);
+    }, [password, exitFullScreen, toast]);
 
     // Handle exit request (show password dialog)
     const handleExitRequest = React.useCallback(() => {
@@ -1785,12 +1796,12 @@ export default function QrAttendancePage() {
                             Kiosk Protection
                         </DialogTitle>
                         <DialogDescription className="font-medium text-muted-foreground">
-                            Enter administrator password to unlock the terminal.
+                            Enter the signed-in operator account password to unlock the terminal.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="grid gap-2">
-                            <Label htmlFor="password" className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Security Code</Label>
+                            <Label htmlFor="password" className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Account Password</Label>
                             <div className="relative">
                                 <Input
                                     id="password"

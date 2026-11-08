@@ -1,37 +1,38 @@
+import { PHASE_DEVELOPMENT_SERVER } from 'next/constants.js';
 
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  /* config options here */
-  // `npm run build:safe` targets a separate directory so a running dev server
-  // keeps serving its own .next output.
-  distDir: process.env.NEXT_DIST_DIR || '.next',
-  images: {
-    unoptimized: true,
-  },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
-  webpack: (config, { dev }) => {
-    if (dev) {
-      config.watchOptions = {
-        ...config.watchOptions,
-        ignored: [
-          '**/.git/**',
-          '**/node_modules/**',
-          '**/.next/**',
-          '**/.agent/**',
-          '**/.modified',
-          '**/scratch/**',
-          '**/*.log',
-          '**/*.pid',
-        ],
-      };
-    }
-    return config;
-  },
-};
+export default function nextConfig(phase) {
+  const isDev = phase === PHASE_DEVELOPMENT_SERVER;
+  // Automatically isolate development compiler output (.next-dev) from
+  // production builds (.next), preventing `next build` or `firebase deploy`
+  // from wiping active development chunks and causing 404 unstyled pages.
+  const distDir = process.env.NEXT_DIST_DIR || (isDev ? '.next-dev' : '.next');
 
-export default nextConfig;
+  /** @type {import('next').NextConfig} */
+  return {
+    distDir,
+    images: {
+      unoptimized: true,
+    },
+    webpack: (config, { dev }) => {
+      if (dev) {
+        config.watchOptions = {
+          ...config.watchOptions,
+          ignored: [
+            '**/.git/**',
+            '**/node_modules/**',
+            '**/.next/**',
+            '**/.next-dev/**',
+            '**/.next-build/**',
+            '**/.next-emulator/**',
+            '**/.agent/**',
+            '**/.modified',
+            '**/scratch/**',
+            '**/*.log',
+            '**/*.pid',
+          ],
+        };
+      }
+      return config;
+    },
+  };
+}

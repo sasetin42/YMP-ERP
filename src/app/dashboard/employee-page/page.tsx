@@ -470,7 +470,7 @@ export default function EmployeePage() {
                             <TabsTrigger value="attendance"><Clock className="mr-2 h-4 w-4"/>My Attendance</TabsTrigger>
                         )}
                         {canAccess('leave:read:self') && (
-                            <TabsTrigger value="leaves"><Calendar className="mr-2 h-4 w-4"/>My Leaves</TabsTrigger>
+                            <TabsTrigger value="leaves"><CalendarIcon className="mr-2 h-4 w-4"/>My Leaves</TabsTrigger>
                         )}
                         {canAccess('payslip:read:self') && (
                             <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>My Payslips</TabsTrigger>

@@ -29,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { HolidayCalendar } from '@/components/holiday-calendar';
 import type { Account } from '@/lib/chartOfAccountsData';
+import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
 import { StatCard } from '@/components/stat-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -96,7 +97,7 @@ export default function DashboardPage() {
       .filter(inv => inv.status !== 'Paid' && inv.status !== 'Cancelled')
       .reduce((sum, inv) => {
         const totalPaid = (inv.payments || []).reduce((pSum, p) => pSum + p.amount, 0);
-        return sum + (inv.totalAmount + (inv.vat || 0)) - totalPaid;
+        return sum + getInvoiceGrandTotal(inv) - totalPaid;
       }, 0);
 
     const apAccount = accounts?.find(acc => acc.code === '4110');

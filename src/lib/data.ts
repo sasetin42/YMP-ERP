@@ -452,6 +452,8 @@ export interface PurchaseOrder {
     discountType?: 'Fixed' | 'Percentage';
     discountValue?: number;
     vat?: number;
+    discountAmount?: number;
+    grandTotal?: number;
 }
 
 
@@ -526,5 +528,7 @@ export interface Invoice {
     zeroRatedSales?: number;
     discountType?: 'Fixed' | 'Percentage';
     discountValue?: number;
+    discountAmount?: number;
+    grandTotal?: number;
     payments: Payment[];
 }

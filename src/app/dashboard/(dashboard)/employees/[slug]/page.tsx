@@ -500,7 +500,7 @@ export default function EmployeePermalinkPage() {
                                 <CardDescription>
                                     {isOwnAccount 
                                         ? "This is your personal dashboard. View your records and manage your requests."
-                                        : `${targetEmployee.designation || 'Staff'} • ${targetEmployee.department || 'Yamashita ERP'} • ID: ${targetEmployee.employeeId}`}
+                                        : `${targetEmployee.designation || 'Staff'} • ${targetEmployee.department || 'Yamashita ERP'} • Emp. No. ${targetEmployee.empNo || '—'}`}
                                 </CardDescription>
                             </div>
                         </div>
@@ -604,7 +604,7 @@ export default function EmployeePermalinkPage() {
                                 <CardTitle>Company Information</CardTitle>
                             </CardHeader>
                             <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 text-sm">
-                                <InfoField label="Employee ID" value={targetEmployee.employeeId} />
+                                <InfoField label="Emp. No." value={targetEmployee.empNo} />
                                 <InfoField label="Department" value={targetEmployee.department} />
                                 <InfoField label="Designation" value={targetEmployee.designation} />
                                 <InfoField label="Date Hired" value={targetEmployee.dateOfJoining ? format(parseISO(targetEmployee.dateOfJoining), 'MMM dd, yyyy') : 'N/A'} />

@@ -71,7 +71,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                     <div>
                         <DialogTitle className="text-3xl font-bold">{employee.name}</DialogTitle>
                         <DialogDescription className="text-base text-muted-foreground">
-                            {employee.designation} | {employee.employeeId} {employee.empNo && `| Emp. No.: ${employee.empNo}`}
+                            {employee.designation} | Emp. No. {employee.empNo || '—'}
                         </DialogDescription>
                         <div className="mt-1">
                             <Link 
@@ -88,7 +88,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                 </div>
                  <div className="flex flex-col items-center gap-2">
                     <div ref={qrCodeRef} className="p-2 border rounded-lg bg-white shadow-md">
-                        <QRCode value={employee.employeeId || ''} size={80} />
+                        <QRCode value={employee.empNo || employee.employeeId || ''} size={80} />
                     </div>
                     <Button variant="outline" size="sm" className="w-full" onClick={handleDownloadQr}>
                         <Download className="mr-2 h-4 w-4" /> Download QR
@@ -115,7 +115,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                         </CollapsibleTrigger>
                         <CollapsibleContent className="p-4 border border-t-0 rounded-b-lg">
                             <div className="grid grid-cols-2 md:grid-cols-3 gap-6 text-sm">
-                                <InfoField label="Employee ID" value={employee.employeeId} icon={Info} />
+                                <InfoField label="Emp. No." value={employee.empNo} icon={Info} />
                                 <InfoField label="Department" value={employee.department} icon={Building2} />
                                 <InfoField label="Position" value={employee.designation} icon={Briefcase} />
                                 <InfoField label="Date Hired" value={employee.dateOfJoining ? format(new Date(employee.dateOfJoining), 'PPP') : 'N/A'} icon={Calendar} />

@@ -106,8 +106,9 @@ export function InstallPrompt() {
                                 <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-6 w-6 flex-shrink-0"
+                                    className="h-7 w-7 flex-shrink-0 rounded-md bg-red-600 text-white hover:bg-red-700 hover:text-white"
                                     onClick={handleDismiss}
+                                    aria-label="Close install prompt"
                                 >
                                     <X className="h-4 w-4" />
                                 </Button>

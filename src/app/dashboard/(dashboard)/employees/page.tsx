@@ -34,7 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, PlusCircle, Trash2, Search, Printer, FileText, Calendar, WalletCards, Upload, Building2, Download, Users, UserCheck, Loader2, CheckCircle, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, FileUp, FileDown, Edit2, Eye, UserMinus, UserPlus } from "lucide-react";
+import { MoreHorizontal, PlusCircle, Trash2, Search, Printer, FileText, Calendar, WalletCards, Upload, Building2, Download, Users, UserCheck, Loader2, CheckCircle, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, FileUp, FileDown, Edit2, Eye, UserMinus, UserPlus, Rows3, LayoutList } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -94,6 +94,7 @@ export default function EmployeesPage() {
     const [filterStatus, setFilterStatus] = useState('all');
     const [filterShift, setFilterShift] = useState('all');
     const [filterDepartment, setFilterDepartment] = useState('all');
+    const [tableView, setTableView] = useState<'detailed' | 'compact'>('detailed');
 
     // Bulk action state
     const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
@@ -261,14 +262,25 @@ export default function EmployeesPage() {
         return `${prefix}${String(lastEmployeeIdNumber + 1).padStart(3, '0')}`;
     };
 
+    const generateNewEmpNo = () => {
+        if (!employees?.length) return '001';
+        const highest = employees.reduce((max, emp) => {
+            const value = parseInt((emp.empNo || '').replace(/[^0-9]/g, ''), 10);
+            return Number.isFinite(value) ? Math.max(max, value) : max;
+        }, 0);
+        return String(highest + 1).padStart(3, '0');
+    };
+
     const handleOpenDialog = (mode: 'add' | 'edit' | 'view' | 'deactivate', employee?: Employee) => {
         setDialogMode(mode);
         setSelectedEmployee(employee || null);
         if (mode === 'add') {
             const newId = generateNewEmployeeId();
+            const newEmpNo = generateNewEmpNo();
             const employeeRole = roles?.find(r => r.name === 'Employee');
             setFormData({
                 employeeId: newId,
+                empNo: newEmpNo,
                 status: 'Active',
                 salaryType: "Semi-Monthly",
                 shift: "Not Assigned",
@@ -318,6 +330,21 @@ export default function EmployeesPage() {
                 department: selectedDepartment ? selectedDepartment.name : '',
                 designation: selectedDesignation ? selectedDesignation.name : '',
             };
+
+            if (!employeeData.empNo?.trim()) {
+                employeeData.empNo = generateNewEmpNo();
+            }
+            const normalizedEmpNo = String(employeeData.empNo || '').trim();
+            employeeData.empNo = normalizedEmpNo;
+            if (!normalizedEmpNo) {
+                throw new Error('Emp. No. is required.');
+            }
+            const duplicateEmpNo = employees?.some(emp =>
+                emp.id !== selectedEmployee?.id && String(emp.empNo || '').trim() === normalizedEmpNo
+            );
+            if (duplicateEmpNo) {
+                throw new Error(`Emp. No. ${normalizedEmpNo} is already assigned.`);
+            }
 
             if (dialogMode === 'add') {
                 if (!employeeData.email || !employeeData.name) {
@@ -463,8 +490,8 @@ export default function EmployeesPage() {
                             <StatCard title="Absent" value={<>{kpiData.absent}</>} icon={UserX} color="text-primary" />
                             <StatCard title="On Leave" value={<>{kpiData.onLeave}</>} icon={Calendar} color="text-warning" />
                         </div>
-                        <div className='flex flex-col items-stretch gap-2 pt-4 md:flex-row md:items-center'>
-                            <div className="relative w-full md:flex-grow">
+                        <div className='flex flex-col items-stretch gap-2 pt-4 md:flex-row md:flex-wrap md:items-center'>
+                            <div className="relative w-full md:min-w-[240px] md:flex-1">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
                                 <Input
                                     placeholder="Search by name, email, or Emp. No..."
@@ -506,7 +533,32 @@ export default function EmployeesPage() {
                     </CardHeader>
                     <CardContent className="p-3 sm:p-4">
                         <div className="overflow-hidden rounded-xl border border-border/60 bg-card">
-                        <Table className="min-w-[1040px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-2">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Table view</p>
+                            <div className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/80 p-0.5" role="group" aria-label="Employee table density">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={tableView === 'compact' ? 'secondary' : 'ghost'}
+                                    onClick={() => setTableView('compact')}
+                                    className="h-6 gap-1 rounded-full px-2 text-[10px]"
+                                    aria-pressed={tableView === 'compact'}
+                                >
+                                    <Rows3 className="h-3 w-3" /> Compact
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={tableView === 'detailed' ? 'secondary' : 'ghost'}
+                                    onClick={() => setTableView('detailed')}
+                                    className="h-6 gap-1 rounded-full px-2 text-[10px]"
+                                    aria-pressed={tableView === 'detailed'}
+                                >
+                                    <LayoutList className="h-3 w-3" /> Detailed
+                                </Button>
+                            </div>
+                        </div>
+                        <Table className={cn('transition-all', tableView === 'compact' ? 'min-w-[720px]' : 'min-w-[980px]')}>
                             <TableHeader>
                                 <TableRow>
                                     {canManageEmployees && (
@@ -521,7 +573,9 @@ export default function EmployeesPage() {
                                     <TableHead className="w-[92px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Emp. No.</TableHead>
                                     <TableHead className="min-w-[220px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employee</TableHead>
                                     <TableHead className="min-w-[170px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Position</TableHead>
-                                    <TableHead className="min-w-[145px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employment</TableHead>
+                                    {tableView === 'detailed' && (
+                                        <TableHead className="min-w-[145px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employment</TableHead>
+                                    )}
                                     <TableHead className="min-w-[130px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Work Shift</TableHead>
                                     <TableHead className="min-w-[110px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Status</TableHead>
                                     <TableHead className="w-[56px] pr-4 text-right uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Actions</TableHead>
@@ -567,37 +621,43 @@ export default function EmployeesPage() {
                                                         >
                                                             {employee.name}
                                                         </Link>
-                                                        <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground" title={employee.email || undefined}>
-                                                            <Mail className="h-3 w-3 shrink-0" />
-                                                            <span className="max-w-[195px] truncate">{employee.email || 'No email'}</span>
-                                                        </div>
+                                                        {tableView === 'detailed' && (
+                                                            <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground" title={employee.email || undefined}>
+                                                                <Mail className="h-3 w-3 shrink-0" />
+                                                                <span className="max-w-[195px] truncate">{employee.email || 'No email'}</span>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </TableCell>
                                             <TableCell>
                                                 <div className="max-w-[170px] truncate text-[12px] font-medium capitalize leading-5">{employee.designation || '—'}</div>
-                                                <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground">
-                                                    <Building2 className="h-3 w-3 shrink-0" />
-                                                    <span className="max-w-[150px] truncate capitalize">{employee.department || 'Unassigned'}</span>
-                                                </div>
+                                                {tableView === 'detailed' && (
+                                                    <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground">
+                                                        <Building2 className="h-3 w-3 shrink-0" />
+                                                        <span className="max-w-[150px] truncate capitalize">{employee.department || 'Unassigned'}</span>
+                                                    </div>
+                                                )}
                                             </TableCell>
-                                            <TableCell>
-                                                <Badge
-                                                    variant="outline"
-                                                    className={cn(
-                                                        "h-5 rounded-md border px-1.5 text-[10px] font-medium",
-                                                        employee.employmentType === 'Regular'
-                                                            ? "border-primary/20 bg-primary/[0.04] text-primary"
-                                                            : "border-warning/30 bg-warning/[0.06] text-warning"
-                                                    )}
-                                                >
-                                                    {formatEmploymentType(employee.employmentType)}
-                                                </Badge>
-                                                <div className="mt-1 flex items-center gap-1 text-[10.5px] leading-4 text-muted-foreground">
-                                                    <Calendar className="h-3 w-3 shrink-0" />
-                                                    <span className="truncate">{employee.dateOfJoining ? `Hired ${format(new Date(employee.dateOfJoining), 'MMM d, yyyy')}` : 'No hire date'}</span>
-                                                </div>
-                                            </TableCell>
+                                            {tableView === 'detailed' && (
+                                                <TableCell>
+                                                    <Badge
+                                                        variant="outline"
+                                                        className={cn(
+                                                            "h-5 rounded-md border px-1.5 text-[10px] font-medium",
+                                                            employee.employmentType === 'Regular'
+                                                                ? "border-primary/20 bg-primary/[0.04] text-primary"
+                                                                : "border-warning/30 bg-warning/[0.06] text-warning"
+                                                        )}
+                                                    >
+                                                        {formatEmploymentType(employee.employmentType)}
+                                                    </Badge>
+                                                    <div className="mt-1 flex items-center gap-1 text-[10.5px] leading-4 text-muted-foreground">
+                                                        <Calendar className="h-3 w-3 shrink-0" />
+                                                        <span className="truncate">{employee.dateOfJoining ? `Hired ${format(new Date(employee.dateOfJoining), 'MMM d, yyyy')}` : 'No hire date'}</span>
+                                                    </div>
+                                                </TableCell>
+                                            )}
                                             <TableCell>
                                                 <Select value={employee.shift} onValueChange={(newShift) => handleShiftChange(employee.id, newShift)}>
                                                     <SelectTrigger
@@ -623,10 +683,12 @@ export default function EmployeesPage() {
                                                         <span className={cn('h-1.5 w-1.5 rounded-full', employee.status === 'Active' ? 'bg-emerald-500' : employee.status === 'On Leave' ? 'bg-amber-500' : 'bg-red-500')} />
                                                         {employee.status}
                                                     </Badge>
-                                                    <Badge variant="outline" className={cn('gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium', alphalistStatus === 'Completed' ? 'border-green-200 bg-green-50 text-green-700' : 'border-amber-200 bg-amber-50 text-amber-700')} title={`Alphalist: ${alphalistStatus}`}>
-                                                        <span className={cn('h-1 w-1 rounded-full', alphalistStatus === 'Completed' ? 'bg-green-500' : 'bg-amber-500')} />
-                                                        Alphalist: {alphalistStatus}
-                                                    </Badge>
+                                                    {tableView === 'detailed' && (
+                                                        <Badge variant="outline" className={cn('gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium', alphalistStatus === 'Completed' ? 'border-green-200 bg-green-50 text-green-700' : 'border-amber-200 bg-amber-50 text-amber-700')} title={`Alphalist: ${alphalistStatus}`}>
+                                                            <span className={cn('h-1 w-1 rounded-full', alphalistStatus === 'Completed' ? 'bg-green-500' : 'bg-amber-500')} />
+                                                            Alphalist: {alphalistStatus}
+                                                        </Badge>
+                                                    )}
                                                 </div>
                                             </TableCell>
                                             <TableCell className="pr-4 text-right">
@@ -661,7 +723,7 @@ export default function EmployeesPage() {
                                 })}
                                 {filteredEmployees.length === 0 && (
                                     <TableRow>
-                                        <TableCell colSpan={canManageEmployees ? 8 : 7} className="h-24 text-center text-[12px] text-muted-foreground">
+                                        <TableCell colSpan={canManageEmployees ? (tableView === 'detailed' ? 8 : 7) : (tableView === 'detailed' ? 7 : 6)} className="h-24 text-center text-[12px] text-muted-foreground">
                                             No employees found.
                                         </TableCell>
                                     </TableRow>
@@ -680,7 +742,7 @@ export default function EmployeesPage() {
             </div>
 
             <Dialog open={dialogMode !== null && dialogMode !== 'deactivate'} onOpenChange={handleCloseDialog}>
-                <DialogContent className="max-w-[950px]">
+            <DialogContent className={cn(dialogMode === 'view' ? "max-w-[950px]" : "flex max-h-[92vh] max-w-[1100px] flex-col overflow-hidden")}>
                     {dialogMode === 'view' && selectedEmployee ? (
                         <EmployeeView
                             employee={selectedEmployee}

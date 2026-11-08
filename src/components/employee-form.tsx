@@ -11,7 +11,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import QRCode from 'react-qr-code';
-import { Upload, Trash2, Calendar, PlusCircle, DollarSign, TrendingUp, TrendingDown, University, Building2, User, Mail, Phone, Home, Heart, Flag, Briefcase, Clock, FileText, Info, Lock, Shield, FolderOpen } from 'lucide-react';
+import { Upload, Trash2, Calendar, PlusCircle, DollarSign, TrendingUp, TrendingDown, University, Building2, User, Mail, Phone, Home, Heart, Flag, Briefcase, Clock, FileText, Info, Lock, Shield, FolderOpen, Hash, Save } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 import { useEmployeeForm, type EmployeeFormData, type AssignedLoan } from '@/hooks/useEmployeeForm';
 import { useToast } from '@/hooks/use-toast';
@@ -90,22 +90,22 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
 
     return (
         <>
-            <DialogHeader>
-                <DialogTitle>{mode === 'add' ? 'Add New Employee' : `Edit Employee: ${formData.name}`}</DialogTitle>
-                <DialogDescription>
+            <DialogHeader className="shrink-0 pb-0.5">
+                <DialogTitle className="text-base sm:text-[17px]">{mode === 'add' ? 'Add New Employee' : `Edit Employee: ${formData.name}`}</DialogTitle>
+                <DialogDescription className="text-[12px]">
                     Manage employee information. Fields marked with <span className="text-red-500">*</span> are required.
                 </DialogDescription>
             </DialogHeader>
-            <div className="max-h-[70vh] overflow-y-auto pr-4 py-4 space-y-4">
-                <div className="p-4 bg-muted/50 rounded-lg">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-1 py-2 pr-2">
+                <div className="rounded-lg bg-muted/50 p-3">
                     <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-4">
-                            <Avatar className="h-20 w-20">
+                            <Avatar className="h-16 w-16">
                                 <AvatarImage src={formData.profilePicture} />
                                 <AvatarFallback>{(formData.name || '').split(' ').map(n=>n[0]).join('')}</AvatarFallback>
                             </Avatar>
-                            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
-                                <Upload className="mr-2 h-4 w-4" />
+                            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => fileInputRef.current?.click()}>
+                                <Upload className="mr-1.5 h-3.5 w-3.5" />
                                 Upload Photo
                             </Button>
                              <Input 
@@ -116,42 +116,39 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                 onChange={(e) => handleImageUpload(e)}
                             />
                         </div>
-                        <div className="p-2 border rounded-lg bg-white">
-                            <QRCode value={formData.employeeId || ''} size={80} />
+                        <div className="rounded-lg border bg-white p-1.5">
+                            <QRCode value={formData.empNo || formData.employeeId || ''} size={64} />
                         </div>
                     </div>
                 </div>
 
                 <Tabs defaultValue="personal">
-                    <TabsList className="w-full grid grid-cols-7">
-                        <TabsTrigger value="personal">Personal</TabsTrigger>
-                        <TabsTrigger value="company">Company</TabsTrigger>
-                        <TabsTrigger value="salary">Salary</TabsTrigger>
-                        <TabsTrigger value="allowances">Allowances</TabsTrigger>
-                        <TabsTrigger value="deductions">Deductions</TabsTrigger>
-                        <TabsTrigger value="loans">Loans</TabsTrigger>
-                        <TabsTrigger value="documents">Documents</TabsTrigger>
+                    <TabsList className="grid w-full grid-cols-4 gap-1 rounded-xl border border-border/60 bg-muted/60 p-1 sm:grid-cols-7" style={{ display: 'grid' }}>
+                        <TabsTrigger value="personal" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><User />Personal</TabsTrigger>
+                        <TabsTrigger value="company" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><Building2 />Company</TabsTrigger>
+                        <TabsTrigger value="salary" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><DollarSign />Salary</TabsTrigger>
+                        <TabsTrigger value="allowances" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><TrendingUp />Allowances</TabsTrigger>
+                        <TabsTrigger value="deductions" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><TrendingDown />Deductions</TabsTrigger>
+                        <TabsTrigger value="loans" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><University />Loans</TabsTrigger>
+                        <TabsTrigger value="documents" className="h-9 w-full gap-1.5 rounded-lg px-1.5 text-[10px] sm:text-[11px] [&_svg]:size-3.5"><FileText />Documents</TabsTrigger>
                     </TabsList>
-                    <TabsContent value="personal" className="pt-4 space-y-4">
+                    <TabsContent value="personal" className="pt-3 space-y-3">
                          <Card>
-                            <CardHeader><CardTitle className="text-base">Basic Information</CardTitle></CardHeader>
-                            <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="employeeId" icon={Info}>Employee ID</Label>
-                                    <Input id="employeeId" value={formData.employeeId || ''} readOnly className="bg-muted" />
+                            <CardHeader className="pb-3"><CardTitle className="text-sm">Basic Information</CardTitle></CardHeader>
+                            <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="empNo" icon={Hash}>Emp. No.</Label>
+                                    <Input id="empNo" value={formData.empNo || ''} readOnly disabled className="bg-muted/70 font-mono font-semibold" />
+                                    <p className="text-[10px] text-muted-foreground">Auto-generated unique reference. This cannot be edited.</p>
                                 </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="empNo" icon={Info}>Emp. No.</Label>
-                                    <Input id="empNo" value={formData.empNo || ''} onChange={(e) => handleFormChange(e, 'empNo')} placeholder="e.g., 12345" />
-                                </div>
-                                <div className="space-y-2 lg:col-span-2">
+                                <div className="space-y-2 md:col-span-2">
                                     <RequiredLabel htmlFor="name" icon={User}>Full Name</RequiredLabel>
                                     <Input id="name" value={formData.name || ''} onChange={(e) => handleFormChange(e, 'name')} placeholder="e.g., Juan Dela Cruz" />
                                 </div>
                             </CardContent>
                          </Card>
                          <Card>
-                             <CardHeader><CardTitle className="text-base">Contact & Personal Details</CardTitle></CardHeader>
+                             <CardHeader className="pb-3"><CardTitle className="text-sm">Contact & Personal Details</CardTitle></CardHeader>
                              <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                                 <div className="space-y-2 lg:col-span-2"><RequiredLabel htmlFor="email" icon={Mail}>Email</RequiredLabel><Input id="email" type="email" value={formData.email || ''} onChange={(e) => handleFormChange(e, 'email')} placeholder="e.g., juan.delacruz@example.com" /></div>
                                 <div className="space-y-2 lg:col-span-2"><Label htmlFor="phone" icon={Phone}>Phone</Label><Input id="phone" value={formData.phone || ''} onChange={(e) => handleFormChange(e, 'phone')} placeholder="e.g., 09171234567" /></div>
@@ -162,14 +159,14 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                              </CardContent>
                          </Card>
                          <Card>
-                            <CardHeader><CardTitle className="text-base">Emergency Contact</CardTitle></CardHeader>
+                            <CardHeader className="pb-3"><CardTitle className="text-sm">Emergency Contact</CardTitle></CardHeader>
                              <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="space-y-2"><Label htmlFor="emergencyContactName" icon={User}>Contact Name</Label><Input id="emergencyContactName" value={formData.emergencyContactName || ''} onChange={(e) => handleFormChange(e, 'emergencyContactName')} placeholder="e.g., Maria Dela Cruz" /></div>
                                 <div className="space-y-2"><Label htmlFor="emergencyContactPhone" icon={Phone}>Contact Phone</Label><Input id="emergencyContactPhone" value={formData.emergencyContactPhone || ''} onChange={(e) => handleFormChange(e, 'emergencyContactPhone')} placeholder="e.g., 09187654321" /></div>
                             </CardContent>
                          </Card>
                          <Card>
-                            <CardHeader><CardTitle className="text-base">Government IDs</CardTitle></CardHeader>
+                            <CardHeader className="pb-3"><CardTitle className="text-sm">Government IDs</CardTitle></CardHeader>
                              <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                                 <div className="space-y-2"><Label htmlFor="tin" icon={Flag}>TIN</Label><Input id="tin" value={formData.tin || ''} onChange={(e) => handleFormChange(e, 'tin')} placeholder="e.g., 123-456-789-000" /></div>
                                 <div className="space-y-2"><Label htmlFor="sss" icon={Flag}>SSS Number</Label><Input id="sss" value={formData.sss || ''} onChange={(e) => handleFormChange(e, 'sss')} placeholder="e.g., 34-1234567-8" /></div>
@@ -178,9 +175,9 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             </CardContent>
                          </Card>
                     </TabsContent>
-                    <TabsContent value="company" className="pt-4 space-y-4">
+                    <TabsContent value="company" className="pt-3 space-y-3">
                         <Card>
-                            <CardHeader><CardTitle className="text-base">Job Information</CardTitle></CardHeader>
+                            <CardHeader className="pb-3"><CardTitle className="text-sm">Job Information</CardTitle></CardHeader>
                             <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                                 <div className="space-y-2"><RequiredLabel icon={Building2}>Section</RequiredLabel><Select value={formData.departmentId} onValueChange={v => { handleSelectChange('departmentId', v); handleSelectChange('designationId', ''); }}><SelectTrigger><SelectValue placeholder="Select section"/></SelectTrigger><SelectContent>{(departments || []).map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent></Select></div>
                                 <div className="space-y-2"><RequiredLabel icon={Briefcase}>Designation</RequiredLabel><Select value={formData.designationId} onValueChange={v => handleSelectChange('designationId', v)} disabled={!formData.departmentId}><SelectTrigger><SelectValue placeholder="Select designation"/></SelectTrigger><SelectContent>{filteredDesignations.map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent></Select></div>
@@ -228,7 +225,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             </CardContent>
                         </Card>
                     </TabsContent>
-                    <TabsContent value="salary" className="pt-4 space-y-4">
+                    <TabsContent value="salary" className="pt-3 space-y-3">
                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <Card>
                                 <CardHeader><CardTitle className="text-base">Salary Details</CardTitle></CardHeader>
@@ -259,7 +256,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             </CardContent>
                         </Card>
                     </TabsContent>
-                    <TabsContent value="allowances" className="pt-4">
+                    <TabsContent value="allowances" className="pt-3">
                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <Card>
                                 <CardHeader><CardTitle className="text-base flex items-center gap-2"><TrendingUp/> Add Allowance</CardTitle></CardHeader>
@@ -287,7 +284,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             </Card>
                          </div>
                     </TabsContent>
-                    <TabsContent value="deductions" className="pt-4">
+                    <TabsContent value="deductions" className="pt-3">
                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <Card>
                                 <CardHeader><CardTitle className="text-base flex items-center gap-2"><TrendingDown/> Add Deduction</CardTitle></CardHeader>
@@ -315,7 +312,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             </Card>
                          </div>
                     </TabsContent>
-                    <TabsContent value="loans" className="pt-4">
+                    <TabsContent value="loans" className="pt-3">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <Card>
                                 <CardHeader><CardTitle className="text-base flex items-center gap-2"><University/> Add Loan</CardTitle></CardHeader>
@@ -351,7 +348,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             </Card>
                         </div>
                     </TabsContent>
-                    <TabsContent value="documents" className="pt-4">
+                    <TabsContent value="documents" className="pt-3">
                         <div className="text-center p-8 border-2 border-dashed rounded-lg">
                             <p className="text-muted-foreground">Document management for this employee will be available here.</p>
                         </div>
@@ -359,10 +356,11 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                 </Tabs>
             </div>
             {canManage && (
-                <DialogFooter className="pt-6">
+                <DialogFooter className="shrink-0 gap-2 border-t bg-background/95 pt-3 pb-1 sm:items-center">
+                    <p className="mr-auto hidden text-[10px] text-muted-foreground sm:block">Emp. No. is generated automatically.</p>
                     <Button variant="destructive" className="bg-destructive text-white hover:bg-destructive/90 rounded-xl" onClick={onClose}>Cancel</Button>
                     <Button onClick={onSave} className="rounded-xl">
-                        Save Employee
+                        <Save className="mr-2 h-4 w-4" /> Save Employee
                     </Button>
                 </DialogFooter>
             )}

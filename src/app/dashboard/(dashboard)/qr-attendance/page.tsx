@@ -396,7 +396,7 @@ export default function QrAttendancePage() {
         const now = new Date();
         const nowTime = now.getTime();
         const cleanedData = scannedText.trim();
-        const employee = employees.find(e => e.employeeId === cleanedData || e.id === cleanedData);
+        const employee = employees.find(e => e.employeeId === cleanedData || e.id === cleanedData || e.empNo === cleanedData);
 
         if (!employee) {
             const failedScan: ScanData = {

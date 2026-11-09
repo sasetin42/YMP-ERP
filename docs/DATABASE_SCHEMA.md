@@ -119,6 +119,32 @@ interface LeaveRequestDoc {
 
 ---
 
+### `/overtimeRequests/{requestId}`
+Per-date overtime requests filed by employees and decided by an Admin, HR or Supervisor.
+Payroll credits minutes rendered past an employee's schedule only up to the minutes
+approved for that work date; without an approval the rendered hours are not overtime.
+```typescript
+interface OvertimeRequestDoc {
+  id: string;
+  employeeId: string;
+  employeeCode?: string;
+  employeeName: string;
+  employeeEmail?: string;
+  date: string; // YYYY-MM-DD work date the overtime belongs to
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm, next day when earlier than startTime
+  minutes: number;
+  hours: number;
+  reason: string;
+  status: 'Pending' | 'Approved' | 'Denied';
+  dateApplied: string; // YYYY-MM-DD
+  approvedBy?: string;
+  approvedAt?: string; // ISO timestamp
+}
+```
+
+---
+
 ## 3. Financial & Accounting Collections
 
 ### `/accounts/{accountId}` (Chart of Accounts)

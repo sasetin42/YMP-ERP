@@ -60,6 +60,12 @@ export const allPermissions: Permission[] = [
     { id: 'leave:write:self', label: 'Make a Leave Request', module: 'HRM' },
     { id: 'leave:cancel:self', label: 'Cancel Own Leave Request', module: 'HRM' },
 
+    // Overtime Management
+    { id: 'overtime:read:all', label: 'View All Overtime Requests', module: 'HRM' },
+    { id: 'overtime:manage', label: 'Approve/Reject Overtime Requests', module: 'HRM' },
+    { id: 'overtime:read:self', label: 'View Own Overtime Requests', module: 'HRM' },
+    { id: 'overtime:write:self', label: 'Request Overtime', module: 'HRM' },
+
     // HRM Settings
     { id: 'hrm:settings', label: 'Manage HRM Settings', module: 'HRM' },
     { id: 'hrm:salary:config', label: 'Configure Salary Settings', module: 'HRM' },
@@ -305,6 +311,8 @@ const selfServicePermissions = [
     'leave:read:self',
     'leave:write:self',
     'leave:cancel:self',
+    'overtime:read:self',
+    'overtime:write:self',
     'announcements:read',
     'calendar:read',
     'documents:read',
@@ -328,11 +336,13 @@ export const roleTemplates: RoleTemplate[] = [
             'payroll:read', 'payroll:run', 'payroll:approve', 'payroll:history', 'payroll:settings',
             'payroll:13th-month', 'payslip:read:all', 'payslip:print', 'payslip:download',
             'attendance:read:all', 'attendance:manage', 'attendance:edit', 'attendance:export',
-            'leaves:read:all', 'leaves:manage', 'hrm:settings', 'hrm:salary:config', 'hrm:shifts:manage',
+            'leaves:read:all', 'leaves:manage', 'overtime:read:all', 'overtime:manage',
+            'hrm:settings', 'hrm:salary:config', 'hrm:shifts:manage',
             'hrm:holidays:manage', 'qr:view:livefeed', 'qr:view:history', 'qr:export:reports',
             'reports:read', 'reports:export', 'reports:attendance', 'notifications:read',
             'profile:read:self', 'password:change:self', 'payslip:read:self', 'attendance:read:self',
-            'leave:read:self', 'leave:write:self', 'leave:cancel:self', 'loans:read:self',
+            'leave:read:self', 'leave:write:self', 'leave:cancel:self',
+            'overtime:read:self', 'overtime:write:self', 'loans:read:self',
         ],
     },
     {
@@ -341,12 +351,14 @@ export const roleTemplates: RoleTemplate[] = [
         description: 'Monitors their team: attendance, leave visibility and operational reports.',
         permissions: [
             'dashboard:main:read', 'employees:read', 'attendance:read:all', 'attendance:manage',
-            'attendance:export', 'leaves:read:all', 'qr:scan:clockin', 'qr:scan:clockout',
+            'attendance:export', 'leaves:read:all', 'overtime:read:all', 'overtime:manage',
+            'qr:scan:clockin', 'qr:scan:clockout',
             'qr:view:livefeed', 'qr:view:history', 'qr:export:reports', 'qr:settings',
             'reports:read', 'reports:attendance', 'notifications:read', 'announcements:read',
             'calendar:read', 'documents:read',
             'profile:read:self', 'password:change:self', 'payslip:read:self', 'attendance:read:self',
-            'leave:read:self', 'leave:write:self', 'leave:cancel:self', 'loans:read:self',
+            'leave:read:self', 'leave:write:self', 'leave:cancel:self',
+            'overtime:read:self', 'overtime:write:self', 'loans:read:self',
         ],
     },
     {

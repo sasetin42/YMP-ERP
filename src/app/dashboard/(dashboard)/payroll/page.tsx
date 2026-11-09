@@ -55,6 +55,7 @@ import Link from 'next/link';
 
 
 import { formatMinutes, calculateBreakHours, calculateShiftMetrics } from '@/lib/attendance-logic';
+import { approvedOvertimeMinutesByDate, creditedOvertimeMinutes } from '@/lib/overtime-requests';
 
 const getStatusBadgeVariant = (status: 'Completed' | 'Pending') => {
     switch (status) {
@@ -94,6 +95,7 @@ export default function PayrollPage() {
     const [runToDelete, setRunToDelete] = useState<any | null>(null);
 
     const { toast } = useToast();
+    const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
 
     const salaryConfig = useMemo(() => salaryConfigData?.[0] || {}, [salaryConfigData]);
     const philhealthContributionConfig = useMemo(() => philhealthContributionConfigData?.[0] || {}, [philhealthContributionConfigData]);
@@ -261,6 +263,8 @@ export default function PayrollPage() {
                 // Metrics
                 const dayMetrics = calculateShiftMetrics(dayShift?.clockIn, dayShift?.clockOut, dateKey, shiftTemplate, salaryConfig);
                 const nightMetrics = calculateShiftMetrics(nightShift?.clockIn, nightShift?.clockOut, dateKey, null, salaryConfig);
+                // Approved Overtime Requests for this employee, indexed by work date.
+                const approvedOvertimeByDate = approvedOvertimeMinutesByDate(overtimeRequests, employee);
 
                 // Accumulate Days Worked (1 shift = 1 day credit logic?)
                 if (dayMetrics.clockIn) daysWorked++;
@@ -284,7 +288,7 @@ export default function PayrollPage() {
                 // Deductions / OT Summation
                 totalLateMinutes += (dayMetrics.lateMinutes || 0) + (nightMetrics.lateMinutes || 0);
                 totalEarlyLeavingMinutes += (dayMetrics.earlyLeavingMinutes || 0) + (nightMetrics.earlyLeavingMinutes || 0);
-                totalOvertimeMinutes += (dayMetrics.overtimeMinutes || 0) + (nightMetrics.overtimeMinutes || 0);
+                totalOvertimeMinutes += creditedOvertimeMinutes(dayMetrics.overtimeMinutes || 0, approvedOvertimeByDate.get(dateKey) || 0);
             });
             const daysAbsent = totalWorkDaysInPeriod - daysWorked;
             const absentHours = daysAbsent * (salaryConfig.workHoursPerDay || 8);
@@ -471,7 +475,7 @@ export default function PayrollPage() {
             title: "Payroll Generated",
             description: `Successfully ran payroll for ${newPayrollRun.period}. Chart of Accounts updated.`,
         });
-    }, [payrollType, selectedMonth, selectedPeriod, customDateRange, salaryConfig, employees, toast, shiftTemplates, leaveRequests, chartOfAccounts, payrollHistory, dailyAttendance, sssContributionTable, philhealthContributionConfig, pagibigContributionConfig, withholdingTaxTable, holidays]);
+    }, [payrollType, selectedMonth, selectedPeriod, customDateRange, salaryConfig, employees, toast, shiftTemplates, leaveRequests, overtimeRequests, chartOfAccounts, payrollHistory, dailyAttendance, sssContributionTable, philhealthContributionConfig, pagibigContributionConfig, withholdingTaxTable, holidays]);
 
 
     const generateButtonText = useMemo(() => {

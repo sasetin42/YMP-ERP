@@ -50,7 +50,7 @@ interface Backup {
 const COLLECTIONS_TO_BACKUP = [
     'employees', 'users', 'roles', 'inventory', 'categories', 'stockMovements',
     'salesOrders', 'clients', 'purchaseRequests', 'purchaseOrders', 'goodsReceipts',
-    'invoices', 'payrollHistory', 'leaveRequests', 'holidays', 'shifts', 'leaveTypes',
+    'invoices', 'payrollHistory', 'leaveRequests', 'overtimeRequests', 'holidays', 'shifts', 'leaveTypes',
     'departments', 'designations', 'allowances', 'deductions', 'loans', 'partNumbers',
     'dailyAttendance', 'securityLogs', 'settings', 'salaryConfig', 'payslipSettings',
     'sssContributions', 'philhealthContributions', 'pagibigContributions', 'withholdingTaxBrackets',

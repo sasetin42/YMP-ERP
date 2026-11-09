@@ -88,6 +88,21 @@ service cloud.firestore {
         || can('qr:scan:clockout');
     }
 
+    // Overtime: every employee may file their own request; only Admin, HR and
+    // Supervisors decide on it. Payroll credits approved minutes only.
+    match /overtimeRequests/{requestId} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        || can('overtime:write:self')
+        || can('leave:write:self')
+        || can('overtime:manage')
+        || can('leaves:manage')
+        || can('attendance:manage');
+      allow update, delete: if isAdmin()
+        || can('overtime:manage')
+        || can('leaves:manage')
+        || can('attendance:manage');
+    }
     match /leaveRequests/{requestId} {
       allow read: if signedIn();
       allow create: if isAdmin() || can('leave:write:self') || can('leaves:manage');

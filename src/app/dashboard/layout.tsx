@@ -106,6 +106,7 @@ import {
   CheckCheck,
   Trash2,
   Clock,
+  Timer,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -145,6 +146,7 @@ const coreOperationItems = [
       { href: '/dashboard/payroll/13th-month', label: '13th Month Pay', icon: Award, permission: 'payroll:read' },
       { href: '/dashboard/attendance', label: 'Attendance', icon: CalendarClock, permission: 'attendance:read:all' },
       { href: '/dashboard/leave-request', label: 'Leave Request', icon: CalendarPlus, permission: 'leaves:read:all' },
+      { href: '/dashboard/overtime-request', label: 'Overtime Request', icon: Timer, permission: 'leaves:read:all' },
       { href: '/dashboard/hrm-settings', label: 'HRM Setup', icon: Settings2, permission: 'hrm:settings' },
       { href: '/dashboard/hrm/employees-uid', label: 'Employees UID', icon: Fingerprint, permission: 'employees:read' },
     ],
@@ -563,6 +565,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     '/dashboard/attendance': 'Attendance',
     '/dashboard/qr-attendance': 'QR Attendance Scanner',
     '/dashboard/leave-request': 'Leave Request',
+    '/dashboard/overtime-request': 'Overtime Request',
     '/dashboard/hrm-settings': 'HRM Setup',
     '/dashboard/hrm/employees-uid': 'Employee UIDs',
     '/dashboard/calendar': 'Company Calendar',

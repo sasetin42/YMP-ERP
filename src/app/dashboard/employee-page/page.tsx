@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { format, parseISO, eachDayOfInterval, getDay, isValid } from 'date-fns';
 import { Button } from '@/components/ui/button';
-import { FileText, Clock, User, Download, Printer, HandCoins, Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck } from 'lucide-react';
+import { Timer,  FileText, Clock, User, Download, Printer, HandCoins, Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import * as htmlToImage from 'html-to-image';
@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useNotification } from '@/context/NotificationContext';
+import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
 import type { Employee } from '@/hooks/useEmployeeForm';
 import { useAuthPermission } from '@/hooks/useAuthPermission';
 import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
@@ -94,6 +95,7 @@ export default function EmployeePage() {
     const { data: payrollHistory, loading: loadingPayroll } = useCollection<any>('payrollHistory');
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: leaveTypes, loading: loadingLeaveTypes } = useCollection<any>('leaveTypes');
+    const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
     const { data: payslipSettingsData } = useCollection<any>('payslipSettings');
     const { data: systemSettingsData } = useCollection<any>('systemSettings');
 
@@ -472,6 +474,9 @@ export default function EmployeePage() {
                         {canAccess('leave:read:self') && (
                             <TabsTrigger value="leaves"><CalendarIcon className="mr-2 h-4 w-4"/>My Leaves</TabsTrigger>
                         )}
+                        {(canAccess('overtime:read:self') || canAccess('leave:read:self')) && (
+                            <TabsTrigger value="overtime" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><Timer className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>My Overtime</TabsTrigger>
+                        )}
                         {canAccess('payslip:read:self') && (
                             <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>My Payslips</TabsTrigger>
                         )}
@@ -614,6 +619,12 @@ export default function EmployeePage() {
                                 </Table>
                             </CardContent>
                         </Card>
+                    </TabsContent>
+                    <TabsContent value="overtime" className="space-y-6">
+                        <OvertimeRequestPanel
+                            employee={currentUserEmployeeData}
+                            requests={overtimeRequests || []}
+                        />
                     </TabsContent>
                     <TabsContent value="payslips">
                         <Card>

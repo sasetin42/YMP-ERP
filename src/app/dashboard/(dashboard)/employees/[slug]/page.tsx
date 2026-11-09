@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { 
     FileText, Clock, User, Download, Printer, HandCoins, 
     Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck, 
-    ArrowLeft, ExternalLink, Copy, Check 
+    ArrowLeft, ExternalLink, Copy, Check,
+    Timer,
 } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -29,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useNotification } from '@/context/NotificationContext';
+import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
 import type { Employee } from '@/hooks/useEmployeeForm';
 import { useAuthPermission } from '@/hooks/useAuthPermission';
 import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
@@ -99,6 +101,7 @@ export default function EmployeePermalinkPage() {
     const { data: payrollHistory, loading: loadingPayroll } = useCollection<any>('payrollHistory');
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: leaveTypes, loading: loadingLeaveTypes } = useCollection<any>('leaveTypes');
+    const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
     const { data: payslipSettingsData } = useCollection<any>('payslipSettings');
     const { data: systemSettingsData } = useCollection<any>('systemSettings');
 
@@ -571,6 +574,9 @@ export default function EmployeePermalinkPage() {
                         {canAccessSelfService('leave:read:self') && (
                             <TabsTrigger value="leaves"><CalendarIcon className="mr-2 h-4 w-4"/>Leaves</TabsTrigger>
                         )}
+                        {canAccessSelfService('leave:read:self') && (
+                            <TabsTrigger value="overtime" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><Timer className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Overtime</TabsTrigger>
+                        )}
                         {canAccessSelfService('payslip:read:self') && (
                             <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>Payslips</TabsTrigger>
                         )}
@@ -713,6 +719,15 @@ export default function EmployeePermalinkPage() {
                                 </div>
                             </CardContent>
                         </Card>
+                    </TabsContent>
+                    <TabsContent value="overtime" className="space-y-6">
+                        <OvertimeRequestPanel
+                            employee={targetEmployee}
+                            requests={overtimeRequests || []}
+                            description={isOwnAccount
+                                ? 'Ask for approval before working past your scheduled shift.'
+                                : `Overtime requests filed by ${targetEmployee?.name || 'this employee'}.`}
+                        />
                     </TabsContent>
 
                     <TabsContent value="payslips">

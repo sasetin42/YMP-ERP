@@ -1,45 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { format, setDate, subMonths, eachDayOfInterval } from 'date-fns';
-
-/**
- * Helper function representing the semi-monthly cutoff calculation
- * used globally across the application:
- * - 1st Cutoff: 26th of previous month to 10th of current month
- * - 2nd Cutoff: 11th of current month to 25th of current month
- */
-export function getSemiMonthlyCutoffPeriod(
-  selectedMonth: Date,
-  selectedPeriod: '1' | '2' | 1 | 2
-): {
-  startDate: Date;
-  endDate: Date;
-  cutoffType: '1st Cutoff' | '2nd Cutoff';
-  periodDays: Date[];
-} {
-  const periodStr = String(selectedPeriod);
-  let startDate: Date;
-  let endDate: Date;
-  let cutoffType: '1st Cutoff' | '2nd Cutoff';
-
-  if (periodStr === '1') {
-    startDate = setDate(subMonths(selectedMonth, 1), 26);
-    endDate = setDate(selectedMonth, 10);
-    cutoffType = '1st Cutoff';
-  } else {
-    startDate = setDate(selectedMonth, 11);
-    endDate = setDate(selectedMonth, 25);
-    cutoffType = '2nd Cutoff';
-  }
-
-  const periodDays = eachDayOfInterval({ start: startDate, end: endDate });
-
-  return {
-    startDate,
-    endDate,
-    cutoffType,
-    periodDays,
-  };
-}
+import { format } from 'date-fns';
+import {
+  getSemiMonthlyCutoffPeriod,
+  getDefaultAttendanceCutoff,
+} from '../payroll-cutoff';
 
 describe('Semi-monthly Payroll Cutoff Calculations', () => {
   it('correctly calculates 1st Cutoff for November 2026 (Oct 26, 2026 to Nov 10, 2026)', () => {
@@ -118,5 +82,35 @@ describe('Semi-monthly Payroll Cutoff Calculations', () => {
     expect(p2.cutoffType).toBe('2nd Cutoff');
     expect(format(p2.startDate, 'yyyy-MM-dd')).toBe('2026-06-11');
     expect(format(p2.endDate, 'yyyy-MM-dd')).toBe('2026-06-25');
+  });
+
+  it('resolves the default active cutoff for any day of the month including year rollover', () => {
+    // Nov 5 -> Nov 2026 1st Cutoff (Oct 26 - Nov 10)
+    expect(getDefaultAttendanceCutoff(new Date(2026, 10, 5))).toEqual({
+      year: 2026,
+      month: 10,
+      cutoff: '1',
+    });
+
+    // Nov 18 -> Nov 2026 2nd Cutoff (Nov 11 - Nov 25)
+    expect(getDefaultAttendanceCutoff(new Date(2026, 10, 18))).toEqual({
+      year: 2026,
+      month: 10,
+      cutoff: '2',
+    });
+
+    // Nov 30 -> Dec 2026 1st Cutoff (Nov 26 - Dec 10)
+    expect(getDefaultAttendanceCutoff(new Date(2026, 10, 30))).toEqual({
+      year: 2026,
+      month: 11,
+      cutoff: '1',
+    });
+
+    // Dec 28, 2026 -> Jan 2027 1st Cutoff (Dec 26, 2026 - Jan 10, 2027)
+    expect(getDefaultAttendanceCutoff(new Date(2026, 11, 28))).toEqual({
+      year: 2027,
+      month: 0,
+      cutoff: '1',
+    });
   });
 });

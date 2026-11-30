@@ -152,11 +152,10 @@ if (isDevHost) {
   async function warmPageAssets(html) {
     var urls = html.match(/\/_next\/static\/[^"'\\\s<>]+/g) || [];
     // A built dashboard page references 40+ initial chunks: webpack runtime,
-    // framework, layout, page and shared UI. Capping lower than the real list
-    // silently drops the page's own chunk, which only shows up offline.
-    var MAX_PAGE_ASSETS = 80;
+    // framework, layout, page and shared UI. Every JS/CSS reference is needed;
+    // capping the list silently drops the page's own chunk when offline.
     var unique = [];
-    for (var i = 0; i < urls.length && unique.length < MAX_PAGE_ASSETS; i += 1) {
+    for (var i = 0; i < urls.length; i += 1) {
       if (/\.(?:js|css)$/.test(urls[i]) && unique.indexOf(urls[i]) === -1) unique.push(urls[i]);
     }
     for (var j = 0; j < unique.length; j += 1) await warmAsset(unique[j]);
@@ -164,16 +163,15 @@ if (isDevHost) {
 
   /**
    * Client-side navigation. The HTML for this route was never requested by the
-   * browser, so fetch and store it; a later offline reload needs it. The
-   * sign-in warm also stores the route's chunks, which a navigation would
-   * already have loaded.
+   * browser, so fetch and store it; a later offline reload needs it. The same
+   * warm stores the page's chunks; cache checks keep already-loaded assets cheap.
    */
-  async function warmPageHtml(pageUrl, withPageAssets) {
+  async function warmPageHtml(pageUrl) {
     try {
       const cache = await caches.open(PAGES_CACHE);
       const cached = await cache.match(pageUrl.href, { ignoreSearch: true });
       if (cached) {
-        if (withPageAssets) await warmPageAssets(await cached.text());
+        await warmPageAssets(await cached.text());
         return;
       }
       const response = await fetch(pageUrl.href, {
@@ -184,9 +182,9 @@ if (isDevHost) {
       // or a stale HTTP cache entry must not be stored under this route.
       if (response.status !== 200 || response.redirected) return;
       if ((response.headers.get('content-type') || '').indexOf('text/html') !== 0) return;
-      const html = withPageAssets ? await response.clone().text() : null;
+      const html = await response.clone().text();
       await putInCache(PAGES_CACHE, pageUrl.href, response);
-      if (html) await warmPageAssets(html);
+      await warmPageAssets(html);
     } catch {
       // Warming is best effort; the page still works online.
     }
@@ -235,14 +233,14 @@ if (isDevHost) {
    * Warms a short list of app routes, e.g. the attendance screens a kiosk asks
    * for after sign-in. Sequential and cache-checked so it stays background work.
    */
-  async function warmPagePaths(paths, withPageAssets) {
+  async function warmPagePaths(paths) {
     if (self.navigator && self.navigator.onLine === false) return;
     if (isMeteredConnection()) return;
     for (var i = 0; i < paths.length; i += 1) {
       var url = new URL(paths[i], self.location.origin);
       if (url.origin !== self.location.origin) continue;
       url.search = '';
-      await warmPageHtml(url, withPageAssets);
+      await warmPageHtml(url);
     }
   }
 
@@ -250,12 +248,10 @@ if (isDevHost) {
     var data = event.data;
     if (!data || data.type !== 'warm-pages' || !Array.isArray(data.paths)) return;
     var paths = data.paths.filter(function(path) {
-      return typeof path === 'string' && path.charAt(0) === '/' && path.charAt(1) !== '/';
-    }).slice(0, 24);
+      return typeof path === 'string' && path.charAt(0) === '/';
+    });
     if (!paths.length) return;
-    // Callers warm the page's chunks by default; a caller may opt out when it
-    // only needs the HTML shell.
-    event.waitUntil(warmPagePaths(paths, data.assets !== false));
+    event.waitUntil(warmPagePaths(paths));
   });
 
   /** App Router navigation payload: pass through, warming the page HTML. */

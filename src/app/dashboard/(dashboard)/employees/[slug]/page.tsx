@@ -16,22 +16,34 @@ import {
     FileText, Clock, User, Download, Printer, HandCoins, 
     Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck, 
     ArrowLeft, Copy, Check, Timer, CalendarPlus,
-    CalendarCheck, CalendarDays, Hourglass, Banknote
+    CalendarCheck, CalendarDays, Hourglass, Banknote,
+    ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import {
     calculateSessionsMetrics,
     computeLateAndEarlyMinutes,
     employeeShiftWindow,
     formatMinutes,
+    resolveEarlyTimeInMinutes,
     sessionsFromRecord,
     shiftWindowLabel,
 } from '@/lib/attendance-logic';
+import {
+    getDefaultAttendanceCutoff,
+    getSemiMonthlyCutoffPeriod,
+    type SemiMonthlyCutoff,
+} from '@/lib/payroll-cutoff';
+import { isScheduledWorkday, resolvePayslipSettings, resolveSalaryConfig, selectPrimaryDoc } from '@/lib/salary-rates';
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import * as htmlToImage from 'html-to-image';
 import { useToast } from '@/hooks/use-toast';
 import { PayslipView } from '@/components/payslip-view';
 import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
+import { computePayslipsForPeriod, parsePayrollPeriod } from '@/lib/payroll-compute';
+import { holidayTypeShortLabel, type Holiday } from '@/lib/holidayData';
+import { getHolidayCalendar } from '@/lib/philippine-holidays';
+import { HolidayCalendar } from '@/components/holiday-calendar';
 import { Separator } from '@/components/ui/separator';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -57,6 +69,11 @@ const getStatusBadgeClass = (status: string) => {
   }
 };
 
+const MONTH_SHORT_NAMES = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+] as const;
+
 const getAttendanceBadgeClass = (status?: string) => {
     if (!status) return 'bg-muted text-muted-foreground border-border/60';
     switch (status.toLowerCase()) {
@@ -64,6 +81,8 @@ const getAttendanceBadgeClass = (status?: string) => {
       case 'in session': return 'bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/25';
       case 'absent': return 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/25';
       case 'rest day': return 'bg-muted/70 text-muted-foreground border-border/60';
+      case 'holiday': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25';
+      case 'upcoming': return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20';
       default: return 'bg-muted text-muted-foreground border-border/60';
     }
 };
@@ -112,18 +131,69 @@ export default function EmployeePermalinkPage() {
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: leaveTypes, loading: loadingLeaveTypes } = useCollection<any>('leaveTypes');
     const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
+    const { data: holidays } = useCollection<Holiday>('holidays');
+    const { data: sssContributionTable } = useCollection<any>('sssContributions');
+    const { data: philhealthContributionConfigData } = useCollection<any>('philhealthContributions');
+    const { data: pagibigContributionConfigData } = useCollection<any>('pagibigContributions');
+    const { data: withholdingTaxTable } = useCollection<any>('withholdingTaxBrackets');
     const { data: shiftTemplates } = useCollection<any>('shifts');
     const { data: salaryConfigDocs } = useCollection<any>('salaryConfig');
     const { data: payslipSettingsData } = useCollection<any>('payslipSettings');
+    const { data: settingsData } = useCollection<any>('settings');
     const { data: systemSettingsData } = useCollection<any>('systemSettings');
     const salaryConfig = useMemo(
-        () => (salaryConfigDocs || []).find((d: any) => d.id === 'main') || (salaryConfigDocs || [])[0] || null,
+        () => resolveSalaryConfig(selectPrimaryDoc(salaryConfigDocs)),
         [salaryConfigDocs]
     );
-    const [attendanceRangeDays, setAttendanceRangeDays] = useState<7 | 14 | 30>(14);
+    const philhealthContributionConfig = useMemo(
+        () => (philhealthContributionConfigData || [])[0] || {},
+        [philhealthContributionConfigData]
+    );
+    const pagibigContributionConfig = useMemo(
+        () => (pagibigContributionConfigData || [])[0] || {},
+        [pagibigContributionConfigData]
+    );
+    const defaultCutoff = useMemo(() => getDefaultAttendanceCutoff(), []);
+    const [attendanceCutoff, setAttendanceCutoff] = useState<SemiMonthlyCutoff>(defaultCutoff.cutoff);
+    const [attendanceYear, setAttendanceYear] = useState<number>(defaultCutoff.year);
+    const [attendanceMonth, setAttendanceMonth] = useState<number>(defaultCutoff.month);
+    const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
+
+    const selectedAttendanceMonthDate = useMemo(
+        () => new Date(attendanceYear, attendanceMonth, 1),
+        [attendanceYear, attendanceMonth]
+    );
+
+    const attendanceCutoffPeriod = useMemo(
+        () => getSemiMonthlyCutoffPeriod(selectedAttendanceMonthDate, attendanceCutoff),
+        [selectedAttendanceMonthDate, attendanceCutoff]
+    );
+
+    const availableAttendanceYears = useMemo(() => {
+        const currentYear = new Date().getFullYear();
+        const yearSet = new Set<number>([attendanceYear, defaultCutoff.year]);
+        for (let y = currentYear - 4; y <= currentYear + 2; y++) {
+            yearSet.add(y);
+        }
+        (dailyAttendance || []).forEach((doc: any) => {
+            if (typeof doc?.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(doc.id)) {
+                const parsedYear = Number(doc.id.slice(0, 4));
+                if (Number.isFinite(parsedYear)) yearSet.add(parsedYear);
+            }
+        });
+        return Array.from(yearSet).sort((a, b) => b - a);
+    }, [dailyAttendance, attendanceYear, defaultCutoff.year]);
+
+    const handleResetAttendanceCutoff = useCallback(() => {
+        const current = getDefaultAttendanceCutoff();
+        setAttendanceYear(current.year);
+        setAttendanceMonth(current.month);
+        setAttendanceCutoff(current.cutoff);
+        setIsMonthPickerOpen(false);
+    }, []);
 
     const [isPayslipModalOpen, setIsPayslipModalOpen] = useState(false);
-    const [selectedPayslip, setSelectedPayslip] = useState<any | null>(null);
+    const [selectedPayslipRunId, setSelectedPayslipRunId] = useState<string | null>(null);
     const [isLeaveDialogOpen, setIsLeaveDialogOpen] = useState(false);
     const [isSubmittingLeave, setIsSubmittingLeave] = useState(false);
     const [copiedPermalink, setCopiedPermalink] = useState(false);
@@ -194,8 +264,18 @@ export default function EmployeePermalinkPage() {
         [isOwnAccount, userPermissions, hasPermission, canViewAnyEmployee]
     );
 
-    const systemSettings = useMemo(() => systemSettingsData?.[0] || {}, [systemSettingsData]);
-    const payslipSettings = useMemo(() => payslipSettingsData?.[0] || {}, [payslipSettingsData]);
+    const systemSettings = useMemo(
+        () =>
+            (settingsData || []).find((d: any) => d.id === 'main') ||
+            settingsData?.[0] ||
+            systemSettingsData?.[0] ||
+            {},
+        [settingsData, systemSettingsData]
+    );
+    const payslipSettings = useMemo(
+        () => resolvePayslipSettings(selectPrimaryDoc(payslipSettingsData)),
+        [payslipSettingsData]
+    );
 
     const userLeaveRequests = useMemo(() => {
         if (!targetEmployee || !leaveRequests) return [];
@@ -212,25 +292,89 @@ export default function EmployeePermalinkPage() {
 
     const userPayslips = useMemo(() => {
         if (!targetEmployee || !payrollHistory) return [];
+
+        const matchesEmployee = (p: any) =>
+            p.numericId === targetEmployee.id ||
+            p.employeeId === targetEmployee.id ||
+            (targetEmployee.employeeId && p.employeeId === targetEmployee.employeeId) ||
+            p.employeeName === targetEmployee.name;
+
         return payrollHistory
-            .flatMap((run) =>
-                (Array.isArray(run.payslips) ? run.payslips : []).map((p: any) => ({
-                    ...p,
-                    runId: run.id,
-                    runPeriod: run.period,
-                    runDate: run.runDate,
-                    cutoff: run.cutoff,
-                }))
-            )
-            .filter(
-                (p) =>
-                    p.employeeId === targetEmployee.id ||
-                    p.employeeId === targetEmployee.employeeId ||
-                    p.employeeName === targetEmployee.name
-            )
+            .flatMap((run) => {
+                const isFrozen = run.status === 'Completed' || run.accountingStatus === 'Paid';
+                const storedSlips = Array.isArray(run.payslips) ? run.payslips : [];
+                const storedMatch = storedSlips.find(matchesEmployee);
+                const parsed = !isFrozen ? parsePayrollPeriod(run) : null;
+
+                if (parsed) {
+                    const liveSlips = computePayslipsForPeriod({
+                        startDate: parsed.startDate,
+                        endDate: parsed.endDate,
+                        payrollType: parsed.payrollType,
+                        selectedPeriod: parsed.selectedPeriod,
+                        employees: [targetEmployee],
+                        dailyAttendance: dailyAttendance || [],
+                        salaryConfig: salaryConfig || {},
+                        shiftTemplates: shiftTemplates || [],
+                        leaveRequests: leaveRequests || [],
+                        overtimeRequests: overtimeRequests || [],
+                        holidays: holidays || [],
+                        sssContributionTable: sssContributionTable || [],
+                        philhealthContributionConfig,
+                        pagibigContributionConfig,
+                        withholdingTaxTable: withholdingTaxTable || [],
+                    });
+                    if (liveSlips.length > 0) {
+                        return liveSlips.map((p: any) => ({
+                            ...p,
+                            runId: run.id,
+                            runPeriod: run.period,
+                            runDate: run.runDate,
+                            cutoff: run.cutoff,
+                            runStatus: run.status,
+                            accountingStatus: run.accountingStatus,
+                            paymentStatus: storedMatch?.paymentStatus || 'Pending',
+                            isLive: true,
+                        }));
+                    }
+                }
+
+                return storedSlips
+                    .filter(matchesEmployee)
+                    .map((p: any) => ({
+                        ...p,
+                        empNo: p.empNo || targetEmployee.empNo || '',
+                        runId: run.id,
+                        runPeriod: run.period,
+                        runDate: run.runDate,
+                        cutoff: run.cutoff,
+                        runStatus: run.status,
+                        accountingStatus: run.accountingStatus,
+                        paymentStatus: p.paymentStatus || (isFrozen ? 'Paid' : 'Pending'),
+                        isLive: !isFrozen,
+                    }));
+            })
             .sort((a, b) => new Date(b.runDate || 0).getTime() - new Date(a.runDate || 0).getTime())
             .slice(0, 20);
-    }, [targetEmployee, payrollHistory]);
+    }, [
+        targetEmployee,
+        payrollHistory,
+        dailyAttendance,
+        salaryConfig,
+        shiftTemplates,
+        leaveRequests,
+        overtimeRequests,
+        holidays,
+        sssContributionTable,
+        philhealthContributionConfig,
+        pagibigContributionConfig,
+        withholdingTaxTable,
+    ]);
+
+    const selectedPayslip = useMemo(
+        () => (selectedPayslipRunId ? userPayslips.find((p) => p.runId === selectedPayslipRunId) || null : null),
+        [selectedPayslipRunId, userPayslips]
+    );
 
     const resolveEmployeeDayRecord = useCallback(
         (dayDoc: any, emp: Employee) => {
@@ -247,16 +391,29 @@ export default function EmployeePermalinkPage() {
         []
     );
 
+    const dailyAttendanceByDate = useMemo(() => {
+        const map = new Map<string, any>();
+        (dailyAttendance || []).forEach((att: any) => {
+            if (typeof att?.id === 'string') map.set(att.id, att);
+        });
+        return map;
+    }, [dailyAttendance]);
+
+    // Company holidays + Philippine presets that fall inside the cut-off, so the
+    // attendance table and the calendar below it always agree.
+    const attendanceHolidayByDate = useMemo(() => {
+        const years = Array.from(new Set(attendanceCutoffPeriod.periodDays.map((day) => day.getFullYear())));
+        return new Map(getHolidayCalendar(holidays, years).map((holiday) => [holiday.date, holiday]));
+    }, [attendanceCutoffPeriod, holidays]);
+
     const recentAttendance = useMemo(() => {
-        if (!targetEmployee || !dailyAttendance) return [];
-        const today = new Date();
+        if (!targetEmployee) return [];
+        const todayStart = startOfDay(new Date());
         const empShift = targetEmployee.shift || '';
-        const records = [];
-        for (let i = 0; i < attendanceRangeDays; i++) {
-            const date = new Date(today);
-            date.setDate(today.getDate() - i);
+
+        return attendanceCutoffPeriod.periodDays.map((date) => {
             const dateKey = format(date, 'yyyy-MM-dd');
-            const dayDoc = dailyAttendance.find((att: any) => att.id === dateKey);
+            const dayDoc = dailyAttendanceByDate.get(dateKey);
             const employeeRecord = resolveEmployeeDayRecord(dayDoc, targetEmployee);
             const sessions = employeeRecord
                 ? sessionsFromRecord(employeeRecord, empShift, salaryConfig)
@@ -267,14 +424,19 @@ export default function EmployeePermalinkPage() {
             const openSession = sessions.find((s) => !s.clockOut) || null;
             const clockIn = sessions[0]?.clockIn || employeeRecord?.clockIn || null;
             const clockOut = openSession ? null : metrics?.clockOut || employeeRecord?.clockOut || null;
-            const isWeekend = getDay(date) === 0 || getDay(date) === 6;
+            const isRestDay = !isScheduledWorkday(date, salaryConfig);
+            const isFutureDay = startOfDay(date).getTime() > todayStart.getTime();
+            const holiday = attendanceHolidayByDate.get(dateKey);
 
             let status = 'Absent';
             if (openSession) status = 'In Session';
             else if (clockIn || employeeRecord?.status?.toLowerCase() === 'present') status = 'Present';
-            else if (isWeekend) status = 'Rest Day';
+            else if (holiday) status = 'Holiday';
+            else if (isFutureDay) status = 'Upcoming';
+            else if (isRestDay) status = 'Rest Day';
 
             const workedMins = metrics?.netWorkMinutes ?? employeeRecord?.workedMinutes ?? 0;
+            const overtimeMins = metrics?.overtimeMinutes ?? 0;
             const workHours = workedMins > 0 ? formatMinutes(workedMins) : openSession ? 'In progress' : '—';
             const shiftLabel = employeeRecord?.nightShift?.clockIn
                 ? 'Night Shift'
@@ -286,25 +448,55 @@ export default function EmployeePermalinkPage() {
                 clockIn,
                 clockOut,
                 resolvedShiftWindow,
-                salaryConfig?.gracePeriodInMinutes || 0
+                salaryConfig?.gracePeriodInMinutes || 0,
+                resolveEarlyTimeInMinutes(salaryConfig)
             );
 
-            records.push({
+            return {
                 date: dateKey,
                 dayName: format(date, 'EEEE'),
                 status,
+                holidayName: holiday?.name,
+                holidayType: holiday?.type,
                 shiftLabel,
                 shiftWindow: shiftWindowText,
                 clockIn: clockIn || '—',
                 clockOut: clockOut || '—',
                 workHours,
-                overtime: metrics?.overtimeMinutes ? formatMinutes(metrics.overtimeMinutes) : '—',
+                workedMins,
+                overtimeMins,
+                overtime: overtimeMins > 0 ? formatMinutes(overtimeMins) : '—',
                 late: lateMins > 0 ? formatMinutes(lateMins) : '—',
                 early: earlyMins > 0 ? formatMinutes(earlyMins) : '—',
-            });
-        }
-        return records;
-    }, [targetEmployee, dailyAttendance, attendanceRangeDays, resolveEmployeeDayRecord, salaryConfig, shiftWindowText, resolvedShiftWindow]);
+            };
+        });
+    }, [
+        targetEmployee,
+        attendanceCutoffPeriod,
+        attendanceHolidayByDate,
+        dailyAttendanceByDate,
+        resolveEmployeeDayRecord,
+        salaryConfig,
+        shiftWindowText,
+        resolvedShiftWindow,
+    ]);
+
+    const cutoffSummary = useMemo(() => {
+        let present = 0;
+        let absent = 0;
+        let holidayCount = 0;
+        let workedMinutes = 0;
+        let overtimeMinutes = 0;
+        recentAttendance.forEach((rec) => {
+            if (rec.status === 'Present' || rec.status === 'In Session') present++;
+            else if (rec.status === 'Absent') absent++;
+            // Counted separately: a holiday the employee worked is still a holiday in this cutoff.
+            if (rec.holidayName) holidayCount++;
+            workedMinutes += rec.workedMins;
+            overtimeMinutes += rec.overtimeMins;
+        });
+        return { present, absent, holidayCount, workedMinutes, overtimeMinutes };
+    }, [recentAttendance]);
 
     const monthAttendance = useMemo(() => {
         if (!targetEmployee || !dailyAttendance) return { present: 0, totalMinutes: 0 };
@@ -442,6 +634,7 @@ export default function EmployeePermalinkPage() {
                 quality: 0.95,
                 pixelRatio: 2,
                 backgroundColor: '#ffffff',
+                skipFonts: true,
             });
             const link = document.createElement('a');
             link.download = `Payslip-${targetEmployee?.name?.replace(/\s+/g, '_')}-${selectedPayslip?.runPeriod || 'record'}.png`;
@@ -858,7 +1051,7 @@ export default function EmployeePermalinkPage() {
 
                     <TabsContent value="attendance">
                         <Card>
-                            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <CardHeader className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                                 <div>
                                     <div className="flex items-center gap-2">
                                         <CardTitle>Recent Attendance History</CardTitle>
@@ -867,32 +1060,189 @@ export default function EmployeePermalinkPage() {
                                             Live
                                         </span>
                                     </div>
-                                    <CardDescription>Realtime attendance log for the last {attendanceRangeDays} days.</CardDescription>
+                                    <CardDescription>
+                                        {attendanceCutoff === '1' ? '1st Cut off' : '2nd Cut off'} ·{' '}
+                                        {format(attendanceCutoffPeriod.startDate, 'MMM dd, yyyy')} –{' '}
+                                        {format(attendanceCutoffPeriod.endDate, 'MMM dd, yyyy')} (
+                                        {attendanceCutoffPeriod.periodDays.length} days)
+                                    </CardDescription>
                                 </div>
-                                <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5 shrink-0">
-                                    {([7, 14, 30] as const).map((days) => (
-                                        <button
-                                            key={days}
-                                            type="button"
-                                            onClick={() => setAttendanceRangeDays(days)}
-                                            className={cn(
-                                                'rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
-                                                attendanceRangeDays === days
-                                                    ? 'bg-card text-foreground shadow-sm'
-                                                    : 'text-muted-foreground hover:text-foreground'
-                                            )}
-                                        >
-                                            {days}d
-                                        </button>
-                                    ))}
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <Popover open={isMonthPickerOpen} onOpenChange={setIsMonthPickerOpen}>
+                                        <PopoverTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                className="h-9 gap-2 px-3 text-xs font-semibold"
+                                                aria-label="Select month and year"
+                                            >
+                                                <CalendarIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                                                <span>{format(selectedAttendanceMonthDate, 'MMMM yyyy')}</span>
+                                                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                                            </Button>
+                                        </PopoverTrigger>
+                                        <PopoverContent className="w-[272px] p-3" align="end">
+                                            <div className="mb-3 flex items-center justify-between gap-1.5">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    className="h-8 w-8 shrink-0"
+                                                    aria-label="Previous year"
+                                                    onClick={() => setAttendanceYear((y) => y - 1)}
+                                                >
+                                                    <ChevronLeft className="h-4 w-4" />
+                                                </Button>
+                                                <Select
+                                                    value={String(attendanceYear)}
+                                                    onValueChange={(val) => setAttendanceYear(Number(val))}
+                                                >
+                                                    <SelectTrigger
+                                                        aria-label="Select year"
+                                                        className="h-8 flex-1 justify-center gap-1.5 px-2.5 text-xs font-semibold"
+                                                    >
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent className="max-h-56">
+                                                        {availableAttendanceYears.map((yr) => (
+                                                            <SelectItem key={yr} value={String(yr)}>
+                                                                {yr}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    className="h-8 w-8 shrink-0"
+                                                    aria-label="Next year"
+                                                    onClick={() => setAttendanceYear((y) => y + 1)}
+                                                >
+                                                    <ChevronRight className="h-4 w-4" />
+                                                </Button>
+                                            </div>
+                                            <div className="grid grid-cols-3 gap-1.5">
+                                                {MONTH_SHORT_NAMES.map((label, monthIndex) => {
+                                                    const isSelected = monthIndex === attendanceMonth;
+                                                    const isCurrentCutoffMonth =
+                                                        attendanceYear === defaultCutoff.year &&
+                                                        monthIndex === defaultCutoff.month;
+                                                    return (
+                                                        <button
+                                                            key={label}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setAttendanceMonth(monthIndex);
+                                                                setIsMonthPickerOpen(false);
+                                                            }}
+                                                            className={cn(
+                                                                'h-8 rounded-md text-xs font-medium transition-colors',
+                                                                isSelected
+                                                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                                                    : 'text-foreground hover:bg-muted',
+                                                                !isSelected &&
+                                                                    isCurrentCutoffMonth &&
+                                                                    'ring-1 ring-inset ring-primary/40 text-primary font-semibold'
+                                                            )}
+                                                        >
+                                                            {label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5">
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    {attendanceCutoff === '1' ? '26th prev – 10th' : '11th – 25th'}
+                                                </span>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="xs"
+                                                    onClick={handleResetAttendanceCutoff}
+                                                    className="text-primary hover:text-primary"
+                                                >
+                                                    Current Cut off
+                                                </Button>
+                                            </div>
+                                        </PopoverContent>
+                                    </Popover>
+
+                                    <div
+                                        role="group"
+                                        aria-label="Cut off period"
+                                        className="inline-flex h-9 items-center rounded-lg border border-border/70 bg-muted/40 p-0.5 shrink-0"
+                                    >
+                                        {([
+                                            { value: '1', label: '1st Cut off' },
+                                            { value: '2', label: '2nd Cut off' },
+                                        ] as const).map((option) => (
+                                            <button
+                                                key={option.value}
+                                                type="button"
+                                                onClick={() => setAttendanceCutoff(option.value)}
+                                                className={cn(
+                                                    'h-8 rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap',
+                                                    attendanceCutoff === option.value
+                                                        ? 'bg-card text-foreground shadow-sm'
+                                                        : 'text-muted-foreground hover:text-foreground'
+                                                )}
+                                            >
+                                                {option.label}
+                                            </button>
+                                        ))}
+                                    </div>
                                 </div>
                             </CardHeader>
                             <CardContent className="space-y-4">
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-border/70 bg-muted/25 p-3.5">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 rounded-xl border border-border/70 bg-muted/25 p-3.5">
                                     <InfoField label="Assigned Shift" value={targetEmployee.shift || 'Regular Shift'} />
                                     <InfoField label="Shift Schedule" value={shiftWindowText} mono />
-                                    <InfoField label="Shift Type" value={resolvedShiftWindow.isNight ? 'Overnight (Night)' : 'Day Shift'} />
+                                    <InfoField
+                                        label="Work Week"
+                                        value={
+                                            salaryConfig.workDaysPerWeek >= 7
+                                                ? '7 days (Daily)'
+                                                : salaryConfig.workDaysPerWeek >= 6
+                                                    ? '6 days (Mon–Sat)'
+                                                    : '5 days (Mon–Fri)'
+                                        }
+                                    />
                                     <InfoField label="Required Hours" value={`${requiredWorkHours}h / day`} mono />
+                                    <InfoField label="Grace Period" value={`${salaryConfig.gracePeriodInMinutes ?? 0} mins`} mono />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border/60 bg-background px-3.5 py-2 text-xs">
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-muted-foreground">Present:</span>
+                                        <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                            {cutoffSummary.present}d
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-muted-foreground">Absent:</span>
+                                        <span className="font-mono font-semibold text-red-600 dark:text-red-400 tabular-nums">
+                                            {cutoffSummary.absent}d
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-muted-foreground">Holidays:</span>
+                                        <span className="font-mono font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                                            {cutoffSummary.holidayCount}d
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-muted-foreground">Rendered:</span>
+                                        <span className="font-mono font-semibold text-foreground tabular-nums">
+                                            {cutoffSummary.workedMinutes > 0 ? formatMinutes(cutoffSummary.workedMinutes) : '0h 0m'}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-muted-foreground">Overtime:</span>
+                                        <span className="font-mono font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                                            {cutoffSummary.overtimeMinutes > 0 ? formatMinutes(cutoffSummary.overtimeMinutes) : '—'}
+                                        </span>
+                                    </div>
                                 </div>
                                 <div className="overflow-x-auto">
                                     <Table>
@@ -911,8 +1261,8 @@ export default function EmployeePermalinkPage() {
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                            {recentAttendance.map((rec, i) => (
-                                                <TableRow key={i}>
+                                            {recentAttendance.map((rec) => (
+                                                <TableRow key={rec.date}>
                                                     <TableCell className="font-mono text-xs">{rec.date}</TableCell>
                                                     <TableCell className="text-sm">{rec.dayName}</TableCell>
                                                     <TableCell>
@@ -925,6 +1275,11 @@ export default function EmployeePermalinkPage() {
                                                         <Badge variant="outline" className={cn('font-medium', getAttendanceBadgeClass(rec.status))}>
                                                             {rec.status}
                                                         </Badge>
+                                                        {rec.holidayName && (
+                                                            <p className="mt-1 max-w-[170px] truncate text-[10px] text-muted-foreground">
+                                                                {rec.holidayName} · {holidayTypeShortLabel(rec.holidayType)}
+                                                            </p>
+                                                        )}
                                                     </TableCell>
                                                     <TableCell className="font-mono text-xs">{rec.clockIn}</TableCell>
                                                     <TableCell className="font-mono text-xs">{rec.clockOut}</TableCell>
@@ -937,6 +1292,17 @@ export default function EmployeePermalinkPage() {
                                         </TableBody>
                                     </Table>
                                 </div>
+                            </CardContent>
+                        </Card>
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="text-base">Company Calendar &amp; Holidays</CardTitle>
+                                <CardDescription>
+                                    Regular, special non-working and company holidays behind this cut-off&apos;s attendance and payroll.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="min-w-0">
+                                <HolidayCalendar variant="panel" />
                             </CardContent>
                         </Card>
                     </TabsContent>
@@ -1052,7 +1418,15 @@ export default function EmployeePermalinkPage() {
                                                     <TableCell className="font-mono text-xs text-muted-foreground">{formatCurrency(Number(p.totalDeductions || 0))}</TableCell>
                                                     <TableCell className="font-mono text-sm font-semibold text-foreground">{formatCurrency(Number(p.netPay || 0))}</TableCell>
                                                     <TableCell className="text-right">
-                                                        <Button variant="outline" size="sm" onClick={() => { setSelectedPayslip(p); setIsPayslipModalOpen(true); }}>
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={() => {
+                                                                setSelectedPayslipRunId(p.runId);
+                                                                setIsPayslipModalOpen(true);
+                                                            }}
+                                                        >
                                                             <FileText className="mr-1.5 h-3.5 w-3.5" /> View Payslip
                                                         </Button>
                                                     </TableCell>
@@ -1198,28 +1572,59 @@ export default function EmployeePermalinkPage() {
 
             {/* Payslip Modal */}
             <Dialog open={isPayslipModalOpen} onOpenChange={setIsPayslipModalOpen}>
-                <DialogContent className="sm:max-w-3xl">
-                    <DialogHeader>
-                        <DialogTitle>Payslip for {selectedPayslip?.employeeName || targetEmployee.name}</DialogTitle>
-                    </DialogHeader>
-                    <div className="max-h-[70vh] overflow-y-auto pr-4">
+                <DialogContent className="flex max-h-[92vh] w-[96vw] max-w-[1060px] flex-col overflow-hidden">
+                    <DialogHeader className="shrink-0 pr-8">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <DialogTitle className="flex items-center gap-2">
+                                <FileText className="h-5 w-5 text-primary" />
+                                <span>Payslip for {selectedPayslip?.employeeName || targetEmployee.name}</span>
+                            </DialogTitle>
+                            {selectedPayslip?.isLive ? (
+                                <Badge
+                                    variant="outline"
+                                    className="gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live • Realtime Synced
+                                </Badge>
+                            ) : selectedPayslip ? (
+                                <Badge
+                                    variant="outline"
+                                    className="border-primary/30 bg-primary/10 text-[10px] font-semibold text-primary"
+                                >
+                                    Finalized • {selectedPayslip.paymentStatus || 'Paid'}
+                                </Badge>
+                            ) : null}
+                        </div>
                         {selectedPayslip && (
-                            <PayslipView
-                                ref={payslipRef}
-                                payslip={selectedPayslip}
-                                employee={targetEmployee}
-                                leaveTypes={leaveTypes}
-                                payslipSettings={payslipSettings}
-                                systemSettings={systemSettings}
-                            />
+                            <DialogDescription>
+                                Run ID: {selectedPayslip.runId} · Period: {selectedPayslip.runPeriod}
+                                {selectedPayslip.cutoff ? ` · ${selectedPayslip.cutoff}` : ''}
+                            </DialogDescription>
+                        )}
+                    </DialogHeader>
+                    <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                        {selectedPayslip && (
+                            <div className="rounded-xl border border-border/70 bg-muted/20 p-2 sm:p-3">
+                                <PayslipView
+                                    ref={payslipRef}
+                                    payslip={selectedPayslip}
+                                    employee={targetEmployee}
+                                    leaveTypes={leaveTypes || []}
+                                    payslipSettings={payslipSettings}
+                                    systemSettings={systemSettings}
+                                />
+                            </div>
                         )}
                     </div>
-                    <DialogFooter className="mt-4 no-print flex-col sm:flex-row sm:justify-end gap-2">
-                        <Button variant="outline" onClick={() => setIsPayslipModalOpen(false)}>Close</Button>
-                        <Button variant="outline" onClick={handlePrintPayslip}>
+                    <DialogFooter className="no-print shrink-0 flex-col gap-2 border-t pt-3 sm:flex-row sm:justify-end">
+                        <Button type="button" variant="outline" onClick={() => setIsPayslipModalOpen(false)}>
+                            Close
+                        </Button>
+                        <Button type="button" variant="outline" onClick={handlePrintPayslip}>
                             <Printer className="mr-2 h-4 w-4" /> Print
                         </Button>
-                        <Button onClick={handleDownloadPayslip}>
+                        <Button type="button" onClick={handleDownloadPayslip}>
                             <Download className="mr-2 h-4 w-4" /> Download Payslip
                         </Button>
                     </DialogFooter>

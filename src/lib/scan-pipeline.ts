@@ -345,12 +345,9 @@ export async function runScanPipeline(
     // Get current attendance status to check for existing clock-in
     // A scan that closes an open session is a clock-out, which the window never
     // blocks — otherwise strict hours could strand somebody mid-shift.
-    const shiftTemplate = (deps.shiftTemplates || []).find(
-        (template: any) => template.name === empShift
-    );
     // `restrictTime` is the only setting that lets the clock refuse a clock-in.
     const shiftValidation = deps.restrictTime
-        ? validateShiftTime(empShift, now, alreadyClockedIn, shiftTemplate, deps.salaryConfig)
+        ? validateShiftTime(empShift, now, alreadyClockedIn, deps.salaryConfig, shiftWindow)
         : { isValid: true, message: '' };
 
     if (!shiftValidation.isValid) {
@@ -384,8 +381,10 @@ export async function runScanPipeline(
         return;
     }
 
-    // Determine the shift from the profile, then from the window itself so a
-    // custom overnight schedule is recorded as a night shift under any name.
+    // Determine the shift from the profile, then from the window itself: a
+    // custom overnight schedule is recorded as a night shift under any name,
+    // and an employee with no Day/Night label (or a custom day window) simply
+    // uses the day slot. A badge is never refused for a missing slot label.
     const normalizedShift = empShift.toLowerCase();
     const shiftKey = normalizedShift.includes('night')
         ? 'nightShift'
@@ -393,23 +392,7 @@ export async function runScanPipeline(
             ? 'dayShift'
             : shiftWindow.isNight
                 ? 'nightShift'
-                : null;
-
-    if (!shiftKey) {
-        deps.trace({
-            raw: cleanedData,
-            employeeName: employee.name,
-            employeeId: employee.id,
-            outcome: 'error',
-            detail: 'Shift is not configured as Day or Night',
-        });
-        deps.toast({
-            variant: 'destructive',
-            title: 'Invalid Shift Configuration',
-            description: 'Employee shift is not properly configured.',
-        });
-        return;
-    }
+                : 'dayShift';
 
     const shiftDisplayName = shiftKey === 'nightShift' ? 'Night' : 'Day';
 

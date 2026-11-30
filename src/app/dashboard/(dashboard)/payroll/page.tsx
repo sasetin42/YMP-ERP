@@ -13,7 +13,7 @@ import {
     TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { MoreHorizontal, PlayCircle, Calendar as CalendarIcon, FileDown, Eye, Download, Search, Trash2, DollarSign, AlertCircle, CheckCircle, Users, Loader2, Link as LinkIcon, Wallet, Landmark, Banknote, ShieldCheck, Receipt, Coins, RefreshCw, Sparkles, Check } from "lucide-react";
+import { MoreHorizontal, PlayCircle, Calendar as CalendarIcon, ChevronRight, FileDown, Eye, Download, Search, Trash2, DollarSign, AlertCircle, CheckCircle, Users, Loader2, Link as LinkIcon, Wallet, Landmark, Banknote, ShieldCheck, Receipt, Coins, RefreshCw, Sparkles, Check } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -33,7 +33,7 @@ import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import type { DateRange } from 'react-day-picker';
-import { format, startOfMonth, endOfMonth, parseISO, isWithinInterval, subMonths, setDate, differenceInMilliseconds, parse, isSameDay, isAfter, differenceInDays, isValid, lastDayOfMonth } from 'date-fns';
+import { format, startOfMonth, endOfMonth, parseISO, isWithinInterval, subMonths, setDate, differenceInMilliseconds, isSameDay, isAfter, isValid, lastDayOfMonth } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -46,6 +46,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import type { Account } from '@/lib/chartOfAccountsData';
 import { SYSTEM_ACCOUNTS } from '@/lib/constants';
 import {
+    buildPayrollAccrualAdjustment,
     buildPayrollAccrualSplits,
     buildPayrollPaymentSplits,
     canProcessPayrollPayment,
@@ -56,6 +57,7 @@ import {
     getMissingPayrollPaymentAccounts,
     getPayrollAccountingAccounts,
     roundMoney,
+    summarizePayslips,
 } from '@/lib/payroll-accounting';
 import type { JournalEntry } from '@/lib/journalData';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -70,14 +72,15 @@ const PayrollPayslipTab = dynamic(() => import('@/components/payroll-payslip-tab
     ssr: false,
     loading: () => <div className="h-64 animate-pulse rounded-xl bg-muted/40" />,
 });
-import { useCollection, useCollectionsFreshness, setDocument, deleteDocument, updateDocument, addDocument, writeBatchOperation } from '@/lib/firestore';
+import { useCollection, useCollectionsFreshness, useCollectionsLoaded, getDocument, setDocument, deleteDocument, updateDocument, addDocument, writeBatchOperation } from '@/lib/firestore';
 import type { PayrollRun } from '@/lib/payrollData';
-import type { Holiday } from '@/lib/holidayData';
+import { holidayTypeShortLabel, type Holiday } from '@/lib/holidayData';
 import Link from 'next/link';
 
 
 import { formatMinutes } from '@/lib/attendance-logic';
-import { computePayslipsForPeriod } from '@/lib/payroll-compute';
+import { computePayslipsForPeriod, parsePayrollPeriod } from '@/lib/payroll-compute';
+import { resolveSalaryConfig, selectPrimaryDoc } from '@/lib/salary-rates';
 
 const sanitizeProfilePictureForStorage = (value?: string): string | undefined => {
     if (!value || typeof value !== 'string') return undefined;
@@ -110,6 +113,23 @@ const PAYROLL_DATA_COLLECTIONS = [
     'systemSettings',
 ];
 
+// Exactly the collections `computePayslipsForPeriod` reads. Payment waits for
+// every one of them, so no figure can be frozen from a half-loaded snapshot.
+const PAYROLL_COMPUTE_COLLECTIONS = [
+    'payrollHistory',
+    'employees',
+    'salaryConfig',
+    'shifts',
+    'leaveRequests',
+    'overtimeRequests',
+    'dailyAttendance',
+    'holidays',
+    'sssContributions',
+    'philhealthContributions',
+    'pagibigContributions',
+    'withholdingTaxBrackets',
+];
+
 const getStatusBadgeVariant = (status: 'Completed' | 'Pending') => {
     switch (status) {
         case 'Completed': return 'bg-green-100 text-green-800 border-green-200';
@@ -119,44 +139,20 @@ const getStatusBadgeVariant = (status: 'Completed' | 'Pending') => {
 }
 
 
-function parsePayrollPeriod(run: any): { startDate: Date; endDate: Date; payrollType: string; selectedPeriod: string } | null {
-    if (!run?.period) return null;
-    const parts = String(run.period).split(/\s*-\s*/);
-    if (parts.length !== 2) return null;
-
-    const startDate = parse(parts[0].trim(), 'MMM d, yyyy', new Date());
-    const endDate = parse(parts[1].trim(), 'MMM d, yyyy', new Date());
-    if (!isValid(startDate) || !isValid(endDate) || startDate > endDate) return null;
-
-    const spanDays = differenceInDays(endDate, startDate) + 1;
-    const payrollType = run.cutoff === 'Monthly' || spanDays > 20 ? 'monthly' : 'semi-monthly';
-    const selectedPeriod =
-        run.cutoff === '2nd Cutoff'
-            ? '2'
-            : run.cutoff === '1st Cutoff'
-                ? '1'
-                : endDate.getDate() >= 20
-                    ? '2'
-                    : '1';
-
-    return { startDate, endDate, payrollType, selectedPeriod };
-}
-
-
 export default function PayrollPage() {
     const [payrollType, setPayrollType] = useState('semi-monthly');
     const [selectedMonth, setSelectedMonth] = useState<Date>(new Date());
     const [selectedPeriod, setSelectedPeriod] = useState('1');
     const [customDateRange, setCustomDateRange] = useState<DateRange | undefined>();
 
-    const { data: salaryConfigData, loading: loadingSalaryConfig } = useCollection<any>('salaryConfig');
-    const { data: payrollHistory, loading: loadingHistory } = useCollection<PayrollRun>('payrollHistory');
-    const { data: employees, loading: loadingEmployees } = useCollection<any>('employees');
-    const { data: shiftTemplates, loading: loadingShifts } = useCollection<any>('shifts');
-    const { data: leaveRequests, loading: loadingLeaves } = useCollection<any>('leaveRequests');
+    const { data: salaryConfigData } = useCollection<any>('salaryConfig');
+    const { data: payrollHistory } = useCollection<PayrollRun>('payrollHistory');
+    const { data: employees } = useCollection<any>('employees');
+    const { data: shiftTemplates } = useCollection<any>('shifts');
+    const { data: leaveRequests } = useCollection<any>('leaveRequests');
     const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
     const { data: chartOfAccounts, loading: loadingAccounts } = useCollection<Account>('accounts');
-    const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
+    const { data: dailyAttendance } = useCollection<any>('dailyAttendance');
     const { data: sssContributionTable } = useCollection<any>('sssContributions');
     const { data: philhealthContributionConfigData } = useCollection<any>('philhealthContributions');
     const { data: pagibigContributionConfigData } = useCollection<any>('pagibigContributions');
@@ -164,10 +160,12 @@ export default function PayrollPage() {
     const { data: holidays } = useCollection<Holiday>('holidays');
     const { data: systemSettingsData } = useCollection<any>('systemSettings');
     const dataFreshness = useCollectionsFreshness(PAYROLL_DATA_COLLECTIONS);
+    const payrollInputsCurrent = useCollectionsLoaded(PAYROLL_COMPUTE_COLLECTIONS);
 
     const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
     const [selectedPayrollRun, setSelectedPayrollRun] = useState<any | null>(null);
     const [modalSearchTerm, setModalSearchTerm] = useState('');
+    const [attendanceDetailPayslip, setAttendanceDetailPayslip] = useState<any | null>(null);
 
     const [searchTerm, setSearchTerm] = useState('');
     const [runDateFilter, setRunDateFilter] = useState<DateRange | undefined>();
@@ -178,7 +176,10 @@ export default function PayrollPage() {
 
     const { toast } = useToast();
 
-    const salaryConfig = useMemo(() => salaryConfigData?.[0] || {}, [salaryConfigData]);
+    const salaryConfig = useMemo(
+        () => resolveSalaryConfig(selectPrimaryDoc(salaryConfigData)),
+        [salaryConfigData]
+    );
     const philhealthContributionConfig = useMemo(() => philhealthContributionConfigData?.[0] || {}, [philhealthContributionConfigData]);
     const pagibigContributionConfig = useMemo(() => pagibigContributionConfigData?.[0] || {}, [pagibigContributionConfigData]);
 
@@ -447,27 +448,7 @@ export default function PayrollPage() {
 
         const newPayrollId = `${yearPrefix}${String(lastIdNumber + 1).padStart(3, '0')}`;
 
-        const totalGrossPay = roundMoney(payslips.reduce((sum, p) => sum + p.grossPay, 0));
-        const totalSSS = roundMoney(payslips.reduce((sum, p) => sum + p.sssContribution, 0));
-        const totalPhilHealth = roundMoney(payslips.reduce((sum, p) => sum + p.philhealthContribution, 0));
-        const totalPagIBIG = roundMoney(payslips.reduce((sum, p) => sum + p.pagibigContribution, 0));
-        const totalTax = roundMoney(payslips.reduce((sum, p) => sum + p.withholdingTax, 0));
-        const totalOtherDeductions = roundMoney(payslips.reduce((sum, p) => sum + p.totalOtherDeductions, 0));
-        const totalLoanPayments = roundMoney(payslips.reduce((sum, p) => sum + p.totalLoanPayments, 0));
-        const totalLateDeductions = roundMoney(payslips.reduce((sum, p) => sum + p.lateDeductions, 0));
-        const totalEarlyLeavingDeductions = roundMoney(payslips.reduce((sum, p) => sum + p.earlyLeavingDeductions, 0));
-        const payrollTotals = {
-            grossPay: totalGrossPay,
-            netPay: roundMoney(totalPayout),
-            sss: totalSSS,
-            philhealth: totalPhilHealth,
-            pagibig: totalPagIBIG,
-            tax: totalTax,
-            otherDeductions: totalOtherDeductions,
-            loanPayments: totalLoanPayments,
-            lateDeductions: totalLateDeductions,
-            earlyLeavingDeductions: totalEarlyLeavingDeductions,
-        };
+        const payrollTotals = summarizePayslips(payslips);
 
         let currentAccounts = chartOfAccounts || [];
         let currentAccounting = payrollAccounting;
@@ -495,7 +476,8 @@ export default function PayrollPage() {
         const accrualSplits = buildPayrollAccrualSplits(currentAccounting, payrollTotals);
         const totalDebit = roundMoney(accrualSplits.reduce((sum, split) => sum + split.debit, 0));
         const totalCredit = roundMoney(accrualSplits.reduce((sum, split) => sum + split.credit, 0));
-        if (accrualSplits.length === 0 || Math.abs(totalDebit - totalCredit) > 0.009) {
+        const hasJournalLines = accrualSplits.length > 0;
+        if ((roundMoney(payrollTotals.grossPay) > 0 && !hasJournalLines) || Math.abs(totalDebit - totalCredit) > 0.009) {
             toast({
                 variant: 'destructive',
                 title: 'Payroll Posting Failed',
@@ -512,7 +494,7 @@ export default function PayrollPage() {
             description: `Payroll accrual for ${format(startDate, 'MMM d, yyyy')} - ${format(endDate, 'MMM d, yyyy')}`,
             splits: accrualSplits,
         };
-        const accountDeltas = getJournalAccountDeltas(accrualSplits, currentAccounts);
+        const accountDeltas = hasJournalLines ? getJournalAccountDeltas(accrualSplits, currentAccounts) : [];
 
         const storablePayslips = sanitizePayslipsForStorage(payslips);
 
@@ -524,22 +506,23 @@ export default function PayrollPage() {
             status: "Pending",
             payslips: storablePayslips,
             cutoff: cutoffType,
-            journalEntryId,
-            accountingStatus: 'Posted',
+            ...(hasJournalLines ? { journalEntryId, accountingStatus: 'Posted' as const } : {}),
         };
 
         try {
             await writeBatchOperation(async (batch) => {
                 setDocument('payrollHistory', newPayrollId, newPayrollRun, batch);
-                setDocument('journalEntries', journalEntryId, journalEntry, batch);
+                if (hasJournalLines) {
+                    setDocument('journalEntries', journalEntryId, journalEntry, batch);
 
-                for (const { account, delta } of accountDeltas) {
-                    updateDocument(
-                        'accounts',
-                        account.id,
-                        { balance: roundMoney((account.balance || 0) + delta) },
-                        batch
-                    );
+                    for (const { account, delta } of accountDeltas) {
+                        updateDocument(
+                            'accounts',
+                            account.id,
+                            { balance: roundMoney((account.balance || 0) + delta) },
+                            batch
+                        );
+                    }
                 }
             });
         } catch (error) {
@@ -555,7 +538,9 @@ export default function PayrollPage() {
 
         toast({
             title: "Payroll Generated",
-            description: `Successfully ran payroll for ${newPayrollRun.period}. Accrual posted to the Chart of Accounts.`,
+            description: hasJournalLines
+                ? `Successfully ran payroll for ${newPayrollRun.period}. Accrual posted to the Chart of Accounts.`
+                : `Successfully generated ₱0.00 pending payroll run for ${newPayrollRun.period} (no accrual journal posted yet).`,
         });
     }, [payrollType, selectedMonth, selectedPeriod, customDateRange, salaryConfig, employees, toast, leaveRequests, overtimeRequests, chartOfAccounts, payrollAccounting, payrollHistory, dailyAttendance, shiftTemplates, sssContributionTable, philhealthContributionConfig, pagibigContributionConfig, withholdingTaxTable, holidays, handleAutoProvisionAccounts]);
 
@@ -596,10 +581,29 @@ export default function PayrollPage() {
     };
 
     const handleProcessPayment = async (run: PayrollRun) => {
-        if (!run || !canProcessPayrollPayment(run) || !employees || !(run.payslips || []).length) return;
+        if (!run || !canProcessPayrollPayment(run) || !employees) return;
 
-        const isPostedAccrual = Boolean(run.journalEntryId);
-        const payableAmount = roundMoney(run.totalPayout || 0);
+        // Paying freezes the run. If any collection the recomputation reads has
+        // not delivered a current snapshot, the payslips are still the
+        // generation-time copy, so freezing them would pay a stale figure.
+        if (!payrollInputsCurrent) {
+            toast({
+                variant: 'destructive',
+                title: 'Payroll Data Not Current',
+                description: 'Attendance, employees, overtime, holidays and contributions must finish syncing before this run can be paid.',
+            });
+            return;
+        }
+
+        // Persist what the dialog shows: the payslips recomputed from the
+        // current Daily Attendance Record, not the copy captured at generation.
+        const liveRun = livePayrollHistory.find((entry) => entry.id === run.id) || run;
+        const payslipsToFreeze = sanitizePayslipsForStorage(liveRun.payslips || []);
+        if (!payslipsToFreeze.length) return;
+
+        const liveTotals = summarizePayslips(payslipsToFreeze);
+        const isPostedAccrual = Boolean(liveRun.journalEntryId);
+        const payableAmount = liveTotals.netPay;
         const shouldPostPaymentJournal = isPostedAccrual && payableAmount > 0;
         const paymentJournalEntryId = `PAY-PMT-${run.id}`;
         let paymentSplits: JournalEntry['splits'] = [];
@@ -608,26 +612,77 @@ export default function PayrollPage() {
         let currentAccounts = chartOfAccounts || [];
         let currentAccounting = payrollAccounting;
 
-        if (shouldPostPaymentJournal) {
-            let missingAccounts = getMissingPayrollPaymentAccounts(currentAccounting);
-            if (missingAccounts.length > 0) {
-                const provisioned = await handleAutoProvisionAccounts(true);
-                if (provisioned) {
-                    currentAccounts = provisioned;
-                    currentAccounting = getPayrollAccountingAccounts(currentAccounts);
-                    missingAccounts = getMissingPayrollPaymentAccounts(currentAccounting);
-                }
-            }
+        const findMissingAccounts = () => Array.from(new Set([
+            ...(isPostedAccrual ? getMissingPayrollAccounts(currentAccounting, liveTotals) : []),
+            ...(shouldPostPaymentJournal ? getMissingPayrollPaymentAccounts(currentAccounting) : []),
+        ]));
 
-            if (missingAccounts.length > 0) {
+        let missingAccounts = findMissingAccounts();
+        if (missingAccounts.length > 0) {
+            const provisioned = await handleAutoProvisionAccounts(true);
+            if (provisioned) {
+                currentAccounts = provisioned;
+                currentAccounting = getPayrollAccountingAccounts(currentAccounts);
+                missingAccounts = findMissingAccounts();
+            }
+        }
+
+        if (missingAccounts.length > 0) {
+            toast({
+                variant: 'destructive',
+                title: 'Chart of Accounts Incomplete',
+                description: `Link these accounts before releasing payment: ${missingAccounts.join(', ')}.`,
+            });
+            return;
+        }
+
+        // The accrual was posted from the figures captured at generation, and
+        // those can move before payment. Post the difference first, or Accrued
+        // Expenses keeps a balance the payment can never clear.
+        let accrualAdjustment: JournalEntry['splits'] = [];
+        let accrualDeltas: ReturnType<typeof getJournalAccountDeltas> = [];
+
+        if (isPostedAccrual) {
+            let previousAccrual: JournalEntry['splits'];
+            try {
+                const storedAccrual = await getDocument('journalEntries', liveRun.journalEntryId!);
+                if (!storedAccrual) {
+                    toast({
+                        variant: 'destructive',
+                        title: 'Accrual Entry Missing',
+                        description: `The accrual journal ${liveRun.journalEntryId} for this run no longer exists, so the payment was not saved. Regenerate the payroll before releasing payment.`,
+                    });
+                    return;
+                }
+                previousAccrual = (storedAccrual.splits || []) as JournalEntry['splits'];
+            } catch (error) {
                 toast({
                     variant: 'destructive',
-                    title: 'Chart of Accounts Incomplete',
-                    description: `Link these accounts before releasing payment: ${missingAccounts.join(', ')}.`,
+                    title: 'Accrual Entry Not Loaded',
+                    description: error instanceof Error
+                        ? error.message
+                        : 'The posted accrual could not be read, so the payment was not saved.',
                 });
                 return;
             }
 
+            const nextAccrual = buildPayrollAccrualSplits(currentAccounting, liveTotals);
+            const nextDebit = roundMoney(nextAccrual.reduce((sum, split) => sum + split.debit, 0));
+            const nextCredit = roundMoney(nextAccrual.reduce((sum, split) => sum + split.credit, 0));
+            if (nextAccrual.length === 0 || Math.abs(nextDebit - nextCredit) > 0.009) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Payroll Posting Failed',
+                    description: 'The current payroll figures could not be balanced against the Chart of Accounts.',
+                });
+                return;
+            }
+
+            accrualAdjustment = buildPayrollAccrualAdjustment(previousAccrual, nextAccrual);
+            accrualDeltas = getJournalAccountDeltas(accrualAdjustment, currentAccounts);
+        }
+
+        if (shouldPostPaymentJournal) {
             paymentSplits = buildPayrollPaymentSplits(currentAccounting, payableAmount);
             if (paymentSplits.length !== 2) {
                 toast({
@@ -640,7 +695,15 @@ export default function PayrollPage() {
             paymentDeltas = getJournalAccountDeltas(paymentSplits, currentAccounts);
         }
 
-        const storablePayslips = sanitizePayslipsForStorage(run.payslips || []);
+        // The adjustment and the payment can both touch Accrued Expenses, and
+        // both deltas were read from one balance snapshot. Separate writes would
+        // keep only the last one, so they are summed per account first.
+        const balanceDeltas = new Map<string, { account: Account; delta: number }>();
+        for (const { account, delta } of [...accrualDeltas, ...paymentDeltas]) {
+            const existing = balanceDeltas.get(account.id);
+            if (existing) existing.delta = roundMoney(existing.delta + delta);
+            else balanceDeltas.set(account.id, { account, delta });
+        }
 
         try {
             await writeBatchOperation(async (batch) => {
@@ -654,18 +717,30 @@ export default function PayrollPage() {
                             accountingStatus: 'Paid',
                             ...(shouldPostPaymentJournal ? { paymentJournalEntryId } : {}),
                             paidAt: format(new Date(), 'yyyy-MM-dd'),
-                            payslips: storablePayslips,
+                            payslips: payslipsToFreeze,
                             totalPayout: payableAmount,
                         }
                         : {
                             status: 'Completed',
-                            payslips: storablePayslips,
+                            payslips: payslipsToFreeze,
                             totalPayout: payableAmount,
                         },
                     batch
                 );
 
-                // 2. Settle the net payable against cash when this run has an accrual journal and positive payout
+                // 2. Move the posted accrual to the figures being paid
+                if (accrualAdjustment.length > 0) {
+                    const accrualAdjustmentEntry: Omit<JournalEntry, 'id'> = {
+                        journalNumber: `PAY-ADJ-${run.id}`,
+                        date: format(new Date(), 'yyyy-MM-dd'),
+                        reference: run.id,
+                        description: `Payroll accrual adjustment for ${run.period}`,
+                        splits: accrualAdjustment,
+                    };
+                    setDocument('journalEntries', `PAY-ACC-ADJ-${run.id}`, accrualAdjustmentEntry, batch);
+                }
+
+                // 3. Settle the net payable against cash when this run has an accrual journal and positive payout
                 if (shouldPostPaymentJournal) {
                     const paymentJournalEntry: Omit<JournalEntry, 'id'> = {
                         journalNumber: `PAY-PMT-${run.id}`,
@@ -675,19 +750,21 @@ export default function PayrollPage() {
                         splits: paymentSplits,
                     };
                     setDocument('journalEntries', paymentJournalEntryId, paymentJournalEntry, batch);
-
-                    for (const { account, delta } of paymentDeltas) {
-                        updateDocument(
-                            'accounts',
-                            account.id,
-                            { balance: roundMoney((account.balance || 0) + delta) },
-                            batch
-                        );
-                    }
                 }
 
-                // 3. Update Employee Loan Balances
-                for (const payslip of run.payslips || []) {
+                // 4. Apply every balance change from the entries above, one write per account
+                for (const { account, delta } of balanceDeltas.values()) {
+                    if (!delta) continue;
+                    updateDocument(
+                        'accounts',
+                        account.id,
+                        { balance: roundMoney((account.balance || 0) + delta) },
+                        batch
+                    );
+                }
+
+                // 5. Update Employee Loan Balances
+                for (const payslip of payslipsToFreeze) {
                     if ((payslip.totalLoanPayments || 0) > 0) {
                         const employee = (employees || []).find(e => e.id === payslip.numericId);
                         if (employee && employee.assignedLoans) {
@@ -727,7 +804,7 @@ export default function PayrollPage() {
         try {
             const { emailPayrollPayslips } = await import('@/lib/payslip-email');
             const emailSummary = await emailPayrollPayslips({
-                run,
+                run: { ...run, payslips: payslipsToFreeze as PayrollRun['payslips'] },
                 companyName: systemSettingsData?.[0]?.invoiceHeaderName || 'Yamashita Mold Philippines Corporation',
             });
 
@@ -753,13 +830,67 @@ export default function PayrollPage() {
         });
     };
 
+    const deletePayrollRunAndJournals = async (run: any): Promise<number> => {
+        const candidateJournalIds = Array.from(
+            new Set(
+                [
+                    run.journalEntryId,
+                    `PAY-ACC-ADJ-${run.id}`,
+                    run.paymentJournalEntryId,
+                    `PAY-PMT-${run.id}`,
+                ].filter((id): id is string => Boolean(id && typeof id === 'string'))
+            )
+        );
+
+        const fetchedJournals = await Promise.all(
+            candidateJournalIds.map(async (id) => ({
+                id,
+                entry: await getDocument('journalEntries', id),
+            }))
+        );
+        const existingJournals = fetchedJournals.filter((item) => Boolean(item.entry));
+
+        const reversalDeltas = new Map<string, { account: Account; delta: number }>();
+        for (const { entry } of existingJournals) {
+            const splits = Array.isArray((entry as any)?.splits) ? (entry as any).splits : [];
+            for (const { account, delta } of getJournalAccountDeltas(splits, chartOfAccounts || [])) {
+                const current = reversalDeltas.get(account.id);
+                reversalDeltas.set(account.id, {
+                    account,
+                    delta: roundMoney((current?.delta ?? 0) - delta),
+                });
+            }
+        }
+
+        await writeBatchOperation(async (batch) => {
+            deleteDocument('payrollHistory', run.id, batch);
+
+            for (const { id } of existingJournals) {
+                deleteDocument('journalEntries', id, batch);
+            }
+
+            for (const { account, delta } of reversalDeltas.values()) {
+                if (!delta) continue;
+                updateDocument(
+                    'accounts',
+                    account.id,
+                    { balance: roundMoney((account.balance || 0) + delta) },
+                    batch
+                );
+            }
+        });
+
+        return existingJournals.length;
+    };
+
     const handleClearLogs = async () => {
         if (!payrollHistory) return;
 
         let cleared = 0;
+        let removedJournals = 0;
         try {
             for (const run of payrollHistory) {
-                await deleteDocument('payrollHistory', run.id);
+                removedJournals += await deletePayrollRunAndJournals(run);
                 cleared++;
             }
         } catch (error) {
@@ -776,7 +907,7 @@ export default function PayrollPage() {
 
         toast({
             title: "Payroll History Cleared",
-            description: `${cleared} payroll log(s) deleted.`,
+            description: `${cleared} payroll log(s) and ${removedJournals} linked ledger journal(s) deleted.`,
         });
         setIsClearLogDialogOpen(false);
     };
@@ -785,10 +916,12 @@ export default function PayrollPage() {
         if (!runToDelete) return;
 
         try {
-            await deleteDocument('payrollHistory', runToDelete.id);
+            const removedJournals = await deletePayrollRunAndJournals(runToDelete);
             toast({
                 title: "Payroll Run Deleted",
-                description: `Payroll run ${runToDelete.id} has been removed. Accounting entries were not reversed.`,
+                description: removedJournals > 0
+                    ? `Payroll run ${runToDelete.id} and ${removedJournals} linked ledger journal(s) were removed and account balances reversed.`
+                    : `Payroll run ${runToDelete.id} has been removed.`,
                 variant: "destructive"
             });
         } catch (error) {
@@ -828,9 +961,15 @@ export default function PayrollPage() {
 
         const payslipsToSort = [...activeSelectedPayrollRun.payslips];
 
-        payslipsToSort.sort((a: any, b: any) =>
-            (a.empNo || a.employeeId || '').localeCompare(b.empNo || b.employeeId || '', undefined, { numeric: true })
-        );
+        payslipsToSort.sort((a: any, b: any) => {
+            const nameDiff = (a.employeeName || '').trim().localeCompare(
+                (b.employeeName || '').trim(),
+                undefined,
+                { sensitivity: 'base' }
+            );
+            if (nameDiff !== 0) return nameDiff;
+            return (a.empNo || a.employeeId || '').localeCompare(b.empNo || b.employeeId || '', undefined, { numeric: true });
+        });
 
         if (!modalSearchTerm) return payslipsToSort;
 
@@ -1400,7 +1539,7 @@ export default function PayrollPage() {
                         <DialogDescription>
                             For pay period: {activeSelectedPayrollRun?.period}.
                             A total of {activeSelectedPayrollRun?.payslips?.length || 0} employees were processed.
-                            Hours, tardiness, absences and night differential are read live from the Daily Attendance Record.
+                            Hours, tardiness, absences, overtime, holiday pay and night differential are read live from the Daily Attendance Record.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="relative mt-4">
@@ -1442,8 +1581,52 @@ export default function PayrollPage() {
                                                 <span>Overtime ({formatMinutes(p.totalOvertimeMinutes)}):</span>
                                                 <span>₱{p.overtimePay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                             </div>
-                                            <div className='flex justify-between'><span>Holiday Pay:</span> <span>₱{p.holidayPay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                                            <div className='flex justify-between'><span>Night Differential:</span> <span>₱{p.nightDifferential.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            {(p.totalOvertimeMinutes || 0) > 0 && (
+                                                <p className='-mt-1 text-[10px] text-muted-foreground'>
+                                                    {formatMinutes(p.totalOvertimeMinutes)} beyond {p.workHoursPerDay ?? 8}h/day × ₱{(p.overtimeRate || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/hr ({p.overtimePremiumPercent ?? 25}% premium)
+                                                </p>
+                                            )}
+                                            <div className='flex justify-between'>
+                                                <span>Holiday Pay{(p.workedHolidayDays || 0) > 0 ? ` (${p.workedHolidayDays}d)` : ''}:</span>
+                                                <span>₱{p.holidayPay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                            </div>
+                                            {Array.isArray(p.holidayDays) && p.holidayDays.length > 0 ? (
+                                                <ul className='-mt-1 space-y-0.5 text-[10px] text-muted-foreground'>
+                                                    {p.holidayDays.map((holiday: any, i: number) => (
+                                                        <li key={`${holiday.dateKey}-${i}`} className='flex items-start justify-between gap-2'>
+                                                            <span className='min-w-0 truncate'>
+                                                                {format(parseISO(holiday.dateKey), 'MMM d')} · {holiday.name}{' '}
+                                                                <span className='rounded border border-border/70 px-1 text-[9px] font-semibold uppercase tracking-wide'>
+                                                                    {holidayTypeShortLabel(holiday.type)}
+                                                                </span>
+                                                            </span>
+                                                            <span className='shrink-0 font-mono'>
+                                                                {!holiday.worked
+                                                                    ? 'Paid day off'
+                                                                    : Number(holiday.amount) > 0
+                                                                        ? `+₱${Number(holiday.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                                                        : 'No premium'}
+                                                            </span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            ) : (p.workedHolidayDays || 0) > 0 && (
+                                                <p className='-mt-1 text-[10px] text-muted-foreground'>
+                                                    {(p.attendanceDays || [])
+                                                        .filter((day: any) => day.holidayName && day.status === 'Present')
+                                                        .map((day: any) => `${format(parseISO(day.dateKey), 'MMM d')} · ${day.holidayName}`)
+                                                        .join(', ') || `${p.workedHolidayDays} holiday day(s) worked`}
+                                                </p>
+                                            )}
+                                            <div className='flex justify-between'>
+                                                <span>Night Differential ({formatMinutes(p.totalNightMinutes || 0)}):</span>
+                                                <span>₱{p.nightDifferential.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                            </div>
+                                            {(p.totalNightMinutes || 0) > 0 && (
+                                                <p className='-mt-1 text-[10px] text-muted-foreground'>
+                                                    {formatMinutes(p.totalNightMinutes)} inside 22:00–06:00 × ₱{(p.nightDifferentialRate || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/hr ({p.nightPremiumPercent ?? 10}% premium)
+                                                </p>
+                                            )}
                                             {(p.rgotPay || 0) > 0 && (
                                                 <div className='flex justify-between'><span>Regular OT ({formatMinutes(p.totalRgotMinutes || 0)}):</span> <span>₱{(p.rgotPay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                                             )}
@@ -1496,7 +1679,7 @@ export default function PayrollPage() {
                                             </div>
                                             <Separator className='my-4' />
                                             <h4 className='font-semibold text-base mb-2'>Attendance</h4>
-                                            <div className='flex justify-between'><span>Days Present:</span> <span className='font-medium'>{p.daysPresent ?? p.daysWorked} ({formatTotalWorkTime(p.totalWorkHours)})</span></div>
+                                            <div className='flex justify-between'><span>Days Present:</span> <span className='font-medium'>{p.daysPresent ?? p.daysWorked} ({formatTotalWorkTime(p.presentWorkHours ?? p.totalWorkHours)})</span></div>
                                             <div className='flex justify-between'><span>Days Absent:</span> <span className='font-medium'>{p.daysAbsent} ({formatTotalWorkTime(p.absentHours)})</span></div>
                                             <div className='flex justify-between'><span>Scheduled Work Days:</span> <span className='font-medium'>{p.scheduledWorkDays ?? '—'}</span></div>
                                             <div className='flex justify-between'><span>Paid Leaves:</span> <span className='font-medium'>{p.paidLeaveDays} day(s)</span></div>
@@ -1512,33 +1695,21 @@ export default function PayrollPage() {
                                                 </p>
                                             )}
                                             {Array.isArray(p.attendanceDays) && p.attendanceDays.length > 0 ? (
-                                                <details className='mt-2 rounded-md border bg-muted/30'>
-                                                    <summary className='cursor-pointer select-none px-2 py-1.5 text-xs font-medium'>
-                                                        Attendance detail ({p.daysPresent ?? 0} present · {p.attendanceDays.length} day(s) read)
-                                                    </summary>
-                                                    <div className='max-h-56 overflow-y-auto px-2 pb-2 text-xs'>
-                                                        <div className='grid grid-cols-[auto_1fr_auto_auto] gap-x-2 border-b py-1 font-medium text-muted-foreground'>
-                                                            <span>Date</span>
-                                                            <span>Shift / Notes</span>
-                                                            <span>In–Out</span>
-                                                            <span className='text-right'>Hours</span>
-                                                        </div>
-                                                        {p.attendanceDays.map((day: any) => (
-                                                            <div key={day.dateKey} className='grid grid-cols-[auto_1fr_auto_auto] items-center gap-x-2 border-b border-border/40 py-1 last:border-b-0'>
-                                                                <span className='tabular-nums'>{format(parseISO(day.dateKey), 'MMM d')}</span>
-                                                                <span className='truncate text-muted-foreground'>
-                                                                    {day.status === 'Present' ? day.shiftWindow : day.status}
-                                                                    {day.holidayName ? ` · ${day.holidayName}` : ''}
-                                                                    {day.lateMinutes > 0 ? ` · late ${formatMinutes(day.lateMinutes)}` : ''}
-                                                                    {day.earlyLeavingMinutes > 0 ? ` · early ${formatMinutes(day.earlyLeavingMinutes)}` : ''}
-                                                                    {day.nightMinutes > 0 ? ` · night ${formatMinutes(day.nightMinutes)}` : ''}
-                                                                </span>
-                                                                <span className='tabular-nums'>{day.clockIn ? `${day.clockIn}–${day.clockOut || 'running'}` : '—'}</span>
-                                                                <span className='text-right tabular-nums'>{day.workedMinutes > 0 ? formatMinutes(day.workedMinutes) : '—'}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                </details>
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => setAttendanceDetailPayslip(p)}
+                                                    className="mt-2 h-8 w-full justify-between rounded-lg border-border/80 bg-muted/30 px-2.5 text-[11px] font-medium hover:bg-muted/60 hover:border-primary/40"
+                                                >
+                                                    <span className="flex items-center gap-1.5 truncate">
+                                                        <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-primary" />
+                                                        <span className="truncate">
+                                                            Attendance detail ({p.daysPresent ?? 0} present · {p.attendanceDays.length} day(s))
+                                                        </span>
+                                                    </span>
+                                                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                                </Button>
                                             ) : null}
                                         </div>
                                     </div>
@@ -1553,12 +1724,145 @@ export default function PayrollPage() {
                     </div>
                 </DialogContent>
             </Dialog>
+            <Dialog open={!!attendanceDetailPayslip} onOpenChange={(open) => { if (!open) setAttendanceDetailPayslip(null); }}>
+                <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col gap-3">
+                    {(() => {
+                        const liveSlip =
+                            activeSelectedPayrollRun?.payslips?.find(
+                                (s: any) =>
+                                    s.employeeId === attendanceDetailPayslip?.employeeId ||
+                                    s.numericId === attendanceDetailPayslip?.numericId
+                            ) || attendanceDetailPayslip;
+                        if (!liveSlip) return null;
+                        const days: any[] = Array.isArray(liveSlip.attendanceDays) ? liveSlip.attendanceDays : [];
+                        return (
+                            <>
+                                <DialogHeader className="pb-1">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                                        <div className="flex items-center gap-2.5">
+                                            <Avatar className="h-9 w-9 border">
+                                                <AvatarImage src={liveSlip.profilePicture || `https://picsum.photos/seed/${liveSlip.employeeId}/80/80`} alt={liveSlip.employeeName} />
+                                                <AvatarFallback className="text-xs">{liveSlip.employeeName?.charAt(0) || 'E'}</AvatarFallback>
+                                            </Avatar>
+                                            <div>
+                                                <DialogTitle className="text-base leading-tight">{liveSlip.employeeName}</DialogTitle>
+                                                <DialogDescription className="text-xs mt-0.5">
+                                                    Emp. No. {(liveSlip.empNo || '').trim() || '—'} · Period: {activeSelectedPayrollRun?.period || '—'}
+                                                </DialogDescription>
+                                            </div>
+                                        </div>
+                                        <Badge variant="outline" className="text-[11px] font-medium">
+                                            {liveSlip.daysPresent ?? 0} present · {days.length} day(s)
+                                        </Badge>
+                                    </div>
+                                </DialogHeader>
+
+                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                    <div className="rounded-lg border bg-muted/25 px-2.5 py-2">
+                                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Present</div>
+                                        <div className="text-xs font-semibold tabular-nums mt-0.5">
+                                            {liveSlip.daysPresent ?? 0}d ({formatTotalWorkTime(liveSlip.presentWorkHours ?? liveSlip.totalWorkHours ?? 0)})
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg border bg-muted/25 px-2.5 py-2">
+                                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Absent</div>
+                                        <div className="text-xs font-semibold tabular-nums mt-0.5">
+                                            {liveSlip.daysAbsent ?? 0}d ({formatTotalWorkTime(liveSlip.absentHours || 0)})
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg border bg-muted/25 px-2.5 py-2">
+                                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Overtime</div>
+                                        <div className="text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                            {formatMinutes(liveSlip.totalOvertimeMinutes || 0)}
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg border bg-muted/25 px-2.5 py-2">
+                                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Late / Early</div>
+                                        <div className="text-xs font-semibold tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
+                                            {formatMinutes(liveSlip.totalLateMinutes || 0)} / {formatMinutes(liveSlip.totalEarlyLeavingMinutes || 0)}
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg border bg-muted/25 px-2.5 py-2">
+                                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Night Diff</div>
+                                        <div className="text-xs font-semibold tabular-nums mt-0.5">
+                                            {formatMinutes(liveSlip.totalNightMinutes || 0)}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex-1 overflow-auto rounded-lg border border-border/70">
+                                    <Table className="w-full border-collapse">
+                                        <TableHeader className="sticky top-0 z-10 bg-muted">
+                                            <TableRow className="border-b border-border hover:bg-muted">
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider">Date</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider">Status</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider">Shift</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider">In – Out</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider text-right">Hours</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider text-right">OT</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider text-right">Late</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider text-right">Early</TableHead>
+                                                <TableHead className="h-8 py-1.5 text-[10px] uppercase tracking-wider text-right">Night</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {days.map((day: any) => (
+                                                <TableRow key={day.dateKey} className="border-b border-border/50 text-[11px] hover:bg-muted/30">
+                                                    <TableCell className="py-1.5 font-medium tabular-nums whitespace-nowrap">
+                                                        {format(parseISO(day.dateKey), 'MMM d')} <span className="text-muted-foreground">({day.dayName})</span>
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 whitespace-nowrap">
+                                                        <span
+                                                            className={cn(
+                                                                "inline-flex items-center rounded-sm px-1.5 py-0.5 text-[10px] font-semibold",
+                                                                day.status === 'Present'
+                                                                    ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                                                                    : day.status === 'Paid Leave' || day.status === 'Holiday'
+                                                                        ? "bg-sky-500/10 text-sky-600 border border-sky-500/20"
+                                                                        : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                                                            )}
+                                                        >
+                                                            {day.status}
+                                                        </span>
+                                                        {day.holidayName && (
+                                                            <span className="ml-1.5 text-[10px] text-muted-foreground">{day.holidayName}</span>
+                                                        )}
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 text-muted-foreground tabular-nums whitespace-nowrap">{day.shiftWindow || '—'}</TableCell>
+                                                    <TableCell className="py-1.5 font-mono tabular-nums whitespace-nowrap">
+                                                        {day.clockIn ? `${day.clockIn} – ${day.clockOut || 'running'}` : '—'}
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 text-right font-mono tabular-nums font-semibold">
+                                                        {day.workedMinutes > 0 ? formatMinutes(day.workedMinutes) : '—'}
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                                                        {(day.overtimeMinutes || 0) > 0 ? formatMinutes(day.overtimeMinutes) : '—'}
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                                                        {(day.lateMinutes || 0) > 0 ? formatMinutes(day.lateMinutes) : '—'}
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                                                        {(day.earlyLeavingMinutes || 0) > 0 ? formatMinutes(day.earlyLeavingMinutes) : '—'}
+                                                    </TableCell>
+                                                    <TableCell className="py-1.5 text-right font-mono tabular-nums text-muted-foreground">
+                                                        {(day.nightMinutes || 0) > 0 ? formatMinutes(day.nightMinutes) : '—'}
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </div>
+                            </>
+                        );
+                    })()}
+                </DialogContent>
+            </Dialog>
             <AlertDialog open={isClearLogDialogOpen} onOpenChange={setIsClearLogDialogOpen}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            This action cannot be undone. This will permanently delete all payroll history logs.
+                            This action cannot be undone. This will permanently delete all payroll history logs along with their linked ledger journal entries and reverse affected account balances.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -1574,7 +1878,7 @@ export default function PayrollPage() {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Are you sure?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            This action cannot be undone. This will permanently delete the payroll run <span className="font-semibold">{runToDelete?.id}</span>.
+                            This action cannot be undone. This will permanently delete the payroll run <span className="font-semibold">{runToDelete?.id}</span>, remove its linked ledger journal entries (including Accrued Expenses), and reverse affected account balances.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

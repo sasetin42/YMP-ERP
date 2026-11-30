@@ -47,8 +47,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { useToast } from '@/hooks/use-toast';
 import { useCollection, setDocument, deleteDocument } from '@/lib/firestore';
 import { calculateSessionsMetrics, employeeShiftWindow, sessionsFromRecord, splitShiftDayAcrossDates } from '@/lib/attendance-logic';
+import { isScheduledWorkday } from '@/lib/salary-rates';
 import { resolveShiftDayKey } from '@/lib/time-utils';
 import { formatShiftDayLabel, isNightShiftName } from '@/lib/terminal-roster';
+import { getHolidayCalendar } from '@/lib/philippine-holidays';
+import { holidayTypeShortLabel, type Holiday } from '@/lib/holidayData';
 
 interface PayrollShiftDay {
     dateKey: string;
@@ -91,11 +94,20 @@ interface EmployeeSummary {
     remarks: string;
 }
 
+interface ReportHoliday {
+    dateKey: string;
+    dateLabel: string;
+    name: string;
+    typeLabel: string;
+}
+
 // Define the structure for printable report data
 interface PrintableReportData {
     title: string;
     range: string;
     summaries: EmployeeSummary[];
+    /** Holidays inside the reported range — these days are never counted as absences. */
+    holidays: ReportHoliday[];
 }
 
 const PrintableReport = ({ data, onViewRemarks, includeCutoffSplit, onViewBreakdown }: { data: PrintableReportData | null, onViewRemarks: (name: string, remarks: string) => void, includeCutoffSplit?: boolean, onViewBreakdown?: (summary: EmployeeSummary) => void }) => {
@@ -119,6 +131,26 @@ const PrintableReport = ({ data, onViewRemarks, includeCutoffSplit, onViewBreakd
                         <p className="text-[10px] text-muted-foreground font-medium">{data.range}</p>
                     </div>
                 </div>
+
+                {data.holidays.length > 0 && (
+                    <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                            Holidays in period
+                        </span>
+                        {data.holidays.map((holiday) => (
+                            <span
+                                key={holiday.dateKey}
+                                className="inline-flex items-center gap-1 rounded border border-amber-300/70 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
+                            >
+                                <span className="font-mono">{holiday.dateLabel}</span>
+                                <span>{holiday.name}</span>
+                                <span className="rounded bg-amber-100 px-1 text-[9px] font-semibold uppercase tracking-wide">
+                                    {holiday.typeLabel}
+                                </span>
+                            </span>
+                        ))}
+                    </div>
+                )}
 
                 <div className="overflow-x-auto">
                     <Table>
@@ -384,6 +416,7 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
     // Saved report presets live in Firestore (`reportPresets`) so every HR device
     // sees the same views. The collection is read in realtime and shared org-wide.
     const { data: presetDocs } = useCollection<ReportPreset>('reportPresets');
+    const { data: holidayDocs } = useCollection<Holiday>('holidays');
     const presets = React.useMemo(
         () =>
             [...(presetDocs || [])].sort((a, b) =>
@@ -657,6 +690,29 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
             range = `${range} · cross-midnight hours split at the cutoff`;
         }
 
+        // Presets plus saved company rows, so a holiday never reads as an absence.
+        const holidayByDate = new Map(
+            getHolidayCalendar(holidayDocs, [startDate!.getFullYear(), endDate!.getFullYear()]).map(
+                (holiday) => [holiday.date, holiday]
+            )
+        );
+        const reportHolidays: ReportHoliday[] = eachDayOfInterval({ start: startDate!, end: endDate! }).flatMap(
+            (day) => {
+                const dayKey = format(day, 'yyyy-MM-dd');
+                const holiday = holidayByDate.get(dayKey);
+                return holiday
+                    ? [
+                        {
+                            dateKey: dayKey,
+                            dateLabel: format(day, 'MMM dd'),
+                            name: holiday.name,
+                            typeLabel: holidayTypeShortLabel(holiday.type),
+                        },
+                    ]
+                    : [];
+            }
+        );
+
         // Calculate summaries for each employee
         const summaries: EmployeeSummary[] = targetEmployees.map(emp => {
             let totalAbsent = 0;
@@ -681,10 +737,8 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                 const attendance = dailyRecords[emp.id] || {};
                 const metrics = getAttendanceMetricsForEmployee(emp, attendance, dayKey);
 
-                if (metrics.status === 'Absent' && emp.status !== 'On Leave') {
-                    // Only count as absent if it's a weekday (Mon-Fri) - Simplification
-                    // In a real app, we'd check against work schedule/calendar
-                    if (day.getDay() !== 0 && day.getDay() !== 6) {
+                if (metrics.status === 'Absent' && emp.status !== 'On Leave' && !holidayByDate.has(dayKey)) {
+                    if (isScheduledWorkday(day, salaryConfig)) {
                         totalAbsent++;
                     }
                 }
@@ -830,8 +884,8 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
             return a.name.trim().toLowerCase().localeCompare(b.name.trim().toLowerCase());
         });
 
-        setPrintableData({ title, range, summaries });
-    }, [reportDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, customReportDate, reportPeriod, selectedEmployeeId, payrollPeriods, selectedPayrollPeriod, shiftTemplates, salaryConfig, shiftScope]);
+        setPrintableData({ title, range, summaries, holidays: reportHolidays });
+    }, [reportDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, customReportDate, reportPeriod, selectedEmployeeId, payrollPeriods, selectedPayrollPeriod, shiftTemplates, salaryConfig, shiftScope, holidayDocs]);
 
     React.useEffect(() => {
         preparePrintData();

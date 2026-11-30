@@ -4,6 +4,7 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { format } from 'date-fns';
+import { calculateSalaryRates, resolveSalaryConfig, selectPrimaryDoc } from '@/lib/salary-rates';
 
 // Define types based on their usage in the employees page component
 export interface Employee {
@@ -53,6 +54,7 @@ export interface Employee {
     hourlyRate?: number;
     monthlyBasicSalary?: number;
     overtimePay?: number;
+    nightDifferentialRate?: number;
 }
 
 export interface AssignedLoan {
@@ -100,31 +102,15 @@ export const useEmployeeForm = ({
     const [newDeduction, setNewDeduction] = useState<{ typeId: string; amount: string; kind: 'Fixed' | 'Percentage' }>({ typeId: '', amount: '', kind: 'Fixed' });
     const [newLoan, setNewLoan] = useState({ typeId: '', principal: '', term: '', startDate: '' });
 
-    const salaryConfig = useMemo(() => salaryConfigData?.[0] || {
-        divisors: { Monthly: 21.67, Weekly: 5 },
-        premiums: { overtime: 25 },
-        workHoursPerDay: 8
-    }, [salaryConfigData]);
+    const salaryConfig = useMemo(
+        () => resolveSalaryConfig(selectPrimaryDoc(salaryConfigData)),
+        [salaryConfigData]
+    );
 
-    const calculatedRates = useMemo(() => {
-        if (!formData) return { monthlyBasicSalary: 0, dailyRate: 0, hourlyRate: 0, overtimePay: 0 };
-        const salary = formData.salary || 0;
-        if (!salaryConfig?.divisors || !formData.salaryType) return { monthlyBasicSalary: 0, dailyRate: 0, hourlyRate: 0, overtimePay: 0 };
-        
-        let monthlyBasicSalary = 0;
-        switch (formData.salaryType) {
-            case 'Monthly': monthlyBasicSalary = salary; break;
-            case 'Semi-Monthly': monthlyBasicSalary = salary * 2; break;
-            case 'Weekly': monthlyBasicSalary = (salary / salaryConfig.divisors.Weekly) * salaryConfig.divisors.Monthly; break;
-            case 'Daily': monthlyBasicSalary = salary * salaryConfig.divisors.Monthly; break;
-        }
-
-        const dailyRate = monthlyBasicSalary / salaryConfig.divisors.Monthly;
-        const hourlyRate = dailyRate / (salaryConfig.workHoursPerDay || 8);
-        const overtimePay = hourlyRate * (1 + ((salaryConfig.premiums?.overtime || 0) / 100));
-
-        return { monthlyBasicSalary, dailyRate, hourlyRate, overtimePay };
-    }, [formData, salaryConfig]);
+    const calculatedRates = useMemo(
+        () => calculateSalaryRates(formData?.salary, formData?.salaryType, salaryConfig),
+        [formData?.salary, formData?.salaryType, salaryConfig]
+    );
     
     useEffect(() => {
         if(formData){
@@ -134,11 +120,12 @@ export const useEmployeeForm = ({
                 monthlyBasicSalary: calculatedRates.monthlyBasicSalary,
                 dailyRate: calculatedRates.dailyRate,
                 hourlyRate: calculatedRates.hourlyRate,
-                overtimePay: calculatedRates.overtimePay
+                overtimePay: calculatedRates.overtimePay,
+                nightDifferentialRate: calculatedRates.nightDifferentialRate
             }));
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [calculatedRates.monthlyBasicSalary, calculatedRates.dailyRate, calculatedRates.hourlyRate, calculatedRates.overtimePay]);
+    }, [calculatedRates.monthlyBasicSalary, calculatedRates.dailyRate, calculatedRates.hourlyRate, calculatedRates.overtimePay, calculatedRates.nightDifferentialRate]);
 
     const handleFormChange = useCallback((e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>, fieldId: keyof EmployeeFormData) => {
         const { value, type } = e.target;

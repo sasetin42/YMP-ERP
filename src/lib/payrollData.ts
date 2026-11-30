@@ -11,6 +11,17 @@ export interface Payslip {
     totalAllowances: number;
     overtimePay: number;
     holidayPay: number;
+    paidHolidayDays?: number;
+    workedHolidayDays?: number;
+    /** Every holiday in the period that was paid or worked, for the payslip breakdown. */
+    holidayDays?: {
+        dateKey: string;
+        name: string;
+        type: string;
+        kind: 'regular' | 'special' | 'company';
+        worked: boolean;
+        amount: number;
+    }[];
     nightDifferential: number;
     grossPay: number;
     sssContribution: number;

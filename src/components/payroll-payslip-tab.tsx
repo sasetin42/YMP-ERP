@@ -20,6 +20,7 @@ import { Badge } from './ui/badge';
 import type { PayrollRun } from '@/lib/payrollData';
 import { writeBatchOperation, updateDocument, useCollection } from '@/lib/firestore';
 import { PayslipView } from './payslip-view';
+import { resolvePayslipSettings, selectPrimaryDoc } from '@/lib/salary-rates';
 import jsPDF from 'jspdf';
 
 const getStatusBadgeVariant = (status: 'Completed' | 'Pending' | 'Paid') => {
@@ -39,8 +40,7 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
     const [searchTerm, setSearchTerm] = useState('');
     const [filterPeriod, setFilterPeriod] = useState('all');
     const [isPayslipModalOpen, setIsPayslipModalOpen] = useState(false);
-    const [selectedPayslip, setSelectedPayslip] = useState<any | null>(null);
-    const [selectedEmployee, setSelectedEmployee] = useState<any | null>(null);
+    const [selectedPayslipKey, setSelectedPayslipKey] = useState<{ runId: string; employeeId: string } | null>(null);
     const payslipRef = useRef<HTMLDivElement>(null);
     const { toast } = useToast();
 
@@ -48,13 +48,20 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
     const { data: payslipSettingsData } = useCollection<any>('payslipSettings');
     const { data: systemSettingsData } = useCollection<any>('settings');
 
-    const systemSettings = useMemo(() => systemSettingsData?.[0] || {}, [systemSettingsData]);
-    const payslipSettings = useMemo(() => payslipSettingsData?.[0] || {}, [payslipSettingsData]);
+    const systemSettings = useMemo(
+        () => (systemSettingsData || []).find((d: any) => d.id === 'main') || systemSettingsData?.[0] || {},
+        [systemSettingsData]
+    );
+    const payslipSettings = useMemo(
+        () => resolvePayslipSettings(selectPrimaryDoc(payslipSettingsData)),
+        [payslipSettingsData]
+    );
     
     const allPayslips = useMemo(() => {
         const employeeList = employees || [];
-        return (payrollHistory || []).flatMap(run => 
-            run.payslips.map((p: any) => {
+        return (payrollHistory || []).flatMap(run => {
+            const isFrozen = run.status === 'Completed' || (run as any).accountingStatus === 'Paid';
+            return (run.payslips || []).map((p: any) => {
                 const matchedEmployee = p.empNo
                     ? null
                     : employeeList.find((e: any) => e.id === p.numericId || e.employeeId === p.employeeId);
@@ -64,11 +71,34 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
                     runId: run.id,
                     runPeriod: run.period,
                     runDate: run.runDate,
+                    cutoff: run.cutoff,
                     runStatus: run.status,
+                    accountingStatus: (run as any).accountingStatus,
+                    isLive: !isFrozen,
                 };
-            })
-        );
+            });
+        });
     }, [payrollHistory, employees]);
+
+    const selectedPayslip = useMemo(() => {
+        if (!selectedPayslipKey) return null;
+        return (
+            allPayslips.find(
+                (p) =>
+                    p.runId === selectedPayslipKey.runId &&
+                    (p.employeeId === selectedPayslipKey.employeeId || p.numericId === selectedPayslipKey.employeeId)
+            ) || null
+        );
+    }, [allPayslips, selectedPayslipKey]);
+
+    const selectedEmployee = useMemo(() => {
+        if (!selectedPayslip) return null;
+        return (
+            (employees || []).find(
+                (e) => e.id === selectedPayslip.numericId || e.employeeId === selectedPayslip.employeeId
+            ) || null
+        );
+    }, [employees, selectedPayslip]);
 
     const filteredPayslips = useMemo(() => {
         const term = searchTerm.toLowerCase();
@@ -102,11 +132,10 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
     }, [allPayslips, searchTerm, filterPeriod]);
     
     const handleViewPayslip = (payslip: any) => {
-        const employeeDetails = (employees || []).find(
-            e => e.id === payslip.numericId || e.employeeId === payslip.employeeId
-        );
-        setSelectedEmployee(employeeDetails || null);
-        setSelectedPayslip(payslip);
+        setSelectedPayslipKey({
+            runId: payslip.runId,
+            employeeId: payslip.employeeId || payslip.numericId,
+        });
         setIsPayslipModalOpen(true);
     }
     
@@ -272,26 +301,53 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
             </Card>
 
              <Dialog open={isPayslipModalOpen} onOpenChange={setIsPayslipModalOpen}>
-                <DialogContent className="sm:max-w-3xl">
-                    <DialogHeader>
-                        <DialogTitle>Payslip for {selectedPayslip?.employeeName}</DialogTitle>
+                <DialogContent className="flex max-h-[92vh] w-[96vw] max-w-[1060px] flex-col overflow-hidden">
+                    <DialogHeader className="shrink-0 pr-8">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <DialogTitle>Payslip for {selectedPayslip?.employeeName}</DialogTitle>
+                            {selectedPayslip?.isLive ? (
+                                <Badge
+                                    variant="outline"
+                                    className="gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live • Realtime Synced
+                                </Badge>
+                            ) : selectedPayslip ? (
+                                <Badge
+                                    variant="outline"
+                                    className="border-primary/30 bg-primary/10 text-[10px] font-semibold text-primary"
+                                >
+                                    Finalized • {selectedPayslip.paymentStatus || 'Paid'}
+                                </Badge>
+                            ) : null}
+                        </div>
                         <DialogDescription>
-                            Run ID: {selectedPayslip?.runId} | Period: {selectedPayslip?.runPeriod}
+                            Run ID: {selectedPayslip?.runId} · Period: {selectedPayslip?.runPeriod}
+                            {selectedPayslip?.cutoff ? ` · ${selectedPayslip.cutoff}` : ''}
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="max-h-[70vh] overflow-y-auto pr-4">
-                        <PayslipView
-                            ref={payslipRef}
-                            payslip={selectedPayslip}
-                            employee={selectedEmployee}
-                            leaveTypes={leaveTypes || []}
-                            payslipSettings={payslipSettings}
-                            systemSettings={systemSettings}
-                        />
+                    <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                        {selectedPayslip && (
+                            <div className="rounded-xl border border-border/70 bg-muted/20 p-2 sm:p-3">
+                                <PayslipView
+                                    ref={payslipRef}
+                                    payslip={selectedPayslip}
+                                    employee={selectedEmployee}
+                                    leaveTypes={leaveTypes || []}
+                                    payslipSettings={payslipSettings}
+                                    systemSettings={systemSettings}
+                                />
+                            </div>
+                        )}
                     </div>
-                    <DialogFooter className="mt-4 no-print flex-col sm:flex-row sm:justify-end gap-2">
-                        <Button variant="outline" onClick={() => setIsPayslipModalOpen(false)}>Close</Button>
-                        <Button onClick={handleDownloadPayslip}>
+                    <DialogFooter className="no-print shrink-0 flex-col gap-2 border-t pt-3 sm:flex-row sm:justify-end">
+                        <Button type="button" variant="outline" onClick={() => setIsPayslipModalOpen(false)}>Close</Button>
+                        <Button type="button" variant="outline" onClick={() => window.print()}>
+                            <Printer className="mr-2 h-4 w-4" />
+                            Print
+                        </Button>
+                        <Button type="button" onClick={handleDownloadPayslip}>
                             <Download className="mr-2 h-4 w-4" />
                             Download Payslip (JPG)
                         </Button>

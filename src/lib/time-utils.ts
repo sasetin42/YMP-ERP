@@ -148,17 +148,6 @@ export const getLocalDateString = (date: Date): string => {
     return `${year}-${month}-${day}`;
 };
 
-/**
- * Determines the "Logical Date" for an attendance record.
- * 
- * For Day Shift: Logical Date = Calendar Date (Today)
- * For Night Shift:
- *   - If time is 00:00 - 14:00 (2 PM): Logical Date = Yesterday (Shift started yesterday)
- *   - If time is 14:00 - 23:59: Logical Date = Today (Shift starting today)
- * 
- * @param now Current Date object
- * @param shiftName Name of the shift (e.g., "Night Shift")
- */
 import { startOfDay, endOfDay, isWithinInterval, parseISO } from 'date-fns';
 
 /**
@@ -195,6 +184,13 @@ export const isTransactionBeforeDate = (
         return false;
     }
 };
+
+/**
+ * The clock hour a new attendance day begins. An overnight shift belongs to the
+ * previous date until this cutover, so nothing filed before it can be moved to
+ * "today" without disowning the shift that just ended.
+ */
+export const SHIFT_DAY_CUTOVER_MINUTES = 14 * 60;
 
 export interface ShiftDayWindow {
     start?: string | null;
@@ -234,7 +230,7 @@ export const getWindowShiftDayKey = (
     now: Date,
     window: ShiftDayWindow,
     graceMinutes: number = 0,
-    cutoverMinutes: number = 14 * 60
+    cutoverMinutes: number = SHIFT_DAY_CUTOVER_MINUTES
 ): string => {
     const start = clockMinutes(window.start);
     const end = clockMinutes(window.end);
@@ -297,21 +293,15 @@ export const resolveShiftDayKey = (
 };
 
 export const getLogicalDate = (now: Date, shiftName: string): string => {
+    // Fallback for callers that only know the shift name: a night shift is still
+    // the previous attendance day until the 14:00 (2 PM) cutover.
     const isNightShift = shiftName.toLowerCase().includes('night');
-
-    if (!isNightShift) {
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    if (!isNightShift || minutes >= SHIFT_DAY_CUTOVER_MINUTES) {
         return getLocalDateString(now);
     }
 
-    const hour = now.getHours();
-    // 14:00 (2 PM) is the cutoff. Scans before 2PM belong to previous night's shift.
-    if (hour < 14) {
-        const yesterday = new Date(now);
-        yesterday.setDate(now.getDate() - 1);
-        return getLocalDateString(yesterday);
-    }
-
-    return getLocalDateString(now);
+    return previousDateKey(now);
 };
 
 /**

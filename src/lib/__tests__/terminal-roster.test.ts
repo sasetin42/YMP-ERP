@@ -171,6 +171,97 @@ describe('buildTerminalRoster across midnight', () => {
     });
 });
 
+describe('terminal roster with two kiosks on the same shift day', () => {
+    // The roster's own record: this terminal already closed the 20:00 session at
+    // 05:00, then another kiosk clocked the employee back in at 06:00.
+    const twoTerminal = {
+        '2026-11-09': {
+            n1: {
+                sessions: [
+                    { clockIn: '20:00', clockOut: '05:00' },
+                    { clockIn: '06:00', clockOut: null },
+                ],
+            },
+        },
+    };
+
+    it('does not let a stale 05:00 local clock-out override a 06:00 clock-in from another kiosk', () => {
+        const [row] = buildTerminalRoster([night], twoTerminal, dateKeyFor, salaryConfig, [], [
+            {
+                employeeId: 'n1',
+                date: '2026-11-09',
+                time: '05:00:15',
+                type: 'out',
+                success: true,
+            },
+        ]);
+
+        // 05:00 happened before the 06:00 clock-in on this shift day, so it only
+        // closed the first session; the employee is still in.
+        expect(row.timeIn).toBe('20:00');
+        expect(row.timeOut).toBeNull();
+        expect(row.isOpen).toBe(true);
+        expect(row.openSince).toBe('06:00');
+    });
+
+    it('lets a local clock-in reopen a day the snapshot still shows closed', () => {
+        const closedDay = {
+            '2026-11-09': { n1: { sessions: [{ clockIn: '20:00', clockOut: '05:00' }] } },
+        };
+        const [row] = buildTerminalRoster([night], closedDay, dateKeyFor, salaryConfig, [], [
+            {
+                employeeId: 'n1',
+                date: '2026-11-09',
+                time: '06:00:00',
+                type: 'in',
+                success: true,
+            },
+        ]);
+
+        // The 06:00 clock-in comes after the recorded 05:00 clock-out, so the
+        // row is back in session instead of showing the old clock-out.
+        expect(row.timeIn).toBe('20:00');
+        expect(row.timeOut).toBeNull();
+        expect(row.isOpen).toBe(true);
+        expect(row.openSince).toBe('06:00:00');
+    });
+
+    it('still lets a local clock-out after the other kiosk clock-in close the session', () => {
+        const [row] = buildTerminalRoster([night], twoTerminal, dateKeyFor, salaryConfig, [], [
+            {
+                employeeId: 'n1',
+                date: '2026-11-09',
+                time: '09:00:00',
+                type: 'out',
+                success: true,
+            },
+        ]);
+
+        expect(row.timeOut).toBe('09:00:00');
+        expect(row.isOpen).toBe(false);
+        expect(row.openSince).toBeNull();
+    });
+
+    it('keeps the day shift order flat so an earlier local clock-out is ignored', () => {
+        const dayRecord = {
+            '2026-11-10': { d1: { sessions: [{ clockIn: '08:00', clockOut: null }] } },
+        };
+        const [row] = buildTerminalRoster([day], dayRecord, dateKeyFor, salaryConfig, [], [
+            {
+                employeeId: 'd1',
+                date: '2026-11-10',
+                time: '07:30:00',
+                type: 'out',
+                success: true,
+            },
+        ]);
+
+        expect(row.timeOut).toBeNull();
+        expect(row.isOpen).toBe(true);
+        expect(row.openSince).toBe('08:00');
+    });
+});
+
 describe('terminal roster shift-day boundaries', () => {
     const keyForAt = (clock: Date) => (employee: TerminalEmployee) =>
         resolveShiftDayKey(clock, employee.shift || employee.schedule || '', clock);

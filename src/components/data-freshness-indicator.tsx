@@ -33,8 +33,8 @@ export function DataFreshnessIndicator({
         : null;
 
     const label = oldest
-        ? `Cached · as of ${format(new Date(oldest), 'MMM d, h:mm a')}`
-        : 'Cached · last sync time unavailable';
+        ? `Cached data · as of ${format(new Date(oldest), 'MMM d, h:mm a')}`
+        : 'Cached data · sync time unavailable';
 
     return (
         <Badge

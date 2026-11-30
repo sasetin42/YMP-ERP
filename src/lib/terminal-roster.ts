@@ -1,6 +1,7 @@
 import {
     calculateSessionsMetrics,
     employeeShiftWindow,
+    resolveEarlyTimeInMinutes,
     sessionsFromRecord,
     shiftWindowLabel,
 } from './attendance-logic';
@@ -111,6 +112,29 @@ const toClockMinutes = (value: string | null): number | null => {
     return hours * 60 + (Number.isFinite(minutes) ? minutes : 0);
 };
 
+/**
+ * Places a clock time inside its shift day, in minutes from the shift start.
+ * Overnight windows wrap: on a 20:00–05:00 shift the 05:00 clock-out sorts as
+ * 29:00 and a 06:00 overtime clock-in as 30:00, so punches recorded on two
+ * calendar dates can still be compared in the order they happened.
+ */
+const shiftDayMinutes = (
+    value: string | null,
+    startMinutes: number | null,
+    wrapsMidnight: boolean,
+    earlyAllowance: number = 0
+): number | null => {
+    const minutes = toClockMinutes(value);
+    if (minutes === null) return null;
+    if (!wrapsMidnight || startMinutes === null) return minutes;
+    if (minutes >= startMinutes) return minutes;
+    // An allowed early arrival (17:00 for a 20:00 shift) sits before the start,
+    // not after midnight, so it stays the day's newest-or-oldest punch correctly.
+    return startMinutes - minutes <= earlyAllowance
+        ? minutes - startMinutes
+        : minutes + 24 * 60;
+};
+
 const latestActivitySeconds = (row: TerminalRosterRow): number => {
     const seconds = (value: string | null) => {
         if (!value) return -1;
@@ -150,6 +174,16 @@ export const buildTerminalRoster = (
         const record = attendanceRecords[shiftDayKey]?.[emp.id];
         const shiftName = emp.shift || emp.schedule || '';
 
+        const shiftWindow = employeeShiftWindow(emp, shiftTemplates, salaryConfig);
+        const windowStart = toClockMinutes(shiftWindow.start);
+        const windowEnd = toClockMinutes(shiftWindow.end);
+        const wrapsMidnight =
+            shiftWindow.isNight ||
+            (windowStart !== null && windowEnd !== null && windowStart > windowEnd);
+        const earlyAllowance = resolveEarlyTimeInMinutes(salaryConfig);
+        const shiftDayOrder = (value: string | null) =>
+            shiftDayMinutes(value, windowStart, wrapsMidnight, earlyAllowance);
+
         const sessions = record ? sessionsFromRecord(record, shiftName, salaryConfig) : [];
         const metrics = sessions.length
             ? calculateSessionsMetrics(sessions, salaryConfig, shiftName)
@@ -166,35 +200,42 @@ export const buildTerminalRoster = (
         let scanCount = sessions.reduce((total, session) => total + (session.clockOut ? 2 : 1), 0);
 
         // Local history covers the gap between a scan and the Firestore snapshot.
-        // Preserve arrival order (newest first) unless cross-midnight ordering differs;
-        // localScans is already maintained newest-first, so avoid breaking 00:05 after 23:55.
+        // `localScans` is newest-first, so the newest punch decides the row.
         const scans = localScans.filter(
             (scan) => scan.success && scan.employeeId === emp.id && scan.date === shiftDayKey
         );
-
-        // This terminal's newest punch can be newer than the Firestore snapshot:
-        // it may already have closed a session the snapshot still shows as open.
         const latestScan = scans[0] || null;
-        const localClosedTime = latestScan?.type === 'out' ? latestScan.time : null;
+        // The shift day's first clock-in is the oldest 'in' entry.
+        const localClockIn = [...scans].reverse().find((scan) => scan.type === 'in')?.time || null;
 
-        if (scans.length) {
-            const localClockIn = [...scans].reverse().find((scan) => scan.type === 'in')?.time || null;
-            if (!timeIn) {
-                // Scans arrive newest first; the day's first clock-in is the
-                // oldest 'in' entry.
-                if (localClockIn) timeIn = localClockIn;
-            } else if (localClockIn && localClockIn.startsWith(`${timeIn}:`)) {
-                // Preserve exact HH:mm:ss from local scan once Firestore syncs HH:mm.
-                timeIn = localClockIn;
-            }
-            if (localClosedTime) timeOut = localClosedTime;
-            scanCount = Math.max(scanCount, scans.length);
+        // A local punch may only change the recorded state when it lands at or
+        // after every punch already on the record. Another kiosk can write a
+        // later clock-in (06:00 overtime after a 20:00–05:00 shift), so this
+        // terminal's stale 05:00 clock-out must not report the employee as out;
+        // likewise a local clock-in after the recorded clock-out reopens the day.
+        const lastRecordedPunch = openSession ? openSession.clockIn : metrics?.clockOut || timeIn || null;
+        const lastRecordedOrder = shiftDayOrder(lastRecordedPunch);
+        const latestScanOrder = shiftDayOrder(latestScan?.time || null);
+        const localScanIsCurrent =
+            lastRecordedOrder === null ||
+            latestScanOrder === null ||
+            latestScanOrder >= lastRecordedOrder;
+
+        const localClosedTime =
+            latestScan?.type === 'out' && localScanIsCurrent ? latestScan.time : null;
+        const localOpenTime =
+            latestScan?.type === 'in' && localScanIsCurrent ? latestScan.time : null;
+
+        if (!timeIn) timeIn = localClockIn;
+        else if (localClockIn && localClockIn.startsWith(`${timeIn}:`)) {
+            // Preserve exact HH:mm:ss from local scan once Firestore syncs HH:mm.
+            timeIn = localClockIn;
         }
+        if (localClosedTime) timeOut = localClosedTime;
+        else if (localOpenTime) timeOut = null;
+        scanCount = Math.max(scanCount, scans.length);
 
-        const localOpen =
-            !localClosedTime && !openSession && !!timeIn && !timeOut &&
-            scans.some((scan) => scan.type === 'in');
-        const isOpen = !localClosedTime && (!!openSession || localOpen);
+        const isOpen = !localClosedTime && (!!openSession || !!localOpenTime);
 
         const inMinutes = toClockMinutes(timeIn);
         const outMinutes = toClockMinutes(timeOut);
@@ -209,17 +250,12 @@ export const buildTerminalRoster = (
             designation: emp.position || emp.designation || 'Staff',
             department: emp.department || 'General',
             shift: shiftName || 'Regular Shift',
-            shiftWindow: shiftWindowLabel(employeeShiftWindow(emp, shiftTemplates, salaryConfig)),
+            shiftWindow: shiftWindowLabel(shiftWindow),
             shiftDay: formatShiftDayLabel(shiftDayKey),
             shiftDayKey,
             crossedMidnight,
             isOpen,
-            openSince: isOpen
-                ? openSession?.clockIn ||
-                  (latestScan?.type === 'in' ? latestScan.time : null) ||
-                  timeIn ||
-                  null
-                : null,
+            openSince: isOpen ? localOpenTime || openSession?.clockIn || timeIn || null : null,
             sessionCount: sessions.length,
             isNightShift: isNightShiftName(shiftName),
             scanCount,

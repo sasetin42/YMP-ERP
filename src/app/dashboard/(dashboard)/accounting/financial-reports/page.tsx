@@ -19,7 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Download, Calendar as CalendarIcon, Loader2, Printer, FileText, ImageDown, TrendingUp, DollarSign, ArrowDown, ArrowUp, ChevronsRight, PieChart as PieChartIcon } from 'lucide-react';
 import type { Account } from '@/lib/chartOfAccountsData';
 import { useCollection } from '@/lib/firestore';
-import { format, startOfYear, endOfYear, isWithinInterval, parseISO, startOfMonth, endOfMonth, subMonths, subYears, startOfYear as dateFnsStartOfYear, getMonth, getYear, addMonths, isBefore, isAfter, startOfDay, endOfDay } from 'date-fns';
+import { format, startOfYear, endOfYear, startOfQuarter, endOfQuarter, isWithinInterval, parseISO, startOfMonth, endOfMonth, subMonths, subYears, startOfYear as dateFnsStartOfYear, getMonth, getYear, addMonths, isBefore, isAfter, startOfDay, endOfDay } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { isTransactionInDateRange, isTransactionBeforeDate } from '@/lib/time-utils';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
@@ -226,6 +226,8 @@ export default function FinancialReportsPage() {
     const [accountsReport, setAccountsReport] = useState<ReportType>('overview-report');
     const [reportType, setReportType] = useState<DisplayType>('detailed');
     const [dateRange, setDateRange] = useState<DateRange | undefined>();
+    const [isExportingJpg, setIsExportingJpg] = useState(false);
+    const [isExportingPdf, setIsExportingPdf] = useState(false);
     const reportRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -238,6 +240,9 @@ export default function FinancialReportsPage() {
     const reportDescription = useMemo(() => {
         switch (accountsReport) {
             case 'overview-report': return "A high-level overview of financial performance for the selected period compared to year-to-date totals.";
+            case 'trial-balance': return "A listing of all general ledger accounts with debit and credit balances for the selected period.";
+            case 'cash-flow-statement': return "Cash inflows and outflows from operating, investing, and financing activities.";
+            case 'statement-of-changes-in-equity': return "Reconciliation of beginning equity, net income, and ending equity.";
             case 'balance-sheet': return "A snapshot of the company's financial health, showing assets, liabilities, and equity.";
             case 'income-statement': return "A summary of revenues, expenses, and profits over a specific period.";
             case 'liabilities-report': return "A detailed breakdown of all company liabilities.";
@@ -261,25 +266,70 @@ export default function FinancialReportsPage() {
 
     const handlePrint = () => {
         window.print();
-    }
+    };
 
     const handleDownloadJpg = async () => {
-        if (!reportRef.current) {
-            return;
+        if (!reportRef.current || isExportingJpg) return;
+        setIsExportingJpg(true);
+        try {
+            const { toJpeg } = await import('html-to-image');
+            const dataUrl = await toJpeg(reportRef.current, { cacheBust: true, backgroundColor: '#ffffff', pixelRatio: 2 });
+            const link = document.createElement('a');
+            link.download = `${accountsReport.replace(/-/g, '_')}.jpg`;
+            link.href = dataUrl;
+            link.click();
+        } catch (err) {
+            console.error('Failed to export JPG:', err);
+        } finally {
+            setIsExportingJpg(false);
         }
+    };
 
-        const { toJpeg } = await import('html-to-image');
-
-        toJpeg(reportRef.current, { cacheBust: true, backgroundColor: '#ffffff' })
-            .then((dataUrl) => {
-                const link = document.createElement('a');
-                link.download = `${accountsReport.replace(/-/g, '_')}.jpg`;
-                link.href = dataUrl;
-                link.click();
-            })
-            .catch((err) => {
-                console.error('oops, something went wrong!', err);
+    const handleDownloadPdf = async () => {
+        if (!reportRef.current || isExportingPdf) return;
+        setIsExportingPdf(true);
+        try {
+            const [{ toPng }, jspdfModule] = await Promise.all([
+                import('html-to-image'),
+                import('jspdf'),
+            ]);
+            const JsPDF = jspdfModule.jsPDF ?? jspdfModule.default;
+            const dataUrl = await toPng(reportRef.current, { cacheBust: true, backgroundColor: '#ffffff', pixelRatio: 2 });
+            const img = new Image();
+            await new Promise<void>((resolve, reject) => {
+                img.onload = () => resolve();
+                img.onerror = reject;
+                img.src = dataUrl;
             });
+            const orientation = img.width > img.height ? 'l' : 'p';
+            const doc = new JsPDF({ orientation, unit: 'mm', format: 'a4' });
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const pageHeight = doc.internal.pageSize.getHeight();
+            const margin = 10;
+            const maxWidth = pageWidth - margin * 2;
+            const maxHeight = pageHeight - margin * 2;
+            const ratio = Math.min(maxWidth / img.width, maxHeight / img.height);
+            doc.addImage(dataUrl, 'PNG', margin, margin, img.width * ratio, img.height * ratio);
+            doc.save(`${accountsReport.replace(/-/g, '_')}.pdf`);
+        } catch (err) {
+            console.error('Failed to export PDF:', err);
+        } finally {
+            setIsExportingPdf(false);
+        }
+    };
+
+    const applyPresetRange = (preset: 'this-month' | 'last-month' | 'this-quarter' | 'ytd') => {
+        const now = new Date();
+        if (preset === 'this-month') {
+            setDateRange({ from: startOfMonth(now), to: endOfMonth(now) });
+        } else if (preset === 'last-month') {
+            const prev = subMonths(now, 1);
+            setDateRange({ from: startOfMonth(prev), to: endOfMonth(prev) });
+        } else if (preset === 'this-quarter') {
+            setDateRange({ from: startOfQuarter(now), to: endOfQuarter(now) });
+        } else {
+            setDateRange({ from: startOfYear(now), to: now });
+        }
     };
 
     const renderReport = () => {
@@ -327,22 +377,54 @@ export default function FinancialReportsPage() {
         <div className="space-y-6">
             <div className="flex flex-col gap-3 no-print sm:flex-row sm:items-start sm:justify-between">
                 <div>
-                    <h1 className="text-3xl font-bold">Financial Reports</h1>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <h1 className="text-3xl font-bold">Financial Reports</h1>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Live • {(journalEntries || []).length} entries
+                        </span>
+                    </div>
                     <p className="text-muted-foreground">{reportDescription}</p>
                 </div>
-                <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto sm:items-center">
-                    <Button onClick={handleDownloadJpg} variant="outline" className="w-full sm:w-auto">
-                        <ImageDown className="mr-2 h-4 w-4" /> Download JPG
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button onClick={handleDownloadJpg} disabled={isExportingJpg} variant="outline" className="h-9">
+                        {isExportingJpg ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImageDown className="mr-2 h-4 w-4" />}
+                        Download JPG
                     </Button>
-                    <Button onClick={handlePrint} className="w-full bg-[#2C812F] text-white hover:bg-[#2C812F]/90 sm:w-auto">
+                    <Button onClick={handleDownloadPdf} disabled={isExportingPdf} variant="outline" className="h-9">
+                        {isExportingPdf ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}
+                        Download PDF
+                    </Button>
+                    <Button onClick={handlePrint} className="h-9 bg-[#2C812F] text-white hover:bg-[#2C812F]/90">
                         <Printer className="mr-2 h-4 w-4" /> Print Report
                     </Button>
                 </div>
             </div>
 
             <Card className="no-print">
-                <CardHeader>
+                <CardHeader className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-center sm:justify-between">
                     <CardTitle>Report Generator</CardTitle>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                            [
+                                { id: 'this-month', label: 'This Month' },
+                                { id: 'last-month', label: 'Last Month' },
+                                { id: 'this-quarter', label: 'This Quarter' },
+                                { id: 'ytd', label: 'YTD' },
+                            ] as const
+                        ).map((preset) => (
+                            <Button
+                                key={preset.id}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2.5 text-[11px] font-semibold"
+                                onClick={() => applyPresetRange(preset.id)}
+                            >
+                                {preset.label}
+                            </Button>
+                        ))}
+                    </div>
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
                     <div className="space-y-2">
@@ -351,8 +433,11 @@ export default function FinancialReportsPage() {
                             <SelectTrigger><SelectValue /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="overview-report">Overview Report</SelectItem>
+                                <SelectItem value="trial-balance">Trial Balance</SelectItem>
                                 <SelectItem value="balance-sheet">Balance Sheet (貸借対照表)</SelectItem>
                                 <SelectItem value="income-statement">Income Statement (損益計算表)</SelectItem>
+                                <SelectItem value="cash-flow-statement">Cash Flow Statement</SelectItem>
+                                <SelectItem value="statement-of-changes-in-equity">Statement of Changes in Equity</SelectItem>
                                 <SelectItem value="assets-report">Assets Report</SelectItem>
                                 <SelectItem value="liabilities-report">Liabilities Report</SelectItem>
                                 <SelectItem value="cost-of-sales-report">Cost of Sales Report (原価計算書)</SelectItem>
@@ -381,7 +466,7 @@ export default function FinancialReportsPage() {
                                 <Button
                                     id="date"
                                     variant={"outline"}
-                                    className={cn("w-full justify-start text-left font-normal text-white bg-[#15409D]", !dateRange && "text-muted-foreground")}
+                                    className={cn("h-10 w-full justify-start text-left font-medium bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground", !dateRange && "text-primary-foreground/80")}
                                 >
                                     <CalendarIcon className="mr-2 h-4 w-4" />
                                     {dateRange?.from ? (
@@ -1409,17 +1494,28 @@ const OverviewReport = ({ accounts, journalEntries, dateRange }: ReportProps) =>
     const netIncomeMonth = data.month.income.sales + data.month.expenses.cogs + data.month.expenses.ga;
     const netIncomeYtd = data.ytd.income.sales + data.ytd.expenses.cogs + data.ytd.expenses.ga;
 
+    const formatKpiCurrency = (val: number) => {
+        const formatted = Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return val < 0 ? `-₱${formatted}` : `₱${formatted}`;
+    };
+
     const kpis = [
-        { title: 'Total Sales (YTD)', value: `₱${data.ytd.income.sales.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: TrendingUp, color: "text-blue-600" },
-        { title: 'Gross Profit (YTD)', value: `₱${(data.ytd.income.sales + data.ytd.expenses.cogs).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: "text-green-600" },
-        { title: 'Net Income (This Month)', value: `₱${netIncomeMonth.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: netIncomeMonth < 0 ? 'text-red-600' : 'text-green-600' },
-        { title: 'Net Income (YTD)', value: `₱${netIncomeYtd.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: TrendingUp, color: netIncomeYtd < 0 ? 'text-red-600' : 'text-green-600' },
+        { title: 'Total Sales (YTD)', value: formatKpiCurrency(data.ytd.income.sales), icon: TrendingUp, iconColor: 'text-blue-600', valueColor: 'text-foreground' },
+        { title: 'Gross Profit (YTD)', value: formatKpiCurrency(data.ytd.income.sales + data.ytd.expenses.cogs), icon: DollarSign, iconColor: 'text-emerald-600', valueColor: 'text-foreground' },
+        { title: 'Net Income (This Month)', value: formatKpiCurrency(netIncomeMonth), icon: DollarSign, iconColor: netIncomeMonth < 0 ? 'text-destructive' : 'text-emerald-600', valueColor: netIncomeMonth < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400' },
+        { title: 'Net Income (YTD)', value: formatKpiCurrency(netIncomeYtd), icon: TrendingUp, iconColor: netIncomeYtd < 0 ? 'text-destructive' : 'text-emerald-600', valueColor: netIncomeYtd < 0 ? 'text-destructive' : 'text-foreground' },
     ];
 
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Financial Overview</CardTitle>
+                <div className="flex items-center gap-2">
+                    <CardTitle>Financial Overview</CardTitle>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Live
+                    </span>
+                </div>
                 <CardDescription>
                     A high-level overview of financial performance for the selected period compared to year-to-date totals.
                 </CardDescription>
@@ -1427,11 +1523,13 @@ const OverviewReport = ({ accounts, journalEntries, dateRange }: ReportProps) =>
             <CardContent>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {kpis.map(kpi => (
-                        <div key={kpi.title} className="p-4 bg-[#F3F3FF] rounded-lg flex items-center gap-4">
-                            <kpi.icon className={cn("h-8 w-8", kpi.color)} />
-                            <div>
-                                <p className="text-muted-foreground text-sm font-medium">{kpi.title}</p>
-                                <p className="text-2xl font-bold">{kpi.value}</p>
+                        <div key={kpi.title} className="flex items-center gap-3.5 rounded-xl border border-border/60 bg-muted/35 p-4 transition-colors hover:bg-muted/50">
+                            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-border/60 bg-background shadow-xs">
+                                <kpi.icon className={cn("h-5 w-5", kpi.iconColor)} />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="truncate text-xs font-medium text-muted-foreground">{kpi.title}</p>
+                                <p className={cn("mt-0.5 truncate font-mono text-xl font-bold tabular-nums", kpi.valueColor)}>{kpi.value}</p>
                             </div>
                         </div>
                     ))}

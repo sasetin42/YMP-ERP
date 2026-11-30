@@ -38,6 +38,11 @@ import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
 import { Input } from '@/components/ui/input';
 import { auth } from '@/lib/firebase/config';
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
+import { computePayslipsForPeriod, parsePayrollPeriod } from '@/lib/payroll-compute';
+import { resolvePayslipSettings, resolveSalaryConfig, selectPrimaryDoc } from '@/lib/salary-rates';
+import { holidayTypeShortLabel, type Holiday } from '@/lib/holidayData';
+import { getHolidayCalendar } from '@/lib/philippine-holidays';
+import { HolidayCalendar } from '@/components/holiday-calendar';
 
 
 /** Payslips shown per page in the employee "My Payslips" table. */
@@ -57,6 +62,7 @@ const getAttendanceBadgeClass = (status?: string) => {
     switch (status.toLowerCase()) {
       case 'present': return 'bg-green-100 text-green-800';
       case 'absent': return 'bg-red-100 text-red-800';
+      case 'holiday': return 'bg-amber-100 text-amber-800';
       default: return 'bg-muted text-foreground/80';
     }
 };
@@ -103,11 +109,19 @@ export default function EmployeePage() {
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: leaveTypes, loading: loadingLeaveTypes } = useCollection<any>('leaveTypes');
     const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
+    const { data: holidays } = useCollection<Holiday>('holidays');
+    const { data: shiftTemplates } = useCollection<any>('shifts');
+    const { data: salaryConfigDocs } = useCollection<any>('salaryConfig');
+    const { data: sssContributionTable } = useCollection<any>('sssContributions');
+    const { data: philhealthContributionConfigData } = useCollection<any>('philhealthContributions');
+    const { data: pagibigContributionConfigData } = useCollection<any>('pagibigContributions');
+    const { data: withholdingTaxTable } = useCollection<any>('withholdingTaxBrackets');
     const { data: payslipSettingsData } = useCollection<any>('payslipSettings');
+    const { data: settingsData } = useCollection<any>('settings');
     const { data: systemSettingsData } = useCollection<any>('systemSettings');
 
     const [isPayslipModalOpen, setIsPayslipModalOpen] = useState(false);
-    const [selectedPayslip, setSelectedPayslip] = useState<any | null>(null);
+    const [selectedPayslipRunId, setSelectedPayslipRunId] = useState<string | null>(null);
     const [isLeaveDialogOpen, setIsLeaveDialogOpen] = useState(false);
     const [isSubmittingLeave, setIsSubmittingLeave] = useState(false);
     const [newRequestData, setNewRequestData] = useState<{
@@ -135,8 +149,30 @@ export default function EmployeePage() {
         [hasPermission, userPermissions]
     );
 
-    const systemSettings = useMemo(() => systemSettingsData?.[0] || {}, [systemSettingsData]);
-    const payslipSettings = useMemo(() => payslipSettingsData?.[0] || {}, [payslipSettingsData]);
+    const salaryConfig = useMemo(
+        () => resolveSalaryConfig(selectPrimaryDoc(salaryConfigDocs)),
+        [salaryConfigDocs]
+    );
+    const philhealthContributionConfig = useMemo(
+        () => (philhealthContributionConfigData || [])[0] || {},
+        [philhealthContributionConfigData]
+    );
+    const pagibigContributionConfig = useMemo(
+        () => (pagibigContributionConfigData || [])[0] || {},
+        [pagibigContributionConfigData]
+    );
+    const systemSettings = useMemo(
+        () =>
+            (settingsData || []).find((d: any) => d.id === 'main') ||
+            settingsData?.[0] ||
+            systemSettingsData?.[0] ||
+            {},
+        [settingsData, systemSettingsData]
+    );
+    const payslipSettings = useMemo(
+        () => resolvePayslipSettings(selectPrimaryDoc(payslipSettingsData)),
+        [payslipSettingsData]
+    );
 
     const currentUserEmployeeData: Employee | null = useMemo(() => {
         if (!user || !employees) return null;
@@ -163,11 +199,88 @@ export default function EmployeePage() {
     
     const userPayslips = useMemo(() => {
         if (!currentUserEmployeeData || !payrollHistory) return [];
+
+        const matchesEmployee = (p: any) =>
+            p.numericId === currentUserEmployeeData.id ||
+            p.employeeId === currentUserEmployeeData.id ||
+            (currentUserEmployeeData.employeeId && p.employeeId === currentUserEmployeeData.employeeId) ||
+            p.employeeName === currentUserEmployeeData.name;
+
         return payrollHistory
-            .flatMap(run => (run.payslips || []).map((p: any) => ({ ...p, runId: run.id, runPeriod: run.period, runDate: run.runDate, cutoff: run.cutoff })))
-            .filter(p => p.employeeId === currentUserEmployeeData.employeeId)
-            .sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime());
-    }, [currentUserEmployeeData, payrollHistory]);
+            .flatMap((run) => {
+                const isFrozen = run.status === 'Completed' || run.accountingStatus === 'Paid';
+                const storedSlips = Array.isArray(run.payslips) ? run.payslips : [];
+                const storedMatch = storedSlips.find(matchesEmployee);
+                const parsed = !isFrozen ? parsePayrollPeriod(run) : null;
+
+                if (parsed) {
+                    const liveSlips = computePayslipsForPeriod({
+                        startDate: parsed.startDate,
+                        endDate: parsed.endDate,
+                        payrollType: parsed.payrollType,
+                        selectedPeriod: parsed.selectedPeriod,
+                        employees: [currentUserEmployeeData],
+                        dailyAttendance: dailyAttendance || [],
+                        salaryConfig,
+                        shiftTemplates: shiftTemplates || [],
+                        leaveRequests: leaveRequests || [],
+                        overtimeRequests: overtimeRequests || [],
+                        holidays: holidays || [],
+                        sssContributionTable: sssContributionTable || [],
+                        philhealthContributionConfig,
+                        pagibigContributionConfig,
+                        withholdingTaxTable: withholdingTaxTable || [],
+                    });
+                    if (liveSlips.length > 0) {
+                        return liveSlips.map((p: any) => ({
+                            ...p,
+                            runId: run.id,
+                            runPeriod: run.period,
+                            runDate: run.runDate,
+                            cutoff: run.cutoff,
+                            runStatus: run.status,
+                            accountingStatus: run.accountingStatus,
+                            paymentStatus: storedMatch?.paymentStatus || 'Pending',
+                            isLive: true,
+                        }));
+                    }
+                }
+
+                return storedSlips
+                    .filter(matchesEmployee)
+                    .map((p: any) => ({
+                        ...p,
+                        empNo: p.empNo || currentUserEmployeeData.empNo || '',
+                        runId: run.id,
+                        runPeriod: run.period,
+                        runDate: run.runDate,
+                        cutoff: run.cutoff,
+                        runStatus: run.status,
+                        accountingStatus: run.accountingStatus,
+                        paymentStatus: p.paymentStatus || (isFrozen ? 'Paid' : 'Pending'),
+                        isLive: !isFrozen,
+                    }));
+            })
+            .sort((a, b) => new Date(b.runDate || 0).getTime() - new Date(a.runDate || 0).getTime());
+    }, [
+        currentUserEmployeeData,
+        payrollHistory,
+        dailyAttendance,
+        salaryConfig,
+        shiftTemplates,
+        leaveRequests,
+        overtimeRequests,
+        holidays,
+        sssContributionTable,
+        philhealthContributionConfig,
+        pagibigContributionConfig,
+        withholdingTaxTable,
+    ]);
+
+    const selectedPayslip = useMemo(
+        () => (selectedPayslipRunId ? userPayslips.find((p) => p.runId === selectedPayslipRunId) || null : null),
+        [selectedPayslipRunId, userPayslips]
+    );
 
     const payslipYears = useMemo(() => {
         const years = new Set<string>();
@@ -192,6 +305,13 @@ export default function EmployeePage() {
         (currentPayslipPage + 1) * PAYSLIPS_PER_PAGE
     );
     
+    const recentAttendanceHolidayByDate = useMemo(() => {
+        const year = new Date().getFullYear();
+        return new Map(
+            getHolidayCalendar(holidays, [year - 1, year]).map((holiday) => [holiday.date, holiday])
+        );
+    }, [holidays]);
+
     const recentAttendance = useMemo(() => {
         if (!currentUserEmployeeData || !dailyAttendance) return [];
         const today = new Date();
@@ -202,15 +322,18 @@ export default function EmployeePage() {
             const dateKey = format(date, 'yyyy-MM-dd');
             const dayRecord = dailyAttendance.find(d => d.id === dateKey);
             const attendance = dayRecord ? dayRecord[currentUserEmployeeData.id] : null;
+            const holiday = recentAttendanceHolidayByDate.get(dateKey);
             records.push({
                 date: dateKey,
-                status: attendance?.status || 'Absent',
+                status: attendance?.status || (holiday ? 'Holiday' : 'Absent'),
+                holidayName: holiday?.name,
+                holidayType: holiday?.type,
                 clockIn: attendance?.clockIn || 'N/A',
                 clockOut: attendance?.clockOut || 'N/A',
             });
         }
         return records;
-    }, [currentUserEmployeeData, dailyAttendance]);
+    }, [currentUserEmployeeData, dailyAttendance, recentAttendanceHolidayByDate]);
 
     const activeLoans = useMemo(() => {
         if (!currentUserEmployeeData) return [];
@@ -238,8 +361,7 @@ export default function EmployeePage() {
     }, [currentUserEmployeeData, leaveTypes, newRequestData]);
 
     const handleViewPayslip = (payslip: any) => {
-        const run = (payrollHistory || []).find(r => r.id === payslip.runId);
-        setSelectedPayslip({ ...payslip, cutoff: run?.cutoff });
+        setSelectedPayslipRunId(payslip.runId);
         setIsPayslipModalOpen(true);
     };
     
@@ -742,7 +864,7 @@ export default function EmployeePage() {
                             </CardContent>
                         </Card>
                     </TabsContent>
-                    <TabsContent value="attendance">
+                    <TabsContent value="attendance" className="space-y-6">
                         <Card>
                             <CardHeader><CardTitle>Recent Attendance</CardTitle><CardDescription>Your attendance log for the last 7 days.</CardDescription></CardHeader>
                             <CardContent>
@@ -759,13 +881,31 @@ export default function EmployeePage() {
                                         {recentAttendance.map(rec => (
                                             <TableRow key={rec.date}>
                                                 <TableCell>{format(parseISO(rec.date), 'EEEE, MMM dd')}</TableCell>
-                                                <TableCell><Badge className={getAttendanceBadgeClass(rec.status)}>{rec.status}</Badge></TableCell>
+                                                <TableCell>
+                                                    <Badge className={getAttendanceBadgeClass(rec.status)}>{rec.status}</Badge>
+                                                    {rec.holidayName && (
+                                                        <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                                                            {rec.holidayName} · {holidayTypeShortLabel(rec.holidayType)}
+                                                        </p>
+                                                    )}
+                                                </TableCell>
                                                 <TableCell>{rec.clockIn}</TableCell>
                                                 <TableCell>{rec.clockOut}</TableCell>
                                             </TableRow>
                                         ))}
                                     </TableBody>
                                 </Table>
+                            </CardContent>
+                        </Card>
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Company Calendar &amp; Holidays</CardTitle>
+                                <CardDescription>
+                                    Regular, special non-working and company holidays that apply to your attendance and pay.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="min-w-0">
+                                <HolidayCalendar variant="panel" />
                             </CardContent>
                         </Card>
                     </TabsContent>
@@ -1022,23 +1162,58 @@ export default function EmployeePage() {
             </div>
 
             <Dialog open={isPayslipModalOpen} onOpenChange={setIsPayslipModalOpen}>
-                <DialogContent className="sm:max-w-3xl">
-                    <DialogHeader>
-                        <DialogTitle>Payslip for {selectedPayslip?.employeeName}</DialogTitle>
+                <DialogContent className="flex max-h-[92vh] w-[96vw] max-w-[1060px] flex-col overflow-hidden">
+                    <DialogHeader className="shrink-0 pr-8">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <DialogTitle className="flex items-center gap-2">
+                                <FileText className="h-5 w-5 text-primary" />
+                                <span>Payslip for {selectedPayslip?.employeeName || currentUserEmployeeData?.name}</span>
+                            </DialogTitle>
+                            {selectedPayslip?.isLive ? (
+                                <Badge
+                                    variant="outline"
+                                    className="gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live • Realtime Synced
+                                </Badge>
+                            ) : selectedPayslip ? (
+                                <Badge
+                                    variant="outline"
+                                    className="border-primary/30 bg-primary/10 text-[10px] font-semibold text-primary"
+                                >
+                                    Finalized • {selectedPayslip.paymentStatus || 'Paid'}
+                                </Badge>
+                            ) : null}
+                        </div>
+                        {selectedPayslip && (
+                            <DialogDescription>
+                                Run ID: {selectedPayslip.runId} · Period: {selectedPayslip.runPeriod}
+                                {selectedPayslip.cutoff ? ` · ${selectedPayslip.cutoff}` : ''}
+                            </DialogDescription>
+                        )}
                     </DialogHeader>
-                    <div className="max-h-[70vh] overflow-y-auto pr-4">
-                        <PayslipView 
-                            ref={payslipRef}
-                            payslip={selectedPayslip}
-                            employee={currentUserEmployeeData}
-                            leaveTypes={leaveTypes}
-                            payslipSettings={payslipSettings}
-                            systemSettings={systemSettings}
-                        />
+                    <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                        {selectedPayslip && (
+                            <div className="rounded-xl border border-border/70 bg-muted/20 p-2 sm:p-3">
+                                <PayslipView 
+                                    ref={payslipRef}
+                                    payslip={selectedPayslip}
+                                    employee={currentUserEmployeeData}
+                                    leaveTypes={leaveTypes || []}
+                                    payslipSettings={payslipSettings}
+                                    systemSettings={systemSettings}
+                                />
+                            </div>
+                        )}
                     </div>
-                    <DialogFooter className="mt-4 no-print flex-col sm:flex-row sm:justify-end gap-2">
-                        <Button variant="outline" onClick={() => setIsPayslipModalOpen(false)}>Close</Button>
-                        <Button onClick={handleDownloadPayslip}>
+                    <DialogFooter className="no-print shrink-0 flex-col gap-2 border-t pt-3 sm:flex-row sm:justify-end">
+                        <Button type="button" variant="outline" onClick={() => setIsPayslipModalOpen(false)}>Close</Button>
+                        <Button type="button" variant="outline" onClick={() => window.print()}>
+                            <Printer className="mr-2 h-4 w-4" />
+                            Print
+                        </Button>
+                        <Button type="button" onClick={handleDownloadPayslip}>
                             <Download className="mr-2 h-4 w-4" />
                             Download Payslip (JPG)
                         </Button>

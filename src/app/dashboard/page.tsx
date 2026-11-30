@@ -425,7 +425,15 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
 
-          <HolidayCalendar />
+          <Card className="min-w-0">
+            <CardHeader className="border-b border-border/60 pb-4">
+              <CardTitle className="text-[15px]">Company Calendar & Holidays</CardTitle>
+              <CardDescription className="mt-0.5">Upcoming holidays and company announcements.</CardDescription>
+            </CardHeader>
+            <CardContent className="min-w-0 p-3">
+              <HolidayCalendar variant="panel" />
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@ import type { Account } from '../chartOfAccountsData';
 import type { JournalEntry } from '../journalData';
 import type { PayrollRun } from '../payrollData';
 import {
+  buildPayrollAccrualAdjustment,
   buildPayrollAccrualSplits,
   buildPayrollPaymentSplits,
   buildThirteenthMonthPaymentSplits,
@@ -22,6 +23,7 @@ import {
   getThirteenthMonthJournalNumber,
   getThirteenthMonthPaymentJournalNumber,
   roundMoney,
+  summarizePayslips,
   type PayrollAccountingAccounts,
   type PayrollAccountingTotals,
 } from '../payroll-accounting';
@@ -219,5 +221,70 @@ describe('13th month posting', () => {
       'Cash and Cash Equivalents'
     );
     expect(buildThirteenthMonthPaymentSplits({ ...payrollAccounts, cash: null }, 30000)).toEqual([]);
+  });
+});
+
+describe('payroll accrual adjustment at payment', () => {
+  const original = buildPayrollAccrualSplits(payrollAccounts, totals);
+
+  const netDebit = (splits: JournalEntry['splits'], accountId: string) =>
+    roundMoney(
+      splits
+        .filter((split) => split.accountId === accountId)
+        .reduce((sum, split) => sum + split.debit - split.credit, 0)
+    );
+
+  const recomputed: PayrollAccountingTotals = {
+    ...totals,
+    grossPay: 20000,
+    netPay: 18000,
+    sss: 400,
+    tax: 600,
+    otherDeductions: 0,
+  };
+  const next = buildPayrollAccrualSplits(payrollAccounts, recomputed);
+
+  it('posts nothing when the recomputed figures match the accrual', () => {
+    expect(buildPayrollAccrualAdjustment(original, original)).toEqual([]);
+  });
+
+  it('moves every account from the posted accrual to the recomputed one', () => {
+    const adjustment = buildPayrollAccrualAdjustment(original, next);
+
+    expect(adjustment.length).toBeGreaterThan(0);
+    expect(totalDebit({ splits: adjustment })).toBe(totalCredit({ splits: adjustment }));
+
+    for (const id of ['8100', '4120', '4150', '4160', '4170', '4140', '1125']) {
+      expect(netDebit([...original, ...adjustment], id)).toBe(netDebit(next, id));
+    }
+  });
+
+  it('leaves no net pay in Accrued Expenses once the payment is posted', () => {
+    const adjustment = buildPayrollAccrualAdjustment(original, next);
+    const payment = buildPayrollPaymentSplits(payrollAccounts, recomputed.netPay);
+    const accrued = netDebit([...original, ...adjustment, ...payment], '4120');
+
+    // Debit-positive: the accrual credits the liability, the payment clears it.
+    expect(accrued).toBe(0);
+    expect(netDebit(payment, '1110')).toBe(-recomputed.netPay);
+  });
+
+  it('summarizes the frozen payslips the way generation posts them', () => {
+    expect(
+      summarizePayslips([
+        {
+          grossPay: 30000,
+          netPay: 27200,
+          sssContribution: 500,
+          philhealthContribution: 250,
+          pagibigContribution: 100,
+          withholdingTax: 1000,
+          totalOtherDeductions: 300,
+          totalLoanPayments: 500,
+          lateDeductions: 100,
+          earlyLeavingDeductions: 50,
+        },
+      ])
+    ).toEqual(totals);
   });
 });

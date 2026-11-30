@@ -4,6 +4,7 @@ import React from 'react';
 import { DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CurrencyInput } from '@/components/ui/currency-input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -46,8 +47,11 @@ import { resolveShiftWindow, shiftWindowLabel } from '@/lib/attendance-logic';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 import { TimePicker24h } from '@/components/ui/time-picker-24h';
 import { Calendar as CalendarPicker } from './ui/calendar';
-import { format } from 'date-fns';
-import { formatCurrency } from '@/lib/utils';
+import { format, parseISO } from 'date-fns';
+import { holidayTypeShortLabel, resolveHolidayKind, type Holiday } from '@/lib/holidayData';
+import { getHolidayCalendar } from '@/lib/philippine-holidays';
+import { formatCurrency, formatEmployeeName } from '@/lib/utils';
+import Link from 'next/link';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 
 interface EmployeeFormProps {
@@ -86,6 +90,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
     const { data: deductionOptions } = useCollection<any>('deductions');
     const { data: loanOptions } = useCollection<any>('loans');
     const { data: salaryConfigData } = useCollection<any>('salaryConfig');
+    const { data: holidays } = useCollection<Holiday>('holidays');
 
     const fileInputRef = React.useRef<HTMLInputElement>(null);
     const { toast } = useToast();
@@ -111,6 +116,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
         newLoan,
         setNewLoan,
         calculatedRates,
+        salaryConfig,
     } = useEmployeeForm({
         formData,
         setFormData,
@@ -126,9 +132,26 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
 
     const defaultShiftWindowLabel = React.useMemo(() => {
         const selectedShiftTemplate = (shifts || []).find((s) => s.name === formData.shift);
-        const resolved = resolveShiftWindow(formData.shift, selectedShiftTemplate, salaryConfigData?.[0]);
+        const resolved = resolveShiftWindow(formData.shift, selectedShiftTemplate, salaryConfig);
         return shiftWindowLabel(resolved);
-    }, [formData.shift, shifts, salaryConfigData]);
+    }, [formData.shift, shifts, salaryConfig]);
+
+    // Holidays behind the salary preview: saved company rows plus the statutory
+    // Philippine presets for the current month.
+    const previewHolidays = React.useMemo(() => {
+        const now = new Date();
+        const monthKey = format(now, 'yyyy-MM');
+        return getHolidayCalendar(holidays, [now.getFullYear()]).filter((holiday) =>
+            holiday.date.startsWith(monthKey)
+        );
+    }, [holidays]);
+
+    const holidayPremiumFor = (type?: string) => {
+        const kind = resolveHolidayKind(type);
+        if (kind === 'regular') return calculatedRates.regularHolidayDailyRate;
+        if (kind === 'company') return calculatedRates.companyHolidayDailyRate;
+        return calculatedRates.specialHolidayDailyRate;
+    };
 
     const hasCustomStart = Boolean(formData.shiftStartTime);
     const hasCustomEnd = Boolean(formData.shiftEndTime);
@@ -264,8 +287,8 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                             <CardHeader className="pb-3">
                                 <CardTitle className="text-sm font-semibold">Basic Information</CardTitle>
                             </CardHeader>
-                            <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                                <div className="space-y-2">
+                            <CardContent className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-12">
+                                <div className="space-y-2 lg:col-span-2">
                                     <Label htmlFor="empNo" icon={Hash}>
                                         Emp. No.
                                     </Label>
@@ -280,7 +303,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                         Auto-generated unique reference.
                                     </p>
                                 </div>
-                                <div className="space-y-2 md:col-span-2">
+                                <div className="space-y-2 lg:col-span-4">
                                     <RequiredLabel htmlFor="name" icon={User}>
                                         Full Name
                                     </RequiredLabel>
@@ -288,18 +311,18 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                         id="name"
                                         value={formData.name || ''}
                                         onChange={(e) => handleFormChange(e, 'name')}
+                                        onBlur={() => {
+                                            if (formData.name) {
+                                                const normalized = formatEmployeeName(formData.name);
+                                                if (normalized !== formData.name) {
+                                                    handleSelectChange('name', normalized);
+                                                }
+                                            }
+                                        }}
                                         placeholder="e.g., Juan Dela Cruz"
                                     />
                                 </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card>
-                            <CardHeader className="pb-3">
-                                <CardTitle className="text-sm font-semibold">Contact &amp; Personal Details</CardTitle>
-                            </CardHeader>
-                            <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-6">
-                                <div className="space-y-2 md:col-span-3">
+                                <div className="space-y-2 lg:col-span-3">
                                     <RequiredLabel htmlFor="email" icon={Mail}>
                                         Email
                                     </RequiredLabel>
@@ -311,7 +334,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                         placeholder="e.g., juan.delacruz@example.com"
                                     />
                                 </div>
-                                <div className="space-y-2 md:col-span-3">
+                                <div className="space-y-2 lg:col-span-3">
                                     <Label htmlFor="phone" icon={Phone}>
                                         Phone
                                     </Label>
@@ -322,6 +345,14 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                         placeholder="e.g., 09171234567"
                                     />
                                 </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card>
+                            <CardHeader className="pb-3">
+                                <CardTitle className="text-sm font-semibold">Personal Details</CardTitle>
+                            </CardHeader>
+                            <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-6">
                                 <div className="space-y-2 md:col-span-2">
                                     <Label htmlFor="dob" icon={Calendar}>
                                         Date of Birth
@@ -828,42 +859,63 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
 
                     <TabsContent value="salary" className="mt-0 space-y-4 pt-3">
                         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                            <Card>
+                            <Card className="flex flex-col">
                                 <CardHeader className="pb-3">
                                     <CardTitle className="text-sm font-semibold">Salary Details</CardTitle>
+                                    <CardDescription className="text-xs">
+                                        Computed live using HRM Setup divisors &amp; premium rates.
+                                    </CardDescription>
                                 </CardHeader>
-                                <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                                    <div className="space-y-2">
-                                        <Label htmlFor="salaryType" icon={FileText}>
-                                            Salary Type
-                                        </Label>
-                                        <Select
-                                            value={formData.salaryType}
-                                            onValueChange={(v) => handleSelectChange('salaryType', v)}
-                                        >
-                                            <SelectTrigger id="salaryType">
-                                                <SelectValue placeholder="Select type" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="Monthly">Monthly</SelectItem>
-                                                <SelectItem value="Semi-Monthly">Semi-Monthly</SelectItem>
-                                                <SelectItem value="Weekly">Weekly</SelectItem>
-                                                <SelectItem value="Daily">Daily</SelectItem>
-                                            </SelectContent>
-                                        </Select>
+                                <CardContent className="flex flex-1 flex-col justify-between gap-4">
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                        <div className="space-y-2">
+                                            <Label htmlFor="salaryType" icon={FileText}>
+                                                Salary Type
+                                            </Label>
+                                            <Select
+                                                value={formData.salaryType}
+                                                onValueChange={(v) => handleSelectChange('salaryType', v)}
+                                            >
+                                                <SelectTrigger id="salaryType">
+                                                    <SelectValue placeholder="Select type" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="Monthly">Monthly</SelectItem>
+                                                    <SelectItem value="Semi-Monthly">Semi-Monthly</SelectItem>
+                                                    <SelectItem value="Weekly">Weekly</SelectItem>
+                                                    <SelectItem value="Daily">Daily</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="salaryAmount" icon={DollarSign}>
+                                                {formData.salaryType === 'Monthly'
+                                                    ? 'Monthly Salary'
+                                                    : formData.salaryType === 'Weekly'
+                                                        ? 'Weekly Salary'
+                                                        : formData.salaryType === 'Daily'
+                                                            ? 'Daily Salary'
+                                                            : 'Salary per Cutoff'}
+                                            </Label>
+                                            <CurrencyInput
+                                                id="salaryAmount"
+                                                value={formData.salary}
+                                                onValueChange={(numericValue) =>
+                                                    setFormData((prev) => ({ ...prev, salary: numericValue }))
+                                                }
+                                            />
+                                        </div>
                                     </div>
-                                    <div className="space-y-2">
-                                        <Label htmlFor="salaryAmount" icon={DollarSign}>
-                                            Salary per Cutoff
-                                        </Label>
-                                        <Input
-                                            id="salaryAmount"
-                                            type="number"
-                                            value={formData.salary || ''}
-                                            onChange={(e) => handleFormChange(e, 'salary')}
-                                            placeholder="0.00"
-                                            className="font-mono tabular-nums"
-                                        />
+                                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+                                        <span className="font-mono tabular-nums">
+                                            Divisor {calculatedRates.monthlyDivisor}d · {calculatedRates.workHoursPerDay}h/day · OT +{calculatedRates.overtimePercent}% · ND +{calculatedRates.nightShiftPercent}%
+                                        </span>
+                                        <Link
+                                            href="/dashboard/hrm-settings"
+                                            className="font-medium text-primary hover:underline"
+                                        >
+                                            Customize in HRM Setup
+                                        </Link>
                                     </div>
                                 </CardContent>
                             </Card>
@@ -876,26 +928,97 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                     <div className="flex items-center justify-between py-1.5 font-medium">
                                         <span>Monthly Basic Salary</span>
                                         <span className="font-mono tabular-nums">
-                                            ₱{calculatedRates.monthlyBasicSalary.toFixed(2)}
+                                            ₱{calculatedRates.monthlyBasicSalary.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-between py-1.5 text-muted-foreground">
-                                        <span>Daily Rate</span>
+                                        <span>Semi-Monthly Cutoff Pay</span>
                                         <span className="font-mono tabular-nums text-foreground">
-                                            ₱{calculatedRates.dailyRate.toFixed(2)}
+                                            ₱{calculatedRates.semiMonthlyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-between py-1.5 text-muted-foreground">
-                                        <span>Hourly Rate</span>
+                                        <span>Daily Rate (÷ {calculatedRates.monthlyDivisor}d)</span>
                                         <span className="font-mono tabular-nums text-foreground">
-                                            ₱{calculatedRates.hourlyRate.toFixed(3)}
+                                            ₱{calculatedRates.dailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-1.5 text-muted-foreground">
+                                        <span>Hourly Rate (÷ {calculatedRates.workHoursPerDay}h)</span>
+                                        <span className="font-mono tabular-nums text-foreground">
+                                            ₱{calculatedRates.hourlyRate.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-1.5 text-muted-foreground">
+                                        <span>Overtime Rate (+{calculatedRates.overtimePercent}%)</span>
+                                        <span className="font-mono tabular-nums text-foreground">
+                                            ₱{calculatedRates.overtimePay.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} / hr
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-1.5 text-muted-foreground">
+                                        <span>Night Differential (+{calculatedRates.nightShiftPercent}%)</span>
+                                        <span className="font-mono tabular-nums text-foreground">
+                                            ₱{calculatedRates.nightDifferentialRate.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} / hr
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-1.5 text-muted-foreground">
+                                        <span>Regular / Special / Company Holiday</span>
+                                        <span className="font-mono text-xs tabular-nums text-foreground">
+                                            ₱{calculatedRates.regularHolidayDailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ₱{calculatedRates.specialHolidayDailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ₱{calculatedRates.companyHolidayDailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-between pt-1.5 text-muted-foreground">
-                                        <span>Overtime Rate (per hr)</span>
-                                        <span className="font-mono tabular-nums text-foreground">
-                                            ₱{calculatedRates.overtimePay.toFixed(3)}
+                                        <span>Late / Early Rate (per min)</span>
+                                        <span className="font-mono text-xs tabular-nums text-foreground">
+                                            ₱{calculatedRates.latePerMinuteRate.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} / ₱{calculatedRates.earlyLeavingPerMinuteRate.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
                                         </span>
+                                    </div>
+
+                                    <div className="mt-3 rounded-lg border border-border/70 bg-muted/25 p-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                Company Calendar &amp; Holidays
+                                            </span>
+                                            <span className="text-[10px] text-muted-foreground">{format(new Date(), 'MMMM yyyy')}</span>
+                                        </div>
+                                        {previewHolidays.length === 0 ? (
+                                            <p className="mt-1.5 text-[11px] text-muted-foreground">
+                                                No holidays this month.
+                                            </p>
+                                        ) : (
+                                            <ul className="mt-1.5 space-y-1">
+                                                {previewHolidays.map((holiday) => (
+                                                    <li
+                                                        key={holiday.id}
+                                                        className="flex items-center justify-between gap-2 text-[11px]"
+                                                    >
+                                                        <span className="min-w-0 truncate text-foreground">
+                                                            <span className="font-mono text-muted-foreground">
+                                                                {format(parseISO(holiday.date), 'MMM dd')}
+                                                            </span>
+                                                            {' · '}
+                                                            {holiday.name}
+                                                            <span className="ml-1.5 rounded border border-border/70 bg-background px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                {holidayTypeShortLabel(holiday.type)}
+                                                            </span>
+                                                        </span>
+                                                        <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                                                            {holidayPremiumFor(holiday.type) > 0
+                                                                ? `+₱${holidayPremiumFor(holiday.type).toFixed(2)}/day if worked`
+                                                                : 'paid day off'}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                        <p className="mt-1.5 text-[10px] leading-snug text-muted-foreground">
+                                            Regular holidays pay {100 + calculatedRates.holidayPercent}% for work rendered;
+                                            special non-working days pay {100 + calculatedRates.specialHolidayPercent}%.{' '}
+                                            {calculatedRates.companyHolidayPercent > 0
+                                                ? `Company holidays pay ${100 + calculatedRates.companyHolidayPercent}%.`
+                                                : 'Company holidays are a paid day off with no work premium.'}{' '}
+                                            Unworked holidays stay paid and are never an absence.
+                                        </p>
                                     </div>
                                 </CardContent>
                             </Card>
@@ -992,16 +1115,26 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                         <div className="space-y-2">
                                             <Label htmlFor="allowance-amount">Amount</Label>
-                                            <Input
-                                                id="allowance-amount"
-                                                type="number"
-                                                value={newAllowance.amount}
-                                                onChange={(e) =>
-                                                    setNewAllowance((p) => ({ ...p, amount: e.target.value }))
-                                                }
-                                                placeholder="0.00"
-                                                className="font-mono tabular-nums"
-                                            />
+                                            {newAllowance.kind === 'Fixed' ? (
+                                                <CurrencyInput
+                                                    id="allowance-amount"
+                                                    value={newAllowance.amount}
+                                                    onValueChange={(_, clean) =>
+                                                        setNewAllowance((p) => ({ ...p, amount: clean }))
+                                                    }
+                                                />
+                                            ) : (
+                                                <Input
+                                                    id="allowance-amount"
+                                                    type="number"
+                                                    value={newAllowance.amount}
+                                                    onChange={(e) =>
+                                                        setNewAllowance((p) => ({ ...p, amount: e.target.value }))
+                                                    }
+                                                    placeholder="0"
+                                                    className="font-mono tabular-nums"
+                                                />
+                                            )}
                                         </div>
                                         <div className="space-y-2">
                                             <Label htmlFor="allowance-kind">Kind</Label>
@@ -1052,7 +1185,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                             <div>
                                                 <p className="text-sm font-semibold">{item.name}</p>
                                                 <p className="font-mono text-xs tabular-nums text-muted-foreground">
-                                                    {item.type === 'Fixed' ? `₱${item.amount}` : `${item.amount}%`}
+                                                    {item.type === 'Fixed' ? formatCurrency(Number(item.amount) || 0) : `${item.amount}%`}
                                                 </p>
                                             </div>
                                             <Button
@@ -1107,16 +1240,26 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                         <div className="space-y-2">
                                             <Label htmlFor="deduction-amount">Amount</Label>
-                                            <Input
-                                                id="deduction-amount"
-                                                type="number"
-                                                value={newDeduction.amount}
-                                                onChange={(e) =>
-                                                    setNewDeduction((p) => ({ ...p, amount: e.target.value }))
-                                                }
-                                                placeholder="0.00"
-                                                className="font-mono tabular-nums"
-                                            />
+                                            {newDeduction.kind === 'Fixed' ? (
+                                                <CurrencyInput
+                                                    id="deduction-amount"
+                                                    value={newDeduction.amount}
+                                                    onValueChange={(_, clean) =>
+                                                        setNewDeduction((p) => ({ ...p, amount: clean }))
+                                                    }
+                                                />
+                                            ) : (
+                                                <Input
+                                                    id="deduction-amount"
+                                                    type="number"
+                                                    value={newDeduction.amount}
+                                                    onChange={(e) =>
+                                                        setNewDeduction((p) => ({ ...p, amount: e.target.value }))
+                                                    }
+                                                    placeholder="0"
+                                                    className="font-mono tabular-nums"
+                                                />
+                                            )}
                                         </div>
                                         <div className="space-y-2">
                                             <Label htmlFor="deduction-kind">Kind</Label>
@@ -1167,7 +1310,7 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                             <div>
                                                 <p className="text-sm font-semibold">{item.name}</p>
                                                 <p className="font-mono text-xs tabular-nums text-muted-foreground">
-                                                    {item.type === 'Fixed' ? `₱${item.amount}` : `${item.amount}%`}
+                                                    {item.type === 'Fixed' ? formatCurrency(Number(item.amount) || 0) : `${item.amount}%`}
                                                 </p>
                                             </div>
                                             <Button
@@ -1222,13 +1365,12 @@ export function EmployeeForm({ mode, formData, setFormData, onSave, onClose, can
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                         <div className="space-y-2">
                                             <Label htmlFor="loan-principal">Principal Amount</Label>
-                                            <Input
+                                            <CurrencyInput
                                                 id="loan-principal"
-                                                type="number"
                                                 value={newLoan.principal}
-                                                onChange={(e) => setNewLoan((p) => ({ ...p, principal: e.target.value }))}
-                                                placeholder="0.00"
-                                                className="font-mono tabular-nums"
+                                                onValueChange={(_, clean) =>
+                                                    setNewLoan((p) => ({ ...p, principal: clean }))
+                                                }
                                             />
                                         </div>
                                         <div className="space-y-2">

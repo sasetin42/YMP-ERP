@@ -57,6 +57,10 @@ export async function buildPayslipPdfBase64(
             ...((slip.allowances || []) as any[]).map((item) => [item.name, money(item.amount)]),
             ['Overtime', money(slip.overtimePay)],
             ['Holiday pay', money(slip.holidayPay)],
+            ...((Array.isArray(slip.holidayDays) ? slip.holidayDays : []) as any[]).map((holiday) => [
+                `Holiday - ${holiday.dateKey} ${holiday.name} (${holiday.type})`,
+                holiday.worked ? money(holiday.amount) : 'paid day off',
+            ]),
             ['Night differential', money(slip.nightDifferential)],
         ],
         foot: [['Gross pay', money(slip.grossPay)]],
@@ -100,7 +104,7 @@ export async function buildPayslipPdfBase64(
     doc.text(`Net pay: PHP ${money(slip.netPay)}`, 14, netPayY);
     doc.setFontSize(8);
     doc.text(
-        `Days worked: ${slip.daysWorked ?? 0}   Hours: ${Number(slip.totalWorkHours || 0).toFixed(2)}   Paid leave: ${slip.paidLeaveDays ?? 0}`,
+        `Days worked: ${slip.daysWorked ?? 0}   Hours: ${Number(slip.totalWorkHours || 0).toFixed(2)}   Paid leave: ${slip.paidLeaveDays ?? 0}   Holidays: ${(slip.paidHolidayDays ?? 0) + (slip.workedHolidayDays ?? 0)}`,
         14,
         netPayY + 6
     );

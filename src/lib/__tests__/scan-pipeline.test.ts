@@ -281,6 +281,49 @@ describe('runScanPipeline', () => {
         expect(deps.writePunch).toHaveBeenCalledTimes(1);
     });
 
+    it('accepts a 17:00 night-shift clock-in inside the early time-in allowance', async () => {
+        const nico: ScanEmployee = { id: 'emp-night', name: 'Nico Santos', shift: 'Night Shift' };
+        const { deps, traces, history } = makeDeps({
+            employees: [nico],
+            restrictTime: true,
+            now: new Date('2026-11-13T17:00:00'),
+            salaryConfig: {
+                workHoursPerDay: 8,
+                gracePeriodInMinutes: 15,
+                schedules: { night: { startTime: '20:00', endTime: '05:00' } },
+            },
+        });
+
+        await runScanPipeline('emp-night', undefined, deps);
+
+        expect(deps.writePunch).toHaveBeenCalledTimes(1);
+        const [dateKey, punch] = vi.mocked(deps.writePunch).mock.calls[0];
+        expect(dateKey).toBe('2026-11-13');
+        expect(punch).toMatchObject({ time: '17:00', shiftKey: 'nightShift' });
+        expect(traces.at(-1)).toMatchObject({ outcome: 'recorded', employeeId: 'emp-night' });
+        expect(history[0]).toMatchObject({ success: true, type: 'in' });
+    });
+
+    it('still refuses a night-shift clock-in earlier than the allowance', async () => {
+        const nico: ScanEmployee = { id: 'emp-night', name: 'Nico Santos', shift: 'Night Shift' };
+        const { deps, traces } = makeDeps({
+            employees: [nico],
+            restrictTime: true,
+            // 210 minutes early: past the 180-minute early time-in allowance.
+            now: new Date('2026-11-13T16:30:00'),
+            salaryConfig: {
+                workHoursPerDay: 8,
+                gracePeriodInMinutes: 15,
+                schedules: { night: { startTime: '20:00', endTime: '05:00' } },
+            },
+        });
+
+        await runScanPipeline('emp-night', undefined, deps);
+
+        expect(deps.writePunch).not.toHaveBeenCalled();
+        expect(traces.at(-1)).toMatchObject({ outcome: 'shift-blocked', employeeId: 'emp-night' });
+    });
+
     it('lets an open session clock out after the window closes', async () => {
         const { deps } = makeDeps({
             restrictTime: true,
@@ -342,15 +385,61 @@ describe('runScanPipeline', () => {
         expect(punch).toMatchObject({ shiftKey: 'nightShift' });
     });
 
-    it('refuses to guess a shift the employee does not have', async () => {
+    it('lets an employee with no day/night label clock in on the day slot', async () => {
         const rotating: ScanEmployee = { id: 'emp-3', name: 'Cy Lim', shift: 'Rotating' };
-        const { deps, history, toasts } = makeDeps({ employees: [rotating] });
+        const { deps, history } = makeDeps({ employees: [rotating] });
 
         await runScanPipeline('emp-3', undefined, deps);
 
-        expect(deps.writePunch).not.toHaveBeenCalled();
-        expect(history).toHaveLength(0);
-        expect(toasts.some((options) => options.title === 'Invalid Shift Configuration')).toBe(true);
+        expect(deps.writePunch).toHaveBeenCalledTimes(1);
+        const [dateKey, punch] = vi.mocked(deps.writePunch).mock.calls[0];
+        expect(dateKey).toBe('2026-11-13');
+        expect(punch).toMatchObject({ shiftKey: 'dayShift', time: '08:00' });
+        expect(history[0]).toMatchObject({ success: true, type: 'in' });
+    });
+
+    it('lets an employee with a custom same-day window clock in', async () => {
+        const mid = {
+            id: 'emp-mid',
+            name: 'Mia Mid',
+            shift: 'Mid',
+            shiftStartTime: '09:00',
+            shiftEndTime: '18:00',
+        } as unknown as ScanEmployee;
+        const { deps, traces } = makeDeps({
+            employees: [mid],
+            restrictTime: true,
+            now: new Date('2026-11-13T09:00:00'),
+        });
+
+        await runScanPipeline('emp-mid', undefined, deps);
+
+        expect(deps.writePunch).toHaveBeenCalledTimes(1);
+        const [dateKey, punch] = vi.mocked(deps.writePunch).mock.calls[0];
+        expect(dateKey).toBe('2026-11-13');
+        expect(punch).toMatchObject({ shiftKey: 'dayShift', time: '09:00' });
+        expect(traces.at(-1)).toMatchObject({ outcome: 'recorded', employeeId: 'emp-mid' });
+    });
+
+    it('lets an unlabeled employee with an overnight window clock in on the night slot', async () => {
+        const night = {
+            id: 'emp-4',
+            name: 'Nico No Label',
+            shift: '',
+            shiftStartTime: '22:00',
+            shiftEndTime: '06:00',
+        } as unknown as ScanEmployee;
+        const { deps } = makeDeps({
+            employees: [night],
+            now: new Date('2026-11-13T22:00:00'),
+        });
+
+        await runScanPipeline('emp-4', undefined, deps);
+
+        expect(deps.writePunch).toHaveBeenCalledTimes(1);
+        const [dateKey, punch] = vi.mocked(deps.writePunch).mock.calls[0];
+        expect(dateKey).toBe('2026-11-13');
+        expect(punch).toMatchObject({ shiftKey: 'nightShift' });
     });
 
     it('blocks an employee who already completed Time In and Time Out for the day', async () => {

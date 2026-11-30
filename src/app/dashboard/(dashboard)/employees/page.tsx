@@ -54,7 +54,7 @@ import { TimePicker24h } from '@/components/ui/time-picker-24h';
 import { useAuthPermission } from '@/hooks/useAuthPermission';
 import { useEmployeeForm, type EmployeeFormData, type Employee } from '@/hooks/useEmployeeForm';
 import { useAuth } from '@/hooks/useAuth';
-import { cn } from '@/lib/utils';
+import { cn, formatEmployeeName } from '@/lib/utils';
 import { EmployeeView } from '@/components/employee-view';
 import { EmployeeForm } from '@/components/employee-form';
 import { format } from 'date-fns';
@@ -153,7 +153,9 @@ export default function EmployeesPage() {
             const departmentMatch = filterDepartment === 'all' || emp.departmentId === filterDepartment;
             return searchMatch && statusMatch && shiftMatch && departmentMatch;
         }).sort((a, b) => {
-            return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+            const nameA = (a.name || '').replace(/\s+/g, ' ').trim();
+            const nameB = (b.name || '').replace(/\s+/g, ' ').trim();
+            return nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
         });
     }, [employees, searchTerm, filterStatus, filterShift, filterDepartment]);
 
@@ -400,6 +402,7 @@ export default function EmployeesPage() {
 
             const employeeData = {
                 ...formData,
+                name: formatEmployeeName(formData.name),
                 role: employeeRole ? employeeRole.name : 'Employee',
                 department: selectedDepartment ? selectedDepartment.name : '',
                 designation: selectedDesignation ? selectedDesignation.name : '',
@@ -702,7 +705,7 @@ export default function EmployeesPage() {
                                                                 href={getEmployeePermalink(employee)}
                                                                 className="truncate text-[13px] font-semibold leading-5 hover:text-primary hover:underline transition-colors cursor-pointer"
                                                             >
-                                                                {employee.name}
+                                                                {formatEmployeeName(employee.name)}
                                                             </Link>
                                                         </div>
                                                         {tableView === 'detailed' && (

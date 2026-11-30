@@ -44,6 +44,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
 import { useCollection, useCollectionsFreshness, setDocument, updateDocument, deleteField, deleteDocument } from '@/lib/firestore';
+import { type Holiday } from '@/lib/holidayData';
+import { getHolidayCalendar } from '@/lib/philippine-holidays';
+import { resolveSalaryConfig, selectPrimaryDoc } from '@/lib/salary-rates';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -58,21 +61,16 @@ import {
     formatMinutes,
     calculateShiftMetrics,
     calculateSessionsMetrics,
+    computeLateAndEarlyMinutes,
+    resolveEarlyTimeInMinutes,
     sessionsFromRecord,
     sessionMinutes,
     employeeShiftWindow,
     shiftWindowLabel,
     applyManualEdit,
-    toMinutes,
+    unpaidBreakMinutes,
     type ShiftWindow,
 } from '@/lib/attendance-logic';
-
-function shiftRelativeOffset(clockMin: number, schedStartMin: number): number {
-    let diff = clockMin - schedStartMin;
-    if (diff < -4 * 60) diff += 24 * 60;
-    if (diff > 20 * 60) diff -= 24 * 60;
-    return diff;
-}
 
 function enrichDailyRecordMetric<T extends Record<string, any>>(
     metric: T,
@@ -81,26 +79,18 @@ function enrichDailyRecordMetric<T extends Record<string, any>>(
 ): T {
     if (!metric || !metric.clockIn) return metric;
 
-    const schedStartMin = toMinutes(shiftWindow.start);
-    const schedEndMin = toMinutes(shiftWindow.end);
-    const actualInMin = toMinutes(metric.clockIn);
-    const actualOutMin = toMinutes(metric.clockOut);
     const gracePeriod = Number(salaryConfig?.gracePeriodInMinutes ?? 0);
     const requiredWorkMinutes = (salaryConfig?.workHoursPerDay || 8) * 60;
 
-    let lateMinutes = Number(metric.lateMinutes || 0);
-    if (schedStartMin !== null && actualInMin !== null) {
-        const inOffset = shiftRelativeOffset(actualInMin, schedStartMin);
-        lateMinutes = inOffset > gracePeriod ? inOffset : 0;
-    }
-
-    let earlyLeavingMinutes = Number(metric.earlyLeavingMinutes || 0);
-    if (schedStartMin !== null && schedEndMin !== null && actualOutMin !== null) {
-        let schedOutOffset = schedEndMin - schedStartMin;
-        if (schedOutOffset <= 0) schedOutOffset += 24 * 60;
-        const outOffset = shiftRelativeOffset(actualOutMin, schedStartMin);
-        earlyLeavingMinutes = Math.max(0, schedOutOffset - outOffset);
-    }
+    // One shared rule for this table, the employee profile and payroll, so the
+    // three screens cannot disagree about an early night-shift arrival.
+    const { lateMinutes, earlyLeavingMinutes } = computeLateAndEarlyMinutes(
+        metric.clockIn,
+        metric.clockOut,
+        shiftWindow,
+        gracePeriod,
+        resolveEarlyTimeInMinutes(salaryConfig)
+    );
 
     let breakDisplay = metric.break || '—';
     let totalWork = metric.totalWork || '—';
@@ -109,7 +99,7 @@ function enrichDailyRecordMetric<T extends Record<string, any>>(
 
     if (metric.clockOut) {
         const grossMinutes = sessionMinutes({ clockIn: metric.clockIn, clockOut: metric.clockOut });
-        const breakMinutes = grossMinutes >= 300 ? 60 : 0;
+        const breakMinutes = unpaidBreakMinutes(grossMinutes);
         const netWorkMinutes = Math.max(0, grossMinutes - breakMinutes);
         breakDisplay = formatMinutes(breakMinutes);
         totalWork = formatMinutes(netWorkMinutes);
@@ -167,6 +157,8 @@ export default function AttendancePage() {
     const { data: shiftTemplates, loading: loadingShifts } = useCollection<any>('shifts');
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: salaryConfigData, loading: loadingSalaryConfig } = useCollection<any>('salaryConfig');
+    // Statutory presets + saved company rows, the same calendar payroll pays from.
+    const { data: holidays } = useCollection<Holiday>('holidays');
     const dataFreshness = useCollectionsFreshness(ATTENDANCE_DATA_COLLECTIONS);
 
     const [isModalOpen, setIsModalOpen] = React.useState(false);
@@ -235,7 +227,10 @@ export default function AttendancePage() {
 
     const { toast } = useToast();
 
-    const salaryConfig = React.useMemo(() => salaryConfigData?.[0] || {}, [salaryConfigData]);
+    const salaryConfig = React.useMemo(
+        () => resolveSalaryConfig(selectPrimaryDoc(salaryConfigData)),
+        [salaryConfigData]
+    );
     const attendanceRecords = (dailyAttendance || []).reduce((acc: any, doc: any) => {
         acc[doc.id] = doc;
         return acc;
@@ -518,7 +513,14 @@ export default function AttendancePage() {
         // Base list of employees to consider for attendance (not Inactive or Admins)
         const relevantEmployees = employees.filter(e => e.status !== 'Inactive' && e.role !== 'Admin');
 
+        const holidayByDate = new Map(
+            getHolidayCalendar(holidays, [now.getFullYear(), subDays(now, 1).getFullYear()]).map(
+                (holiday) => [holiday.date, holiday]
+            )
+        );
+
         let presentCount = 0;
+        let holidayCount = 0;
         let lateCount = 0;
         let totalOtMinutes = 0;
 
@@ -552,19 +554,22 @@ export default function AttendancePage() {
                 if (metrics.overtimeMinutes > 0) {
                     totalOtMinutes += metrics.overtimeMinutes;
                 }
+            } else if (holidayByDate.has(shiftDayKey)) {
+                // A holiday with no punch is a paid day off, never an absence.
+                holidayCount += 1;
             }
         });
 
-        const absentCount = relevantEmployees.length - presentCount;
+        const absentCount = Math.max(0, relevantEmployees.length - presentCount - holidayCount);
         const totalOtHours = formatMinutes(totalOtMinutes);
 
         return [
             { title: "Present Today", value: presentCount.toString(), icon: UserCheck, color: "text-success", description: "Number of employees who have clocked in today." },
-            { title: "Absent Today", value: absentCount.toString(), icon: AlertTriangle, color: "text-destructive", description: "Number of active employees who have not clocked in." },
+            { title: "Absent Today", value: absentCount.toString(), icon: AlertTriangle, color: "text-destructive", description: "Number of active employees who have not clocked in. Holidays are excluded." },
             { title: "Late Arrivals", value: lateCount.toString(), icon: Clock, color: "text-warning", description: "Employees who clocked in after the grace period." },
             { title: "Total OT Hours", value: totalOtHours === "—" ? "0h" : totalOtHours, icon: TrendingUp, color: "text-info", description: "Total overtime hours accumulated today." },
         ];
-    }, [attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig]);
+    }, [attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig, holidays]);
 
     // Who earned overtime today, highest first.
     const overtimeToday = React.useMemo(() => {
@@ -675,6 +680,7 @@ export default function AttendancePage() {
                             getAttendanceMetricsForEmployee={getAttendanceMetricsForEmployee}
                             shiftTemplates={shiftTemplates || []}
                             salaryConfig={salaryConfig}
+                            holidays={holidays || []}
                             onClearLogs={(date: Date) => {
                                 setDateForClearLogs(date);
                                 setIsClearLogDialogOpen(true);
@@ -943,12 +949,21 @@ function formatEmployeeName(name?: string): string {
         .replace(/(^|[\s,.\-/])([a-z\u00e0-\u00ff])/g, (_, sep, ch) => sep + ch.toUpperCase());
 }
 
-function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig, onClearLogs, onEditRecord, onAddRemarks }: any) {
+function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig, holidays, onClearLogs, onEditRecord, onAddRemarks }: any) {
     const [isTestDialogOpen, setIsTestDialogOpen] = React.useState(false);
     const [filterDate, setFilterDate] = React.useState<Date>(new Date());
     const [statusFilter, setStatusFilter] = React.useState('all');
     const [shiftFilter, setShiftFilter] = React.useState<'all' | 'day' | 'night'>('all');
     const [searchQuery, setSearchQuery] = React.useState('');
+
+    // A night shift is filed under the day it started, so read the selected day
+    // and the day before it.
+    const holidayByDate = React.useMemo(() => {
+        const years = Array.from(
+            new Set([filterDate, subDays(filterDate, 1)].map((date) => date.getFullYear()))
+        );
+        return new Map(getHolidayCalendar(holidays, years).map((holiday) => [holiday.date, holiday]));
+    }, [holidays, filterDate]);
 
     const dailyData = React.useMemo(() => {
         return [...employees]
@@ -958,10 +973,13 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                 // 20:00–05:00 night shift is filed under the date it started, so
                 // "Present Day" reads that document instead of a calendar date
                 // where the employee has no scans yet.
+                const empShiftWindow = employeeShiftWindow(emp, shiftTemplates, salaryConfig);
                 const presentDateKey = resolveShiftDayKey(
                     new Date(),
                     emp.shift || emp.schedule || '',
-                    filterDate
+                    filterDate,
+                    empShiftWindow,
+                    salaryConfig?.gracePeriodInMinutes
                 );
                 const shiftDayDate = (() => {
                     const [y, m, d] = presentDateKey.split('-').map(Number);
@@ -981,11 +999,6 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                 // Determine which shift data to show based on Employee's Shift
                 // If sessions are present, use the full daily multi-session aggregated metrics
                 // so subsequent overtime sessions (e.g. 08:00 - 12:00) are fully visible in in/out & OT badges!
-                const empShiftWindow = employeeShiftWindow(
-                    emp,
-                    shiftTemplates,
-                    salaryConfig
-                );
                 const isNightValues = empShiftWindow.isNight;
 
                 const rawPresentMetric = (presentAllMetrics.sessionCount > 1 || !presentAllMetrics[isNightValues ? 'night' : 'day']?.clockIn)
@@ -1019,6 +1032,9 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
 
                 // Status is based on Present Day
                 const status = presentAllMetrics.status;
+                // A holiday with no punch is a paid day off, never an absence.
+                const holiday = holidayByDate.get(presentDateKey);
+                const displayStatus = status === 'Absent' && holiday ? 'Holiday' : status;
 
                 // Same precedence the terminal and report use.
                 const shiftWindow = shiftWindowLabel(empShiftWindow);
@@ -1027,8 +1043,11 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                     employee: emp,
                     present: presentMetric,
                     previous: previousMetric,
-                    status,
+                    status: displayStatus,
+                    holidayName: holiday?.name,
+                    holidayType: holiday?.type,
                     shiftType: emp.shift || 'Day Shift',
+                    isNightShift: isNightValues,
                     shiftWindow,
                     presentDateKey
                 };
@@ -1040,11 +1059,12 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                 }
                 if (statusFilter !== 'all' && rec.status.toLowerCase() !== statusFilter) return false;
                 if (shiftFilter === 'all') return true;
-                const isNight = String(rec.shiftType).toLowerCase().includes('night');
-                return shiftFilter === 'night' ? isNight : !isNight;
+                // Scope by the employee's real window, so a custom overnight
+                // schedule counts as night even when its name does not say so.
+                return shiftFilter === 'night' ? rec.isNightShift : !rec.isNightShift;
             });
 
-    }, [filterDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, statusFilter, shiftFilter, searchQuery, shiftTemplates, salaryConfig]);
+    }, [filterDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, statusFilter, shiftFilter, searchQuery, shiftTemplates, salaryConfig, holidayByDate]);
 
     const handleExport = async () => {
         const jspdfModule: any = await import('jspdf');
@@ -1072,7 +1092,7 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                     d.presentDateKey || '-',
                     prev.clockIn || '-', prev.clockOut || '-', prev.break, prev.totalWork || '-', prev.overtime || '-', prev.late || '-', prev.earlyLeaving || '-',
                     pres.clockIn || '-', pres.clockOut || '-', pres.break, pres.totalWork || '-', pres.overtime || '-', pres.late || '-', pres.earlyLeaving || '-',
-                    d.status
+                    d.holidayName ? `${d.status} · ${d.holidayName}` : d.status
                 ];
             }),
             styles: { fontSize: 8, cellPadding: 1 },
@@ -1118,6 +1138,7 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                                 <SelectItem value="all">All Status</SelectItem>
                                 <SelectItem value="present">Present</SelectItem>
                                 <SelectItem value="absent">Absent</SelectItem>
+                                <SelectItem value="holiday">Holiday</SelectItem>
                             </SelectContent>
                         </Select>
                         <Select value={shiftFilter} onValueChange={(value) => setShiftFilter(value as 'all' | 'day' | 'night')}>
@@ -1306,12 +1327,24 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                                                             shiftName === 'Night Shift' ? <Moon className="h-2 w-2" /> : <Clock className="h-2 w-2" />}
                                                         {shiftName}
                                                     </Badge>
-                                                    <Badge variant={d.status === 'Present' ? 'secondary' : 'outline'} className={cn(
+                                                    <Badge variant="outline" className={cn(
                                                         "text-[8px] h-3.5 items-center px-1 py-0 rounded font-medium leading-none tracking-tight",
-                                                        d.status === 'Present' ? 'bg-success/10 text-success border-success/20' : 'bg-destructive text-white border-destructive'
+                                                        d.status === 'Present'
+                                                            ? 'bg-success/10 text-success border-success/20'
+                                                            : d.status === 'Holiday'
+                                                                ? 'bg-amber-500/10 text-amber-600 border-amber-300/70 dark:text-amber-400'
+                                                                : 'bg-destructive text-white border-destructive'
                                                     )}>
                                                         {d.status}
                                                     </Badge>
+                                                    {d.holidayName && (
+                                                        <span
+                                                            className="max-w-[170px] truncate text-[9px] font-medium text-amber-600 dark:text-amber-400"
+                                                            title={d.holidayType ? `${d.holidayName} · ${d.holidayType}` : d.holidayName}
+                                                        >
+                                                            {d.holidayName}
+                                                        </span>
+                                                    )}
                                                     {d.presentDateKey !== format(filterDate, 'yyyy-MM-dd') && (
                                                         <span className="text-[9px] font-mono text-muted-foreground">
                                                             Shift day {format(new Date(`${d.presentDateKey}T00:00:00`), 'MMM d')}

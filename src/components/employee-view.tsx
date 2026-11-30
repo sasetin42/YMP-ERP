@@ -236,6 +236,10 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                         <InfoField label="Daily Rate" value={`₱${(employee.dailyRate || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`} />
                         <InfoField label="Hourly Rate" value={`₱${(employee.hourlyRate || 0).toLocaleString('en-US', { minimumFractionDigits: 3 })}`} />
                         <InfoField label="Overtime Rate (per hr)" value={`₱${(employee.overtimePay || 0).toLocaleString('en-US', { minimumFractionDigits: 3 })}`} />
+                        <InfoField
+                            label="Night Differential (per hr)"
+                            value={`₱${(employee.nightDifferentialRate ?? ((employee.hourlyRate || 0) * 0.1)).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`}
+                        />
                     </div>
                 </TabsContent>
                  <TabsContent value="benefits" className="pt-4 space-y-6">

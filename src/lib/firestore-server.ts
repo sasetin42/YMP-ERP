@@ -4,6 +4,7 @@ import {
   collection,
   doc,
   addDoc,
+  getDoc,
   setDoc,
   deleteDoc,
   updateDoc,
@@ -89,6 +90,12 @@ export const updateDocument = async (collectionName: string, id: string, data: D
 };
 
 
+
+// Reusable function to read a single document
+export const getDocument = async (collectionName: string, id: string): Promise<DocumentData | null> => {
+  const snapshot = await getDoc(doc(getDb(), collectionName, id));
+  return snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as DocumentData) : null;
+};
 
 // Reusable function to delete a document (can be used within a batch)
 export const deleteDocument = async (collectionName: string, id: string, batch?: WriteBatch) => {

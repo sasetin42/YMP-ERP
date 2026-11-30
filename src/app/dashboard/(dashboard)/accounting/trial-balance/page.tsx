@@ -1,15 +1,25 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -38,13 +48,15 @@ import {
   Eye, 
   ChevronRight, 
   X, 
-  Plus, 
   Check, 
   RotateCcw,
   Building,
   TrendingUp,
   Activity,
-  History
+  History,
+  MoreHorizontal,
+  ExternalLink,
+  Copy
 } from 'lucide-react';
 import type { Account } from '@/lib/chartOfAccountsData';
 import type { JournalEntry, JournalSplit } from '@/lib/journalData';
@@ -132,6 +144,8 @@ export default function TrialBalancePage() {
   const [endDateStr, setEndDateStr] = useState<string>(activeFY.end);
   const [zeroBalanceFilter, setZeroBalanceFilter] = useState<boolean>(true); // Hide zero balance if true
   const [postStatusFilter, setPostStatusFilter] = useState<'all' | 'posted' | 'draft'>('all');
+  const [accountTypeFilter, setAccountTypeFilter] = useState<string>('all');
+  const [abnormalOnlyFilter, setAbnormalOnlyFilter] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   const { toast } = useToast();
@@ -301,6 +315,11 @@ export default function TrialBalancePage() {
     });
   }, [accounts, journalEntries, startDateStr, endDateStr, fiscalYear, postStatusFilter, dbComments, dbVerifications]);
 
+  const accountTypes = useMemo(() => {
+    const types = Array.from(new Set(accounts.map(a => a.type).filter(Boolean)));
+    return types.sort((a, b) => a.localeCompare(b));
+  }, [accounts]);
+
   // Filtered Rows for display
   const filteredRows = useMemo(() => {
     return trialBalanceRows.filter(row => {
@@ -312,14 +331,42 @@ export default function TrialBalancePage() {
       
       if (!matchesSearch) return false;
 
-      // 2. Zero balance filter: If true, hide rows where both debit and credit are zero in current period
+      // 2. Account type filter
+      if (accountTypeFilter !== 'all' && row.type !== accountTypeFilter) {
+        return false;
+      }
+
+      // 3. Abnormal balance quick filter
+      if (abnormalOnlyFilter && !row.isAbnormal) {
+        return false;
+      }
+
+      // 4. Zero balance filter: If true, hide rows where both debit and credit are zero in current period
       if (zeroBalanceFilter && row.currDebit === 0 && row.currCredit === 0 && row.prevNet === 0) {
         return false;
       }
 
       return true;
     }).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-  }, [trialBalanceRows, searchTerm, zeroBalanceFilter]);
+  }, [trialBalanceRows, searchTerm, accountTypeFilter, abnormalOnlyFilter, zeroBalanceFilter]);
+
+  const hasActiveFilters = useMemo(() => {
+    return (
+      searchTerm.trim() !== '' ||
+      accountTypeFilter !== 'all' ||
+      abnormalOnlyFilter ||
+      postStatusFilter !== 'all' ||
+      !zeroBalanceFilter
+    );
+  }, [searchTerm, accountTypeFilter, abnormalOnlyFilter, postStatusFilter, zeroBalanceFilter]);
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setAccountTypeFilter('all');
+    setAbnormalOnlyFilter(false);
+    setPostStatusFilter('all');
+    setZeroBalanceFilter(true);
+  };
 
   // Totals calculations
   const totals = useMemo(() => {
@@ -574,6 +621,26 @@ export default function TrialBalancePage() {
     }
   };
 
+  const formatAmount = (value: number) =>
+    value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const handleCopyAccountSummary = async (row: TrialBalanceRow) => {
+    const summary = `${row.code} — ${row.name} (${row.type}) | Dr: ${formatAmount(row.currDebit)} | Cr: ${formatAmount(row.currCredit)} | Net: ${formatAmount(row.currNet)} | Status: ${row.status}`;
+    try {
+      await navigator.clipboard.writeText(summary);
+      toast({
+        title: "Account Summary Copied",
+        description: `${row.code} — ${row.name} copied to clipboard.`,
+      });
+    } catch {
+      toast({
+        title: "Copy Failed",
+        description: "Unable to access clipboard.",
+        variant: "destructive",
+      });
+    }
+  };
+
   // Export to ExcelJS Workbook
   const handleExportToExcel = async () => {
     const { default: ExcelJS } = await import('exceljs');
@@ -754,18 +821,18 @@ export default function TrialBalancePage() {
         /* Custom layout density overrides */
         .trial-balance-table th {
           padding: 6px 8px !important;
-          height: auto !important;
-          font-size: 11px !important;
+          height: 32px !important;
+          font-size: 10px !important;
         }
         .trial-balance-table td {
           padding: 6px 8px !important;
-          font-size: 11px !important;
+          font-size: 10px !important;
         }
         .trial-balance-card-header {
-          padding: 8px 12px !important;
+          padding: 10px 14px !important;
         }
         .trial-balance-card-content {
-          padding: 8px 12px !important;
+          padding: 10px 14px !important;
           padding-top: 0 !important;
         }
       `}</style>
@@ -884,14 +951,14 @@ export default function TrialBalancePage() {
       </div>
 
       {/* Filter panel bar */}
-      <Card className="border-border shadow-sm print:hidden">
-        <CardContent className="p-2.5 flex flex-col md:flex-row flex-wrap gap-2.5 items-center justify-between">
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:flex items-center flex-wrap gap-2 w-full md:w-auto">
+      <Card className="border-border/70 shadow-sm print:hidden">
+        <CardContent className="p-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-12 items-end gap-2.5">
             {/* Company Select */}
-            <div className="flex flex-col gap-1">
-              <Label className="text-[9px] uppercase tracking-wider text-muted-foreground">Company</Label>
+            <div className="flex flex-col gap-1 lg:col-span-2">
+              <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Company</Label>
               <Select value={selectedCompany} onValueChange={setSelectedCompany}>
-                <SelectTrigger className="h-8 text-xs min-w-[120px]">
+                <SelectTrigger className="h-8 text-[11px] w-full">
                   <SelectValue placeholder="Select Company" />
                 </SelectTrigger>
                 <SelectContent>
@@ -903,60 +970,67 @@ export default function TrialBalancePage() {
             </div>
 
             {/* Fiscal Year */}
-            <div className="flex flex-col gap-1">
-              <Label className="text-[9px] uppercase tracking-wider text-muted-foreground">Fiscal Year</Label>
+            <div className="flex flex-col gap-1 lg:col-span-2">
+              <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Fiscal Year</Label>
               <Select value={fiscalYear} onValueChange={setFiscalYear}>
-                <SelectTrigger className="h-8 text-xs min-w-[140px]">
+                <SelectTrigger className="h-8 text-[11px] w-full">
                   <SelectValue placeholder="Select Fiscal Year" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="2024-2025">FY 2024-2025 (Apr-Mar)</SelectItem>
-                  <SelectItem value="2025-2026">FY 2025-2026 (Apr-Mar)</SelectItem>
-                  <SelectItem value="2026-2027">FY 2026-2027 (Apr-Mar)</SelectItem>
+                  {fiscalPeriods.map((period) => (
+                    <SelectItem key={period.value} value={period.value}>
+                      {period.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
 
             {/* Date From */}
-            <div className="flex flex-col gap-1">
-              <Label className="text-[9px] uppercase tracking-wider text-muted-foreground">From</Label>
-              <Input 
+            <div className="flex flex-col gap-1 lg:col-span-2">
+              <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">From</Label>
+              <Input
                 type="date"
-                className="h-8 text-xs min-w-[120px]"
+                className="h-8 text-[11px] w-full"
                 value={startDateStr}
                 onChange={(e) => setStartDateStr(e.target.value)}
               />
             </div>
 
             {/* Date To */}
-            <div className="flex flex-col gap-1">
-              <Label className="text-[9px] uppercase tracking-wider text-muted-foreground">To</Label>
-              <Input 
+            <div className="flex flex-col gap-1 lg:col-span-2">
+              <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">To</Label>
+              <Input
                 type="date"
-                className="h-8 text-xs min-w-[120px]"
+                className="h-8 text-[11px] w-full"
                 value={endDateStr}
                 onChange={(e) => setEndDateStr(e.target.value)}
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 md:flex items-center gap-2 w-full md:w-auto mt-1 md:mt-0">
-            {/* Zero Balance Toggle */}
-            <div className="flex items-center gap-1.5">
-              <Checkbox 
-                id="zero-balance-toggle"
-                checked={zeroBalanceFilter}
-                onCheckedChange={(checked) => setZeroBalanceFilter(!!checked)}
-              />
-              <Label htmlFor="zero-balance-toggle" className="text-[11px] cursor-pointer select-none">
-                Hide Zero Balances
-              </Label>
+            {/* Account Type Filter */}
+            <div className="flex flex-col gap-1 lg:col-span-2">
+              <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Account Type</Label>
+              <Select value={accountTypeFilter} onValueChange={setAccountTypeFilter}>
+                <SelectTrigger className="h-8 text-[11px] w-full">
+                  <SelectValue placeholder="All Types" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Account Types</SelectItem>
+                  {accountTypes.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {type}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            {/* Status Filter */}
-            <div className="flex flex-col gap-1">
+            {/* Journals Status Filter */}
+            <div className="flex flex-col gap-1 lg:col-span-2">
+              <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Journals</Label>
               <Select value={postStatusFilter} onValueChange={(v: any) => setPostStatusFilter(v)}>
-                <SelectTrigger className="h-8 text-[11px] min-w-[110px]">
+                <SelectTrigger className="h-8 text-[11px] w-full">
                   <SelectValue placeholder="Select Journals" />
                 </SelectTrigger>
                 <SelectContent>
@@ -966,17 +1040,81 @@ export default function TrialBalancePage() {
                 </SelectContent>
               </Select>
             </div>
+          </div>
 
+          <div className="border-t border-border/60 pt-2.5 mt-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             {/* Search Input */}
-            <div className="relative">
-              <Search className="absolute left-2 top-2 h-3.5 w-3.5 text-muted-foreground" />
-              <Input 
-                type="text" 
-                placeholder="Search Account / Code..."
-                className="h-8 pl-8 text-xs min-w-[180px]"
+            <div className="relative w-full sm:w-80">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+              <Input
+                type="text"
+                placeholder="Search Account Code, Name, or Type..."
+                className="h-8 pl-8 pr-7 text-[11px] w-full"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Aligned Toggles */}
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="zero-balance-toggle"
+                className="h-8 px-2.5 rounded-md border border-border/70 bg-muted/20 hover:bg-muted/40 flex items-center gap-2 text-[11px] font-medium cursor-pointer select-none transition-colors"
+              >
+                <Checkbox
+                  id="zero-balance-toggle"
+                  checked={zeroBalanceFilter}
+                  onCheckedChange={(checked) => setZeroBalanceFilter(!!checked)}
+                />
+                <span>Hide Zero Balances</span>
+              </label>
+
+              <Button
+                type="button"
+                variant={abnormalOnlyFilter ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setAbnormalOnlyFilter((prev) => !prev)}
+                className={cn(
+                  "h-8 px-2.5 text-[11px] gap-1.5",
+                  abnormalOnlyFilter
+                    ? "bg-rose-600 hover:bg-rose-700 text-white border-rose-600"
+                    : "border-border/70 text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Abnormal Only</span>
+                <span
+                  className={cn(
+                    "px-1.5 py-0 rounded-full text-[10px] font-semibold tabular-nums",
+                    abnormalOnlyFilter ? "bg-white/20 text-white" : "bg-rose-500/10 text-rose-600"
+                  )}
+                >
+                  {totals.abnormalCount}
+                </span>
+              </Button>
+
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleResetFilters}
+                  className="h-8 px-2.5 text-[11px] text-muted-foreground hover:text-foreground gap-1"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset
+                </Button>
+              )}
             </div>
           </div>
         </CardContent>
@@ -985,9 +1123,9 @@ export default function TrialBalancePage() {
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 print:w-full">
         {/* Balanced indicator */}
-        <Card className="border-border">
+        <Card className="border-border/70 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between trial-balance-card-header">
-            <CardTitle className="text-[10px] uppercase tracking-wider text-muted-foreground">Statement Status</CardTitle>
+            <CardTitle className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Statement Status</CardTitle>
             <Activity className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="trial-balance-card-content">
@@ -1007,49 +1145,65 @@ export default function TrialBalancePage() {
         </Card>
 
         {/* Debits vs Credits */}
-        <Card className="border-border">
+        <Card className="border-border/70 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between trial-balance-card-header">
-            <CardTitle className="text-[10px] uppercase tracking-wider text-muted-foreground">Period Totals</CardTitle>
+            <CardTitle className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Period Totals</CardTitle>
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="trial-balance-card-content">
-            <div className="text-xl font-bold font-mono tracking-tight">
-              Dr: {totals.currDebit.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+            <div className="text-xl font-bold font-mono tabular-nums tracking-tight">
+              Dr: {totals.currDebit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
-            <div className="text-sm font-semibold font-mono tracking-tight text-muted-foreground mt-0.5">
-              Cr: {totals.currCredit.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+            <div className="text-sm font-semibold font-mono tabular-nums tracking-tight text-muted-foreground mt-0.5">
+              Cr: {totals.currCredit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
           </CardContent>
         </Card>
 
         {/* Abnormal Count */}
-        <Card className="border-border">
+        <Card
+          role="button"
+          tabIndex={0}
+          onClick={() => setAbnormalOnlyFilter((prev) => !prev)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setAbnormalOnlyFilter((prev) => !prev);
+            }
+          }}
+          className={cn(
+            "border-border/70 shadow-sm cursor-pointer transition-all hover:border-rose-500/40",
+            abnormalOnlyFilter && "ring-2 ring-rose-500/40 border-rose-500/60 bg-rose-500/[0.02]"
+          )}
+        >
           <CardHeader className="flex flex-row items-center justify-between trial-balance-card-header">
-            <CardTitle className="text-[10px] uppercase tracking-wider text-muted-foreground">Abnormal Accounts</CardTitle>
-            <AlertTriangle className={cn("h-4 w-4", totals.abnormalCount > 0 ? "text-rose-500 animate-bounce" : "text-muted-foreground")} />
+            <CardTitle className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Abnormal Accounts {abnormalOnlyFilter ? '(Filtered)' : ''}
+            </CardTitle>
+            <AlertTriangle className={cn("h-4 w-4", totals.abnormalCount > 0 ? "text-rose-500" : "text-muted-foreground")} />
           </CardHeader>
           <CardContent className="trial-balance-card-content">
             <div className={cn(
-              "text-2xl font-bold tracking-tight",
+              "text-2xl font-bold tabular-nums tracking-tight",
               totals.abnormalCount > 0 ? "text-rose-500" : "text-emerald-500"
             )}>
               {totals.abnormalCount}
             </div>
             <p className="text-[10px] text-muted-foreground mt-0.5">
-              Accounts with opposite normal balances.
+              {abnormalOnlyFilter ? 'Click to show all accounts.' : 'Click to isolate opposite normal balances.'}
             </p>
           </CardContent>
         </Card>
 
         {/* Net Profit Estimate */}
-        <Card className="border-border">
+        <Card className="border-border/70 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between trial-balance-card-header">
-            <CardTitle className="text-[10px] uppercase tracking-wider text-muted-foreground">Estimated Net Profit</CardTitle>
+            <CardTitle className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Estimated Net Profit</CardTitle>
             <Building className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="trial-balance-card-content">
             <div className={cn(
-              "text-2xl font-bold font-mono tracking-tight",
+              "text-2xl font-bold font-mono tabular-nums tracking-tight",
               totals.netProfitEstimate >= 0 ? "text-emerald-500" : "text-rose-500"
             )}>
               {totals.netProfitEstimate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1062,40 +1216,55 @@ export default function TrialBalancePage() {
       </div>
 
       {/* Trial Balance Table */}
-      <Card className="border-border shadow-sm overflow-hidden print:border-none print:w-full">
-        <div className="overflow-x-auto relative" style={{ maxHeight: '600px' }}>
+      <Card className="border-border/70 shadow-sm overflow-hidden rounded-xl print:border-none print:w-full">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-3.5 py-2 print:hidden">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold tracking-tight text-foreground">Trial Balance Schedule</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] text-muted-foreground tabular-nums">
+            <span>
+              Showing <strong className="text-foreground">{filteredRows.length}</strong> of {trialBalanceRows.length} accounts
+            </span>
+          </div>
+        </div>
+
+        <div className="[&_[data-table-wrapper]]:max-h-[600px] [&_[data-table-wrapper]]:overflow-auto [&_[data-table-wrapper]]:pb-0">
           <Table className="w-full border-collapse trial-balance-table">
-            <TableHeader className="bg-muted/80 sticky top-0 z-20">
-              <TableRow className="border-b border-border">
+            <TableHeader className="bg-muted sticky top-0 z-20">
+              <TableRow className="border-b border-border hover:bg-muted">
                 {/* Freezing Columns for Account Code & Account Name */}
-                <TableHead className="sticky left-0 bg-muted/95 z-30 border-r border-border text-xs text-left w-[80px]">Code</TableHead>
-                <TableHead className="sticky left-[80px] bg-muted/95 z-30 border-r border-border text-xs text-left w-[200px]">Account Name</TableHead>
-                <TableHead className="text-xs text-left">Type</TableHead>
-                <TableHead className="text-xs text-center">Normal</TableHead>
+                <TableHead className="sticky left-0 bg-muted z-30 border-r border-border text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-left w-[80px] min-w-[80px]">Code</TableHead>
+                <TableHead className="sticky left-[80px] bg-muted z-30 border-r border-border text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-left w-[200px] min-w-[200px]">Account Name</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-left">Type</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-center">Normal</TableHead>
                 
-                <TableHead className="text-xs text-right">Prev Bal</TableHead>
-                <TableHead className="text-xs text-right">Period Debit</TableHead>
-                <TableHead className="text-xs text-right">Period Credit</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Prev Bal</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Period Debit</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Period Credit</TableHead>
                 
-                <TableHead className="text-xs text-right">Net Movement</TableHead>
-                <TableHead className="text-xs text-right">Variance</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Net Movement</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Variance</TableHead>
                 
-                <TableHead className="text-xs text-center">Status</TableHead>
-                <TableHead className="text-xs text-center print:hidden">Audit Controls</TableHead>
-                <TableHead className="text-xs text-center print:hidden">Actions</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-center">Status</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-center print:hidden">Audit Controls</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-center print:hidden">Actions</TableHead>
               </TableRow>
             </TableHeader>
 
             <TableBody>
               {loadingAccounts || loadingEntries ? (
                 <TableRow>
-                  <TableCell colSpan={12} className="h-32 text-center text-xs text-muted-foreground">
+                  <TableCell colSpan={12} className="h-32 text-center text-[10px] text-muted-foreground">
                     Computing Trial Balance sheets...
                   </TableCell>
                 </TableRow>
               ) : filteredRows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={12} className="h-32 text-center text-xs text-muted-foreground">
+                  <TableCell colSpan={12} className="h-32 text-center text-[10px] text-muted-foreground">
                     No transactions match criteria. Check filters.
                   </TableCell>
                 </TableRow>
@@ -1103,40 +1272,40 @@ export default function TrialBalancePage() {
                 filteredRows.map((row) => (
                   <TableRow 
                     key={row.id} 
-                    className="border-b border-border hover:bg-muted/30 transition-colors text-xs group"
+                    className="border-b border-border/60 hover:bg-muted/30 transition-colors text-[10px] group"
                   >
                     {/* Freezing Columns in Body */}
-                    <TableCell className="sticky left-0 bg-background group-hover:bg-muted/40 z-10 border-r border-border font-bold font-mono">
+                    <TableCell className="sticky left-0 bg-card group-hover:bg-muted/40 z-10 border-r border-border/70 font-bold font-mono tabular-nums text-[10px]">
                       {row.code}
                     </TableCell>
-                    <TableCell className="sticky left-[80px] bg-background group-hover:bg-muted/40 z-10 border-r border-border truncate max-w-[200px]">
+                    <TableCell className="sticky left-[80px] bg-card group-hover:bg-muted/40 z-10 border-r border-border/70 truncate max-w-[200px] text-[10px] font-medium">
                       {row.name}
                     </TableCell>
-                    <TableCell className="text-muted-foreground">{row.type}</TableCell>
-                    <TableCell className="text-center text-muted-foreground">{row.normalBalance}</TableCell>
+                    <TableCell className="text-[10px] text-muted-foreground whitespace-nowrap">{row.type}</TableCell>
+                    <TableCell className="text-[10px] text-center text-muted-foreground">{row.normalBalance}</TableCell>
                     
                     {/* Financial Numbers columns */}
-                    <TableCell className="text-right font-mono">
+                    <TableCell className="text-right font-mono tabular-nums text-[10px]">
                       {row.prevNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </TableCell>
-                    <TableCell className="text-right text-emerald-600 font-mono">
+                    <TableCell className="text-right text-emerald-600 dark:text-emerald-400 font-mono tabular-nums text-[10px]">
                       {row.currDebit > 0 ? row.currDebit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
                     </TableCell>
-                    <TableCell className="text-right text-rose-600 font-mono">
+                    <TableCell className="text-right text-rose-600 dark:text-rose-400 font-mono tabular-nums text-[10px]">
                       {row.currCredit > 0 ? row.currCredit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
                     </TableCell>
-                    <TableCell className="text-right font-semibold font-mono">
+                    <TableCell className="text-right font-semibold font-mono tabular-nums text-[10px]">
                       {row.netMovement.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </TableCell>
                     <TableCell className={cn(
-                      "text-right font-mono",
-                      row.variance > 0 ? "text-emerald-600" : row.variance < 0 ? "text-rose-600" : "text-muted-foreground"
+                      "text-right font-mono tabular-nums text-[10px]",
+                      row.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : row.variance < 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground"
                     )}>
                       {row.variance !== 0 ? (row.variance > 0 ? '+' : '') + row.variance.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '-'}
                     </TableCell>
 
                     {/* Status marker */}
-                    <TableCell className="text-center">
+                    <TableCell className="text-center text-[10px]">
                       <span className={cn(
                         "inline-flex items-center px-1.5 py-0.5 rounded-sm font-semibold text-[10px]",
                         row.isAbnormal 
@@ -1148,7 +1317,7 @@ export default function TrialBalancePage() {
                     </TableCell>
 
                     {/* Audit / Review check */}
-                    <TableCell className="text-center print:hidden">
+                    <TableCell className="text-center print:hidden text-[10px]">
                       <div className="flex items-center justify-center gap-1">
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -1187,52 +1356,106 @@ export default function TrialBalancePage() {
                       </div>
                     </TableCell>
 
-                    {/* Row drilldown and notes actions */}
-                    <TableCell className="text-center print:hidden">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button 
-                              variant="ghost" 
-                              size="icon" 
-                              className="h-6 w-6" 
+                    {/* Actions Dropdown */}
+                    <TableCell className="text-center print:hidden text-[10px]">
+                      <div className="flex items-center justify-center">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="default"
+                              size="icon"
+                              className="h-6 w-6 rounded-md bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"
+                              aria-label={`Actions for ${row.code} ${row.name}`}
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-52">
+                            <DropdownMenuLabel className="text-[11px] font-semibold truncate">
+                              {row.code} · {row.name}
+                            </DropdownMenuLabel>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-xs cursor-pointer"
                               onClick={() => {
                                 setSelectedAccountForDrilldown(row);
                                 setIsDrilldownOpen(true);
                               }}
                             >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <p>Drill down to see ledger entries affecting {row.name}.</p>
-                          </TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button 
-                              variant="ghost" 
-                              size="icon" 
-                              className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                              <Eye className="mr-2 h-3.5 w-3.5 text-primary" />
+                              View Ledger Drilldown
+                            </DropdownMenuItem>
+                            <DropdownMenuItem asChild className="text-xs cursor-pointer">
+                              <Link href={`/dashboard/accounting/ledger-summary?accountId=${row.id}`}>
+                                <ExternalLink className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+                                Open in Ledger Summary
+                              </Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="text-xs cursor-pointer"
                               onClick={() => {
                                 setSelectedAccountForComment(row);
                                 setNewCommentText(row.comment || '');
                                 setIsCommentOpen(true);
                               }}
                             >
-                              <Plus className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <p>Add audit or review notes to this account.</p>
-                          </TooltipContent>
-                        </Tooltip>
+                              <MessageSquare className="mr-2 h-3.5 w-3.5 text-amber-500" />
+                              {row.comment ? 'Edit Audit Comment' : 'Add Audit Comment'}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="text-xs cursor-pointer"
+                              disabled={currentPeriodStatus.locked || currentPeriodStatus.finalized}
+                              onClick={() => handleToggleVerification(row)}
+                            >
+                              <CheckCircle2 className={cn("mr-2 h-3.5 w-3.5", row.verified ? "text-emerald-600" : "text-muted-foreground")} />
+                              {row.verified ? 'Remove Verification' : 'Mark as Verified'}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-xs cursor-pointer"
+                              onClick={() => handleCopyAccountSummary(row)}
+                            >
+                              <Copy className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+                              Copy Account Summary
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     </TableCell>
                   </TableRow>
                 ))
               )}
             </TableBody>
+
+            {filteredRows.length > 0 && (
+              <TableFooter className="sticky bottom-0 z-20 bg-muted/95 border-t border-border">
+                <TableRow className="hover:bg-muted/95 font-bold text-[10px]">
+                  <TableCell colSpan={2} className="sticky left-0 bg-muted z-30 border-r border-border/70 text-[10px] uppercase tracking-wider">
+                    Period Totals ({filteredRows.length} accounts)
+                  </TableCell>
+                  <TableCell colSpan={3} className="text-right text-[10px] text-muted-foreground font-mono tabular-nums">
+                    —
+                  </TableCell>
+                  <TableCell className="text-right text-emerald-600 dark:text-emerald-400 font-mono tabular-nums text-[10px]">
+                    {totals.currDebit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </TableCell>
+                  <TableCell className="text-right text-rose-600 dark:text-rose-400 font-mono tabular-nums text-[10px]">
+                    {totals.currCredit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-[10px]">
+                    {totals.difference.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </TableCell>
+                  <TableCell colSpan={4} className="text-center text-[10px]">
+                    <span className={cn(
+                      "inline-flex items-center px-2 py-0.5 rounded-sm font-semibold text-[10px]",
+                      totals.isBalanced ? "bg-emerald-500/10 text-emerald-600" : "bg-rose-500/10 text-rose-600"
+                    )}>
+                      {totals.isBalanced ? 'Balanced' : `Diff: ${formatAmount(totals.difference)}`}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              </TableFooter>
+            )}
           </Table>
         </div>
       </Card>

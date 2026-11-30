@@ -4,6 +4,7 @@ import {
   calculateBreakHours,
   calculateSessionsMetrics,
   calculateShiftMetrics,
+  computeLateAndEarlyMinutes,
   detectCrossShift,
   employeeShiftWindow,
   formatMinutes,
@@ -15,6 +16,7 @@ import {
   splitShiftDayAcrossDates,
   validateShiftTime,
 } from '../attendance-logic';
+import { resolveShiftDay } from '../time-utils';
 
 const at = (hours: number, minutes = 0) => new Date(2026, 0, 15, hours, minutes, 0, 0);
 
@@ -183,9 +185,11 @@ describe('splitShiftDayAcrossDates', () => {
       required
     );
     expect(portions.map((p) => p.dateKey)).toEqual(['2026-11-09', '2026-11-10']);
-    expect(portions.reduce((t, p) => t + p.netMinutes, 0)).toBe(720);
-    expect(portions.reduce((t, p) => t + p.overtimeMinutes, 0)).toBe(240);
-    expect(portions.map((p) => p.overtimeMinutes)).toEqual([80, 160]);
+    // Each six-hour session carries the one-hour break, as the Attendance
+    // record deducts it: 2 × (6h − 1h) = 10h paid.
+    expect(portions.reduce((t, p) => t + p.netMinutes, 0)).toBe(600);
+    expect(portions.reduce((t, p) => t + p.overtimeMinutes, 0)).toBe(120);
+    expect(portions.map((p) => p.overtimeMinutes)).toEqual([40, 80]);
   });
 
   it('owes no OT when a multi-session day stays under the required hours', () => {
@@ -233,19 +237,41 @@ describe('validateShiftTime', () => {
   });
 
   it('widens the window by the configured grace period', () => {
-    expect(validateShiftTime('Day Shift', at(7, 45)).isValid).toBe(false);
+    const noAllowance = { ...salaryConfig, earlyTimeInMinutes: 0 };
+    expect(validateShiftTime('Day Shift', at(7, 45), false, noAllowance).isValid).toBe(false);
     expect(
-      validateShiftTime('Day Shift', at(7, 45), false, undefined, {
-        ...salaryConfig,
+      validateShiftTime('Day Shift', at(7, 45), false, {
+        ...noAllowance,
         gracePeriodInMinutes: 30,
       }).isValid
     ).toBe(true);
   });
 
-  it('uses an assigned shift template over the default window', () => {
-    const template = { startTime: '13:00', endTime: '21:00' };
-    expect(validateShiftTime('Day Shift', at(9), false, template).isValid).toBe(false);
-    expect(validateShiftTime('Day Shift', at(14), false, template).isValid).toBe(true);
+  it('accepts a night-shift clock-in inside the early time-in allowance', () => {
+    const night = { start: '20:00', end: '05:00', isNight: true };
+    expect(validateShiftTime('Night Shift', at(17), false, undefined, night).isValid).toBe(true);
+    expect(validateShiftTime('Night Shift', at(18), false, undefined, night).isValid).toBe(true);
+    expect(validateShiftTime('Night Shift', at(16, 59), false, undefined, night).isValid).toBe(false);
+  });
+
+  it('honours an allowance of zero and the employee window passed by the terminal', () => {
+    expect(
+      validateShiftTime('Night Shift', at(19), false, {
+        ...salaryConfig,
+        earlyTimeInMinutes: 0,
+      }).isValid
+    ).toBe(false);
+
+    // A custom 22:00–06:00 window is validated instead of the company default.
+    expect(
+      validateShiftTime(
+        'Graveyard',
+        at(19),
+        false,
+        { workHoursPerDay: 8, earlyTimeInMinutes: 180 },
+        { start: '22:00', end: '06:00', isNight: true }
+      ).isValid
+    ).toBe(true);
   });
 });
 
@@ -289,6 +315,16 @@ describe('calculateShiftMetrics', () => {
     expect(metrics.isComplete).toBe(true);
   });
 
+  it('deducts the break hour from a five-to-eight-and-a-half hour shift, like the Attendance record', () => {
+    const sixHours = calculateShiftMetrics('08:00', '14:00', '2026-01-15', dayShift, salaryConfig, 'Day Shift');
+    expect(sixHours.netWorkMinutes).toBe(300);
+    expect(sixHours.break).toBe('1h');
+
+    const justUnderFive = calculateShiftMetrics('08:00', '12:55', '2026-01-15', dayShift, salaryConfig, 'Day Shift');
+    expect(justUnderFive.netWorkMinutes).toBe(295);
+    expect(justUnderFive.break).toBe('—');
+  });
+
   it('never charges lateness, even for a late clock-in', () => {
     const metrics = calculateShiftMetrics('10:20', '19:20', '2026-01-15', dayShift, salaryConfig, 'Day Shift');
 
@@ -326,16 +362,16 @@ describe('multiple sessions per day', () => {
     const metrics = calculateSessionsMetrics(
       [
         { clockIn: '20:00', clockOut: '05:00' }, // 9h → 8h net
-        { clockIn: '08:00', clockOut: '15:00' }, // 7h net
+        { clockIn: '08:00', clockOut: '15:00' }, // 7h → 6h net
       ],
       salaryConfig,
       'Night Shift'
     );
 
     expect(metrics.sessionCount).toBe(2);
-    expect(metrics.netWorkMinutes).toBe(900); // 15 hours rendered
-    expect(metrics.overtimeMinutes).toBe(420); // 7 hours beyond the 8-hour day
-    expect(metrics.overtime).toBe('7h');
+    expect(metrics.netWorkMinutes).toBe(840); // 16 hours rendered, two break hours
+    expect(metrics.overtimeMinutes).toBe(360); // 6 hours beyond the 8-hour day
+    expect(metrics.overtime).toBe('6h');
     expect(metrics.clockOut).toBe('15:00');
   });
 
@@ -417,6 +453,117 @@ describe('multiple sessions per day', () => {
     expect(metrics.netWorkMinutes).toBe(720);
     expect(metrics.overtimeMinutes).toBe(240);
     expect(metrics.overtime).toBe('4h');
+  });
+});
+
+describe('early night-shift arrival', () => {
+  const nightConfig = { workHoursPerDay: 8, gracePeriodInMinutes: 15, earlyTimeInMinutes: 180 };
+  const nightWindow = { start: '20:00', end: '05:00', isNight: true };
+
+  it('counts a 17:00 clock-in through a midnight clock-out', () => {
+    const metrics = calculateSessionsMetrics(
+      [{ clockIn: '17:00', clockOut: '00:00' }],
+      nightConfig,
+      'Night Shift'
+    );
+
+    expect(metrics.clockIn).toBe('17:00');
+    expect(metrics.clockOut).toBe('00:00');
+    expect(metrics.netWorkMinutes).toBe(360); // 7h − 1h break
+    expect(metrics.overtimeMinutes).toBe(0);
+  });
+
+  it('pays the early hours beyond the required day as overtime', () => {
+    const metrics = calculateSessionsMetrics(
+      [{ clockIn: '17:00', clockOut: '05:00' }],
+      nightConfig,
+      'Night Shift'
+    );
+
+    expect(metrics.netWorkMinutes).toBe(660); // 12h − 1h break
+    expect(metrics.overtimeMinutes).toBe(180);
+  });
+
+  it('keeps an early session first in shift-day order', () => {
+    const sessions = sessionsFromRecord(
+      {
+        sessions: [
+          { clockIn: '20:00', clockOut: '05:00' },
+          { clockIn: '17:00', clockOut: '19:00' },
+        ],
+      },
+      'Night Shift',
+      nightConfig
+    );
+
+    expect(sessions.map((session) => session.clockIn)).toEqual(['17:00', '20:00']);
+  });
+
+  it('never charges lateness and credits early minutes against early leaving', () => {
+    expect(computeLateAndEarlyMinutes('17:00', '00:00', nightWindow, 15, 180)).toEqual({
+      lateMinutes: 0,
+      earlyLeavingMinutes: 120, // 5h short of 05:00, less the 3h early arrival
+    });
+    expect(computeLateAndEarlyMinutes('17:00', '05:00', nightWindow, 15, 180)).toEqual({
+      lateMinutes: 0,
+      earlyLeavingMinutes: 0,
+    });
+    // Even an arrival earlier than the allowance is early, not 20 hours late.
+    expect(computeLateAndEarlyMinutes('15:00', '05:00', nightWindow, 15, 180).lateMinutes).toBe(0);
+  });
+});
+
+describe('early time-in and the 14:00 shift-day cutover', () => {
+  const config = { workHoursPerDay: 8, gracePeriodInMinutes: 15, earlyTimeInMinutes: 240 };
+  const windowAt = (start: string, end: string) => ({ start, end, isNight: true });
+
+  it("keeps a 16:00 arrival for a 20:00 night shift on tonight's shift day", () => {
+    const night = windowAt('20:00', '05:00');
+    const arrival = new Date(2026, 0, 15, 16, 0);
+
+    expect(validateShiftTime('Night Shift', arrival, false, config, night).isValid).toBe(true);
+    expect(resolveShiftDay(arrival, 'Night Shift', night, 15)).toBe('2026-01-15');
+  });
+
+  it('refuses an arrival the shift-day resolver would file under yesterday', () => {
+    // 17:00–02:00 starts before 18:00, so a 240-minute allowance reaches 13:00 —
+    // before the cutover, which the resolver reads as last night's shift.
+    const evening = windowAt('17:00', '02:00');
+    const thirteen = new Date(2026, 0, 15, 13, 0);
+    expect(resolveShiftDay(thirteen, 'Night Shift', evening, 15)).toBe('2026-01-14');
+    expect(validateShiftTime('Night Shift', thirteen, false, config, evening).isValid).toBe(false);
+
+    const fourteen = new Date(2026, 0, 15, 14, 0);
+    expect(validateShiftTime('Night Shift', fourteen, false, config, evening).isValid).toBe(true);
+    expect(resolveShiftDay(fourteen, 'Night Shift', evening, 15)).toBe('2026-01-15');
+  });
+
+  it('never lets an allowance extension cross the cutover for any overnight window', () => {
+    const windows = ['20:00-05:00', '18:00-03:00', '17:00-02:00', '16:30-01:30', '22:00-06:00', '13:30-22:30'];
+    const violations: string[] = [];
+
+    windows.forEach((pair) => {
+      const [start, end] = pair.split('-');
+      const window = windowAt(start, end);
+      const startMin = Number(start.split(':')[0]) * 60 + Number(start.split(':')[1]);
+      const endMin = Number(end.split(':')[0]) * 60 + Number(end.split(':')[1]);
+      const span = (endMin - startMin + 1440) % 1440;
+
+      for (let minutes = 0; minutes < 1440; minutes += 5) {
+        const now = new Date(2026, 0, 15, 0, minutes);
+        if (!validateShiftTime('Night Shift', now, false, config, window).isValid) continue;
+        // A punch inside the window (or its post-shift grace) belongs to the
+        // shift that is running; only an early extension must stay on today.
+        const sinceStart = (minutes - startMin + 1440) % 1440;
+        if (span > 0 && sinceStart <= span + 15) continue;
+        if (resolveShiftDay(now, 'Night Shift', window, 15) !== '2026-01-15') {
+          const clock = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+          violations.push(`${pair} at ${clock}`);
+        }
+      }
+    });
+
+    expect(violations).toEqual([]);
   });
 });
 

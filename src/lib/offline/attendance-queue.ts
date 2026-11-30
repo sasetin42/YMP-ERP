@@ -192,12 +192,11 @@ export function applyQueuedScans(
   base: Record<string, any>,
   queuedScans: QueuedAttendanceScan[] = getQueuedScans()
 ): Record<string, any> {
-  const scans = queuedScans;
-  if (!scans.length) return base;
+  if (!queuedScans.length) return base;
 
   const merged: Record<string, any> = { ...base };
 
-  for (const scan of scans) {
+  for (const scan of queuedScans) {
     const day = merged[scan.dateKey] ? { ...merged[scan.dateKey] } : { id: scan.dateKey };
     const employee = day[scan.employeeId] ? { ...day[scan.employeeId] } : {};
     const shift = employee[scan.shiftKey] ? { ...employee[scan.shiftKey] } : {};
@@ -215,10 +214,8 @@ export function applyQueuedScans(
       shift.clockOut = scan.time;
       if (openSession) {
         openSession.clockOut = scan.time;
-      } else if (sessions.length) {
-        const last = sessions[sessions.length - 1];
-        if (last?.clockIn && !last.clockOut) last.clockOut = scan.time;
-      } else {
+      } else if (!sessions.length) {
+        // Legacy record with only flat clock fields: mirror the single pair.
         sessions.push({ clockIn: shift.clockIn || scan.time, clockOut: scan.time });
       }
     }

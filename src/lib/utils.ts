@@ -114,3 +114,26 @@ export function formatCurrency(
 
   return `${symbol}${absFormatted}`;
 }
+
+/**
+ * Formats an employee name cleanly in Title Case (first letter of each word capitalized,
+ * extra/leading whitespace collapsed, Unicode letters like Ñ supported, and Roman numeral
+ * suffixes like II/III/IV preserved).
+ */
+export function formatEmployeeName(name?: string | null): string {
+  const cleaned = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+
+  return cleaned
+    .split(' ')
+    .map((word) => {
+      if (!word) return '';
+      if (/^(ii|iii|iv|vi|vii|viii|ix),?$/i.test(word)) {
+        return word.toUpperCase();
+      }
+      return word
+        .toLowerCase()
+        .replace(/(^|[-'.(])(\p{L})/gu, (_match, prefix, letter) => prefix + letter.toUpperCase());
+    })
+    .join(' ');
+}

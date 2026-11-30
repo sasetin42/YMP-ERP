@@ -25,7 +25,6 @@ import { IdBadgeStudio } from '@/components/qr-attendance/id-badge-studio';
 import { NumpadEntry } from '@/components/qr-attendance/numpad-entry';
 import { KioskClock } from '@/components/kiosk-clock';
 import { KioskScreensaver } from '@/components/kiosk-screensaver';
-import { OfflineWarmPages } from '@/components/offline-warm-pages';
 import { audioFeedback } from '@/lib/audio-feedback';
 import { errorEmitter } from '@/lib/firebase/error-emitter';
 import { FirestorePermissionError } from '@/lib/firebase/errors';
@@ -189,34 +188,29 @@ export default function QrAttendancePage() {
 
     const { data: rawEmployees } = useCollection<Employee>('employees');
     
+    // One terminal clock drives both the calendar day the kiosk follows and the
+    // shift days the roster resolves. A 20:00–05:00 night shift is one attendance
+    // day, so both have to advance without a reload.
+    const [now, setNow] = React.useState<Date>(() => new Date());
+    React.useEffect(() => {
+        const timer = window.setInterval(() => setNow(new Date()), 30_000);
+        return () => window.clearInterval(timer);
+    }, []);
+
     const [selectedDate, setSelectedDate] = React.useState<Date>(() => new Date());
-    // The terminal follows the live calendar day until the operator picks a
-    // date. Without this a kiosk left running overnight keeps querying
-    // yesterday and the new day's punches never appear.
+    // The terminal follows the live calendar day until the operator picks a date.
+    // Without this a kiosk left running overnight keeps querying yesterday and
+    // the new day's punches never appear.
     const [followToday, setFollowToday] = React.useState(true);
     React.useEffect(() => {
         if (!followToday) return;
-        const tick = () => {
-            const now = new Date();
-            setSelectedDate((prev) =>
-                format(prev, 'yyyy-MM-dd') === format(now, 'yyyy-MM-dd') ? prev : now
-            );
-        };
-        tick();
-        const timer = window.setInterval(tick, 30_000);
-        return () => window.clearInterval(timer);
-    }, [followToday]);
+        setSelectedDate((prev) =>
+            format(prev, 'yyyy-MM-dd') === format(now, 'yyyy-MM-dd') ? prev : now
+        );
+    }, [followToday, now]);
     const handleSelectedDateChange = React.useCallback((date: Date) => {
         setFollowToday(false);
         setSelectedDate(date);
-    }, []);
-
-    // Terminal roster clock. A 20:00–05:00 night shift is one attendance day,
-    // so the roster has to re-resolve its shift days on its own.
-    const [rosterNow, setRosterNow] = React.useState<Date>(() => new Date());
-    React.useEffect(() => {
-        const timer = window.setInterval(() => setRosterNow(new Date()), 30_000);
-        return () => window.clearInterval(timer);
     }, []);
 
     // Scoped query for daily attendance to improve performance
@@ -374,13 +368,13 @@ export default function QrAttendancePage() {
     const rosterDateKeyFor = React.useCallback(
         (emp: TerminalEmployee) =>
             resolveShiftDayKey(
-                rosterNow,
+                now,
                 emp.shift || emp.schedule || '',
                 selectedDate,
                 employeeShiftWindow(emp, shiftTemplates, salaryConfig),
                 salaryConfig?.gracePeriodInMinutes
             ),
-        [rosterNow, selectedDate, shiftTemplates, salaryConfig]
+        [now, selectedDate, shiftTemplates, salaryConfig]
     );
 
     // Combine real-time feed with persisted local history and Firestore data
@@ -1246,7 +1240,6 @@ export default function QrAttendancePage() {
 
     return (
         <div className="relative flex h-[100dvh] min-h-[100dvh] flex-col overflow-x-hidden bg-background font-sans text-foreground selection:bg-primary/10">
-            <OfflineWarmPages />
             {(!isOnline || queuedCount > 0) && (
                 <div className={cn(
                     'flex items-center justify-center gap-2 border-b px-4 py-2 text-[12px] font-medium',

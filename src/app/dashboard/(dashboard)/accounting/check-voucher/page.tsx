@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import { CurrencyInput } from '@/components/ui/currency-input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { Toaster } from '@/components/ui/toaster';
@@ -270,7 +271,13 @@ export default function CheckVoucherPage() {
             <Card className="no-print">
                 <CardHeader className="flex flex-row items-center justify-between">
                     <div>
-                        <CardTitle>Check Vouchers</CardTitle>
+                        <div className="flex items-center gap-2">
+                            <CardTitle>Check Vouchers</CardTitle>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                Live
+                            </span>
+                        </div>
                         <CardDescription>Issue and track check disbursements linked to your general ledger.</CardDescription>
                     </div>
                     <Button onClick={() => handleOpenForm('add')}>
@@ -278,38 +285,55 @@ export default function CheckVoucherPage() {
                     </Button>
                 </CardHeader>
                 <CardContent>
-                    <div className="border rounded-lg">
+                    <div className="overflow-hidden rounded-lg border border-border/70">
                         <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>Voucher No.</TableHead>
-                                    <TableHead>Date</TableHead>
-                                    <TableHead>Payee</TableHead>
-                                    <TableHead>Bank / Check No.</TableHead>
-                                    <TableHead className="text-right">Total Amount</TableHead>
-                                    <TableHead className="text-right">Actions</TableHead>
+                            <TableHeader className="bg-muted/50">
+                                <TableRow className="hover:bg-transparent">
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Voucher No.</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Date</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Payee</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Bank / Check No.</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Total Amount</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {loadingVouchers ? (
                                     <TableRow>
-                                        <TableCell colSpan={6} className="text-center py-8">
-                                            <Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" />
+                                        <TableCell colSpan={6} className="py-8 text-center">
+                                            <Loader2 className="mx-auto h-6 w-6 animate-spin text-muted-foreground" />
                                         </TableCell>
                                     </TableRow>
                                 ) : paginatedVouchers.map(voucher => (
-                                    <TableRow key={voucher.id}>
-                                        <TableCell className="font-semibold">{voucher.voucherNumber}</TableCell>
-                                        <TableCell>{format(parseISO(voucher.date), 'MMM dd, yyyy')}</TableCell>
-                                        <TableCell>{voucher.payee}</TableCell>
-                                        <TableCell>{voucher.bankName} - #{voucher.checkNumber}</TableCell>
-                                        <TableCell className="text-right font-mono">
+                                    <TableRow key={voucher.id} className="transition-colors hover:bg-muted/35">
+                                        <TableCell className="py-2.5 font-mono text-[12px] font-semibold text-foreground">
+                                            {voucher.voucherNumber}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 font-mono text-[12px] tabular-nums text-muted-foreground">
+                                            {format(parseISO(voucher.date), 'MMM dd, yyyy')}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-[12px] font-medium text-foreground">
+                                            {voucher.payee}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-[12px]">
+                                            <div className="inline-flex items-center gap-1.5">
+                                                <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                                                    {voucher.bankName}
+                                                </span>
+                                                <span className="font-mono text-[11px] text-muted-foreground">
+                                                    #{voucher.checkNumber}
+                                                </span>
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-foreground">
                                             ₱{voucher.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                                         </TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="py-2.5 text-right">
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
-                                                    <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
+                                                    <Button variant="default" size="icon" className="h-8 w-8 bg-primary text-primary-foreground shadow-sm hover:bg-primary/90">
+                                                        <MoreHorizontal className="h-4 w-4" />
+                                                    </Button>
                                                 </DropdownMenuTrigger>
                                                 <DropdownMenuContent align="end">
                                                     <DropdownMenuItem onClick={() => handleOpenForm('view', voucher)}>
@@ -330,14 +354,18 @@ export default function CheckVoucherPage() {
                                     </TableRow>
                                 ))}
                                 {paginatedVouchers.length === 0 && !loadingVouchers && (
-                                    <TableRow><TableCell colSpan={6} className="text-center h-24">No check vouchers found.</TableCell></TableRow>
+                                    <TableRow>
+                                        <TableCell colSpan={6} className="h-24 text-center text-[12px] text-muted-foreground">
+                                            No check vouchers found.
+                                        </TableCell>
+                                    </TableRow>
                                 )}
                             </TableBody>
                         </Table>
                     </div>
                 </CardContent>
-                <CardFooter className="flex justify-end items-center gap-4">
-                    <span className="text-sm text-muted-foreground">
+                <CardFooter className="flex items-center justify-end gap-4">
+                    <span className="text-[12px] text-muted-foreground">
                         Page {currentPage} of {totalPages}
                     </span>
                     <div className="flex items-center gap-2">
@@ -455,10 +483,10 @@ export default function CheckVoucherPage() {
                                                     />
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Input type="number" placeholder="0.00" value={split.debit || ''} onChange={e => handleSplitChange(split.id, 'debit', parseFloat(e.target.value))} disabled={formMode === 'view' || (split.credit || 0) > 0} />
+                                                    <CurrencyInput value={split.debit} onValueChange={num => handleSplitChange(split.id, 'debit', num)} disabled={formMode === 'view' || (split.credit || 0) > 0} />
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Input type="number" placeholder="0.00" value={split.credit || ''} onChange={e => handleSplitChange(split.id, 'credit', parseFloat(e.target.value))} disabled={formMode === 'view' || (split.debit || 0) > 0} />
+                                                    <CurrencyInput value={split.credit} onValueChange={num => handleSplitChange(split.id, 'credit', num)} disabled={formMode === 'view' || (split.debit || 0) > 0} />
                                                 </TableCell>
                                                 <TableCell>
                                                     <Input placeholder="Distribution detail" value={split.description} onChange={e => handleSplitChange(split.id, 'description', e.target.value)} readOnly={formMode === 'view'} />

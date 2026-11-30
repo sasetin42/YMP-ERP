@@ -369,13 +369,6 @@ export const roleTemplates: RoleTemplate[] = [
     },
 ];
 
-export interface Holiday {
-    id: string;
-    date: string; // YYYY-MM-DD
-    name: string;
-    type: 'Regular' | 'Special Non-working';
-}
-
 export interface InventoryItem {
     id: string;
     code: string;

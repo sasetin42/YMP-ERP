@@ -123,12 +123,16 @@ import { Separator } from '@/components/ui/separator';
 import { LoadingScreen } from '@/components/loading-screen';
 import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import { PWARegister } from '@/components/pwa-register';
+import { IdleDashboardWarmup } from '@/components/idle-dashboard-warmup';
+import { OfflineWarmPages, kioskWarmPaths } from '@/components/offline-warm-pages';
 import { InstallPrompt } from '@/components/install-prompt';
 import { OfflineSyncIndicator } from '@/components/offline-sync-indicator';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { getEmployeePermalink } from '@/lib/employeePermalink';
+import { startNavigation, useNavigationFeedback } from '@/lib/navigation';
+import { QuickActionsFab, type QuickActionLink } from '@/components/quick-actions-fab';
 
 const personalDashboardItem = [
   { href: '/dashboard/employee-page', label: 'Profile Dashboard', icon: User, permission: 'dashboard:personal:read' },
@@ -272,10 +276,13 @@ const passwordRegex = /^.{6,}$/;
 function SidebarAutoClose() {
   const { setOpenMobile } = useSidebar();
   const pathname = usePathname();
+  const { pending } = useNavigationFeedback();
 
+  // Close on the click itself (pending) instead of only when the next route
+  // finally renders, so a tap on a mobile menu item is never left waiting.
   useEffect(() => {
     setOpenMobile(false);
-  }, [pathname, setOpenMobile]);
+  }, [pathname, pending, setOpenMobile]);
 
   return null;
 }
@@ -290,6 +297,10 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [openMenu, setOpenMenu] = useState('');
+  // Destination of the navigation the user just started, so the matching menu
+  // row can acknowledge the click immediately. Null while nothing is pending.
+  const navigation = useNavigationFeedback();
+  const pendingHref = navigation.pending ? navigation.href : null;
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [passwordGateCleared, setPasswordGateCleared] = useState(false);
@@ -312,10 +323,24 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   const systemSettings = useMemo(() => settingsData?.find(s => s.id === 'main') || {}, [settingsData]);
 
   const userPermissions = useMemo(() => {
-    if (!currentUserData || !roles) return new Set();
+    if (!currentUserData || !roles) return new Set<string>();
     const userRole = roles.find(r => r.id === currentUserData.roleId);
-    return new Set(userRole?.permissions || []);
+    return new Set<string>(userRole?.permissions || []);
   }, [currentUserData, roles]);
+
+  // A kiosk/terminal session is identified by its QR-scan capability, not by
+  // its role name or landing route. Mount the warm here so it starts with the
+  // session even when the account lands somewhere other than the scanner.
+  const isKioskSession = useMemo(
+    () => userPermissions.has('qr:scan:clockin'),
+    [userPermissions]
+  );
+
+  // Only the kiosk screens this session can actually open are worth caching.
+  const kioskWarmTargets = useMemo(
+    () => kioskWarmPaths(userPermissions),
+    [userPermissions]
+  );
 
   // Anyone with at least one self-service feature keeps access to their own workspace.
   const hasSelfServiceAccess = useMemo(
@@ -376,12 +401,140 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   const visibleAdministrationsItems = useMemo(() => filterMenuItems(administrationsItems), [filterMenuItems]);
   const visibleSettingsItems = useMemo(() => filterMenuItems(settingsItems), [filterMenuItems]);
 
+  // Every destination this account can open, preloaded while the tab is idle so
+  // the first click on any menu link navigates from the router cache instead of
+  // waiting on the network. Skipped in development, where a prefetch would force
+  // an on-demand compile of every route.
+  const prefetchTargets = useMemo(() => {
+    const hrefs = new Set<string>();
+    const collect = (items: any[]) => {
+      items.forEach((item) => {
+        if (item?.subItems?.length) {
+          item.subItems.forEach((sub: any) => {
+            if (sub?.href) hrefs.add(sub.href);
+          });
+        } else if (item?.href) {
+          hrefs.add(item.href);
+        }
+      });
+    };
+    [
+      visiblePersonalDashboardItem,
+      visibleCoreOperationItems,
+      visibleSalesProcurementItems,
+      visibleOperationsItems,
+      visibleAdministrationsItems,
+      visibleSettingsItems,
+    ].forEach(collect);
+    return Array.from(hrefs);
+  }, [
+    visiblePersonalDashboardItem,
+    visibleCoreOperationItems,
+    visibleSalesProcurementItems,
+    visibleOperationsItems,
+    visibleAdministrationsItems,
+    visibleSettingsItems,
+  ]);
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'production' || prefetchTargets.length === 0) return;
+
+    const connection = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }).connection;
+    if (connection?.saveData || (connection?.effectiveType || '').indexOf('2g') !== -1) return;
+
+    type IdleWindow = Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const idleWindow = window as IdleWindow;
+
+    let cancelled = false;
+    let index = 0;
+    let handle: number | null = null;
+
+    const schedule = (callback: () => void): number => {
+      if (typeof idleWindow.requestIdleCallback === 'function') {
+        return idleWindow.requestIdleCallback(callback, { timeout: 2500 });
+      }
+      return window.setTimeout(callback, 250);
+    };
+
+    const cancelScheduled = (id: number) => {
+      if (typeof idleWindow.cancelIdleCallback === 'function') idleWindow.cancelIdleCallback(id);
+      else window.clearTimeout(id);
+    };
+
+    const step = () => {
+      handle = null;
+      if (cancelled || index >= prefetchTargets.length) return;
+      router.prefetch(prefetchTargets[index]);
+      index += 1;
+      handle = schedule(step);
+    };
+
+    handle = schedule(step);
+
+    return () => {
+      cancelled = true;
+      if (handle !== null) cancelScheduled(handle);
+    };
+  }, [prefetchTargets, router]);
+
   // Keep the account menu useful for every role: prefer System Settings when the
   // user can open it, otherwise fall back to their first permitted settings page.
   const settingsHref = useMemo(() => {
     if (hasPermission('system:settings')) return '/dashboard/system-settings';
     return visibleSettingsItems[0]?.href ?? null;
   }, [hasPermission, visibleSettingsItems]);
+
+  // Flat index of every module this account can open, grouped the same way as
+  // the sidebar so the floating Quick Actions panel mirrors the navigation.
+  const quickActionLinks = useMemo<QuickActionLink[]>(() => {
+    const collected: QuickActionLink[] = [];
+    const seen = new Set<string>();
+    const collect = (items: any[], fallbackGroup: string) => {
+      items.forEach((item: any) => {
+        if (item?.subItems?.length) {
+          item.subItems.forEach((sub: any) => {
+            if (!sub?.href || seen.has(sub.href)) return;
+            seen.add(sub.href);
+            collected.push({
+              href: sub.href,
+              label: sub.label,
+              group: item.label || fallbackGroup,
+              icon: sub.icon ?? item.icon,
+            });
+          });
+          return;
+        }
+        if (!item?.href || seen.has(item.href)) return;
+        seen.add(item.href);
+        collected.push({
+          href: item.href,
+          label: item.label,
+          group: fallbackGroup,
+          icon: item.icon,
+        });
+      });
+    };
+
+    collect(visiblePersonalDashboardItem, 'Personal');
+    collect(visibleCoreOperationItems, 'Core operations');
+    collect(visibleSalesProcurementItems, 'Sales & procurement');
+    collect(visibleOperationsItems, 'Operations');
+    collect(visibleAdministrationsItems, 'Administration');
+    collect(visibleSettingsItems, 'Settings');
+    return collected;
+  }, [
+    visiblePersonalDashboardItem,
+    visibleCoreOperationItems,
+    visibleSalesProcurementItems,
+    visibleOperationsItems,
+    visibleAdministrationsItems,
+    visibleSettingsItems,
+  ]);
 
   useEffect(() => {
     const allVisibleItems = [
@@ -425,7 +578,9 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     .toUpperCase();
 
   const handleOpenSettings = useCallback(() => {
-    if (settingsHref) router.push(settingsHref);
+    if (!settingsHref) return;
+    startNavigation(settingsHref, 'Settings');
+    router.push(settingsHref);
   }, [router, settingsHref]);
 
   const handleOpenProfileModal = useCallback(() => {
@@ -659,71 +814,108 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
 
   const renderMenuItems = useCallback((items: any[]) => {
     const currentPath = pathname || '';
-    return items.map((item, index) => (
-      <SidebarMenuItem key={index}>
-        {'subItems' in item && item.subItems ? (
-          <Collapsible
-            open={openMenu === item.label}
-            onOpenChange={(isOpen) => setOpenMenu(isOpen ? item.label : (openMenu === item.label ? '' : openMenu))}
-          >
-            <CollapsibleTrigger asChild>
-              <SidebarMenuButton
-                isActive={item.subItems.some((sub: any) => currentPath.startsWith(sub.href))}
-                className="group w-full justify-between transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
-              >
-                <div className="flex items-center gap-2">
-                  <item.icon className="h-[17px] w-[17px] transition-transform duration-200 group-hover:scale-105" />
-                  <span>{item.label}</span>
-                </div>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-white/40 transition-transform duration-200 group-data-[state=open]:rotate-180" />
-              </SidebarMenuButton>
-            </CollapsibleTrigger>
-            <CollapsibleContent asChild>
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={openMenu === item.label ? { height: 'auto', opacity: 1 } : { height: 0, opacity: 0 }}
-                transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                className="overflow-hidden"
-              >
-                <SidebarMenuSub className="space-y-0.5">
-                  {item.subItems.map((subItem: any) => (
-                    <SidebarMenuSubItem key={subItem.href}>
-                      <SidebarMenuSubButton asChild isActive={currentPath.startsWith(subItem.href)}>
-                        <Link
-                          href={subItem.href}
-                          prefetch={true}
-                          onPointerEnter={() => router.prefetch(subItem.href)}
-                          onFocus={() => router.prefetch(subItem.href)}
-                        >
-                          <span>{subItem.label}</span>
-                        </Link>
-                      </SidebarMenuSubButton>
-                    </SidebarMenuSubItem>
-                  ))}
-                </SidebarMenuSub>
-              </motion.div>
-            </CollapsibleContent>
-          </Collapsible>
-        ) : (
-          <SidebarMenuButton
-            asChild
-            isActive={(pathname ?? '') === item.href || (item.label === 'Profile Dashboard' && (pathname === '/dashboard/employee-page' || (pathname ?? '').startsWith('/dashboard/employees/')))}
-            className="transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
-          >
-            <Link
-              href={item.href!}
-              prefetch={true}
-              onPointerEnter={() => router.prefetch(item.href!)}
-              onFocus={() => router.prefetch(item.href!)}
+    return items.map((item, index) => {
+      // A group is pending when one of its children is the destination: the
+      // chevron becomes a spinner so the click is acknowledged on the same
+      // frame, before the next screen has finished loading.
+      const groupPending = item.subItems
+        ? item.subItems.some((sub: any) => sub.href === pendingHref)
+        : false;
+      const itemPending = !item.subItems && item.href === pendingHref;
+
+      return (
+        <SidebarMenuItem key={index}>
+          {'subItems' in item && item.subItems ? (
+            <Collapsible
+              open={openMenu === item.label}
+              onOpenChange={(isOpen) => setOpenMenu(isOpen ? item.label : (openMenu === item.label ? '' : openMenu))}
             >
-              <item.icon className="h-[17px] w-[17px] transition-transform duration-200 group-hover:scale-105" />
-              <span>{item.label}</span>
-            </Link>
-          </SidebarMenuButton>
-        )}
-      </SidebarMenuItem>
-    ));
-  }, [openMenu, pathname, router]);
+              <CollapsibleTrigger asChild>
+                <SidebarMenuButton
+                  isActive={item.subItems.some((sub: any) => currentPath.startsWith(sub.href))}
+                  aria-busy={groupPending || undefined}
+                  className="group w-full justify-between transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
+                >
+                  <div className="flex items-center gap-2">
+                    <item.icon className="h-[17px] w-[17px] transition-transform duration-200 group-hover:scale-105" />
+                    <span>{item.label}</span>
+                  </div>
+                  {groupPending ? (
+                    <span className="flex shrink-0 items-center">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-white/80" />
+                    </span>
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-white/40 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+                  )}
+                </SidebarMenuButton>
+              </CollapsibleTrigger>
+              <CollapsibleContent asChild>
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={openMenu === item.label ? { height: 'auto', opacity: 1 } : { height: 0, opacity: 0 }}
+                  transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  <SidebarMenuSub className="space-y-0.5">
+                    {item.subItems.map((subItem: any) => {
+                      const subPending = subItem.href === pendingHref;
+                      return (
+                        <SidebarMenuSubItem key={subItem.href}>
+                          <SidebarMenuSubButton
+                            asChild
+                            isActive={currentPath.startsWith(subItem.href)}
+                            aria-busy={subPending || undefined}
+                          >
+                            <Link
+                              href={subItem.href}
+                              prefetch={true}
+                              data-nav-label={subItem.label}
+                              onPointerEnter={() => router.prefetch(subItem.href)}
+                              onFocus={() => router.prefetch(subItem.href)}
+                            >
+                              <span>{subItem.label}</span>
+                              {subPending && (
+                                <span className="ml-auto flex shrink-0 items-center pl-1">
+                                  <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                                </span>
+                              )}
+                            </Link>
+                          </SidebarMenuSubButton>
+                        </SidebarMenuSubItem>
+                      );
+                    })}
+                  </SidebarMenuSub>
+                </motion.div>
+              </CollapsibleContent>
+            </Collapsible>
+          ) : (
+            <SidebarMenuButton
+              asChild
+              isActive={(pathname ?? '') === item.href || (item.label === 'Profile Dashboard' && (pathname === '/dashboard/employee-page' || (pathname ?? '').startsWith('/dashboard/employees/')))}
+              aria-busy={itemPending || undefined}
+              className="transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
+            >
+              <Link
+                href={item.href!}
+                prefetch={true}
+                data-nav-label={item.label}
+                onPointerEnter={() => router.prefetch(item.href!)}
+                onFocus={() => router.prefetch(item.href!)}
+              >
+                <item.icon className="h-[17px] w-[17px] transition-transform duration-200 group-hover:scale-105" />
+                <span>{item.label}</span>
+                {itemPending && (
+                  <span className="ml-auto flex shrink-0 items-center pl-1">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                  </span>
+                )}
+              </Link>
+            </SidebarMenuButton>
+          )}
+        </SidebarMenuItem>
+      );
+    });
+  }, [openMenu, pathname, router, pendingHref]);
 
   if (authLoading) {
     return <LoadingScreen />;
@@ -749,6 +941,8 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   return (
     <SidebarProvider>
       <SidebarAutoClose />
+      {isKioskSession && <OfflineWarmPages paths={kioskWarmTargets} />}
+      {!isKioskSession && <IdleDashboardWarmup />}
       <Sidebar>
         <SidebarHeader className="gap-0 p-3 pb-1">
           <div className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.04] p-2.5 shadow-inner-line">
@@ -980,6 +1174,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                           onClick={() => {
                             markAsRead(notification.id);
                             if (notification.link) {
+                              startNavigation(notification.link);
                               router.push(notification.link);
                             }
                           }}
@@ -1144,6 +1339,8 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
           </div>
         </main>
       </SidebarInset>
+
+      <QuickActionsFab links={quickActionLinks} />
 
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
         <DialogContent className="sm:max-w-3xl">

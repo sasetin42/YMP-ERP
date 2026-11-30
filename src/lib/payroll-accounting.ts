@@ -480,6 +480,65 @@ export const buildPayrollAccrualSplits = (
   return splits;
 };
 
+// A run is accrued when it is generated and paid later, so the figures can move
+// in between. Whatever the recomputation changes has to move in the ledger too,
+// or Accrued Expenses keeps a balance the payment can never clear.
+export const buildPayrollAccrualAdjustment = (
+  previous: JournalSplit[] = [],
+  next: JournalSplit[] = []
+): JournalSplit[] => {
+  const net = new Map<string, number>();
+
+  const accumulate = (splits: JournalSplit[], sign: number) => {
+    for (const split of splits) {
+      const amount =
+        ((Number(split.debit) || 0) - (Number(split.credit) || 0)) * sign;
+      net.set(split.accountId, roundMoney((net.get(split.accountId) || 0) + amount));
+    }
+  };
+
+  accumulate(previous, -1);
+  accumulate(next, 1);
+
+  const splits: JournalSplit[] = [];
+  let nextId = 1;
+
+  for (const [accountId, amount] of net) {
+    if (Math.abs(amount) < 0.005) continue;
+    splits.push({
+      id: nextId++,
+      accountId,
+      debit: amount > 0 ? amount : 0,
+      credit: amount < 0 ? roundMoney(-amount) : 0,
+      description: 'Payroll accrual adjustment',
+    });
+  }
+
+  return splits;
+};
+
+// The same aggregation payroll generation posts, applied to the payslips that
+// are about to be frozen, so the accrual and the payment share one snapshot.
+export const summarizePayslips = (
+  payslips: Array<Record<string, any>> = []
+): PayrollAccountingTotals => {
+  const sum = (key: string) =>
+    payslips.reduce((total, slip) => total + (Number(slip?.[key]) || 0), 0);
+
+  return {
+    grossPay: roundMoney(sum('grossPay')),
+    netPay: roundMoney(sum('netPay')),
+    sss: roundMoney(sum('sssContribution')),
+    philhealth: roundMoney(sum('philhealthContribution')),
+    pagibig: roundMoney(sum('pagibigContribution')),
+    tax: roundMoney(sum('withholdingTax')),
+    otherDeductions: roundMoney(sum('totalOtherDeductions')),
+    loanPayments: roundMoney(sum('totalLoanPayments')),
+    lateDeductions: roundMoney(sum('lateDeductions')),
+    earlyLeavingDeductions: roundMoney(sum('earlyLeavingDeductions')),
+  };
+};
+
 export const buildPayrollPaymentSplits = (
   accounts: PayrollAccountingAccounts,
   amount: number

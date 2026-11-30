@@ -2,13 +2,28 @@
 
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input"
+import { CurrencyInput } from "@/components/ui/currency-input";
 import { TimePicker24h } from "@/components/ui/time-picker-24h";
 import { Button } from "@/components/ui/button";
-import { PlusCircle, Trash2, Loader2, CheckCircle, Edit } from "lucide-react";
+import {
+    PlusCircle,
+    Trash2,
+    Loader2,
+    CheckCircle,
+    Edit,
+    Calculator,
+    Zap,
+    Clock,
+    Coins,
+    RotateCcw,
+    Receipt,
+    Palette,
+    FileSignature,
+} from "lucide-react";
 import {
     Table,
     TableBody,
@@ -29,6 +44,18 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { Toaster } from '@/components/ui/toaster';
 import { StatutorySettings } from '@/components/statutory-settings';
+import { MAX_EARLY_TIME_IN_MINUTES } from '@/lib/attendance-logic';
+import {
+    DEFAULT_PAYSLIP_SETTINGS,
+    DEFAULT_SALARY_CONFIG,
+    calculateSalaryRates,
+    resolvePayslipSettings,
+    resolveSalaryConfig,
+    type BreakTimeConfig,
+    type PayslipSettings,
+    type SalaryConfig,
+    type SalaryPremiumsConfig,
+} from '@/lib/salary-rates';
 import { useCollection, setDocument, addDocument, deleteDocument, updateDocument, writeBatchOperation } from '@/lib/firestore';
 import {
     Dialog,
@@ -83,99 +110,42 @@ interface Deduction {
     name: string;
 }
 
-interface BreakTime {
-    id: string;
-    name: string;
-    startTime: string;
-    endTime: string;
-}
+type BreakTime = BreakTimeConfig;
 
-interface PayslipSettings {
-    showCompanyLogo: boolean;
-    showYtdTotals: boolean;
-    showLeaveBalances: boolean;
-    footerMessage: string;
-}
+const PAYSLIP_ACCENT_PRESETS = [
+    { label: 'Corporate Blue', value: '#0b44a8' },
+    { label: 'Executive Slate', value: '#1e293b' },
+    { label: 'Deep Teal', value: '#0f766e' },
+    { label: 'Forest Green', value: '#15803d' },
+    { label: 'Signal Crimson', value: '#b91c1c' },
+];
 
-const initialSalaryConfig = {
-    id: 'main',
-    divisors: { Monthly: 21.67, Weekly: 5 },
-    premiums: { overtime: 25, nightShift: 10, holiday: 100 },
-    workHoursPerDay: 8,
-    lateDeductionPerMinute: 0,
-    earlyLeavingDeductionPerMinute: 0,
-    gracePeriodInMinutes: 15,
-    schedules: {
-        day: { startTime: '08:00', endTime: '17:00' },
-        night: { startTime: '20:00', endTime: '05:00' },
-    },
-    breakTimes: [
-        { id: 'day_shift_lunch_main', name: 'Day Shift Lunch', startTime: '12:00', endTime: '13:00' },
-        { id: 'night_shift_break_main', name: 'Night Shift Break', startTime: '00:00', endTime: '01:00' },
-    ],
-    semiMonthlyCutoff: 15,
-    deductOnSecondCutoff: true,
-    deductLoanEveryCutoff: false,
-};
-
-interface SalaryConfig {
-    id: string;
-    divisors: {
-        'Monthly': number;
-        'Weekly': number;
-    };
-    premiums: {
-        overtime: number;
-        nightShift: number;
-        holiday: number;
-    };
-    workHoursPerDay: number;
-    lateDeductionPerMinute: number;
-    earlyLeavingDeductionPerMinute: number;
-    gracePeriodInMinutes: number;
-    schedules: {
-        day: { startTime: string, endTime: string };
-        night: { startTime: string, endTime: string };
-    };
-    breakTimes: BreakTime[];
-    semiMonthlyCutoff: number;
-    deductOnSecondCutoff: boolean;
-    deductLoanEveryCutoff: boolean;
-}
-
-
-
-const initialPayslipSettings: PayslipSettings & { id: string } = {
-    id: 'main',
-    showCompanyLogo: true,
-    showYtdTotals: true,
-    showLeaveBalances: false,
-    footerMessage: 'Thank you for your hard work!',
-};
-
-const usePersistentSingleDocState = <T extends { id: string }>(collectionName: string, docId: string, defaultValue: T) => {
+const usePersistentSingleDocState = <T extends { id: string }>(
+    collectionName: string,
+    docId: string,
+    defaultValue: T,
+    normalize?: (raw?: Partial<T> | null) => T
+) => {
     const [state, setState] = useState<T>(defaultValue);
     const [isInitialized, setIsInitialized] = useState(false);
     const { data, loading } = useCollection<T>(collectionName);
 
     useEffect(() => {
         if (!loading && !isInitialized) {
-            const docData = data.find(d => d.id === docId);
+            const docData = data.find(d => d.id === docId) || data[0];
             if (docData) {
-                setState(prev => ({ ...defaultValue, ...prev, ...docData }));
+                setState(normalize ? normalize(docData) : ({ ...defaultValue, ...docData }));
             } else if (data.length === 0) {
                 setDocument(collectionName, docId, defaultValue);
             }
             setIsInitialized(true);
         }
-    }, [collectionName, docId, loading, data, isInitialized, defaultValue]);
+    }, [collectionName, docId, loading, data, isInitialized, defaultValue, normalize]);
 
-    const handleSave = useCallback(() => {
-        if (isInitialized) {
-            const { id, ...dataToSave } = state;
-            updateDocument(collectionName, docId, dataToSave);
-        }
-    }, [state, collectionName, docId, isInitialized]);
+    const handleSave = useCallback(async () => {
+        const { id: _id, ...dataToSave } = state;
+        await setDocument(collectionName, docId, dataToSave);
+    }, [state, collectionName, docId]);
 
     return [state, setState, handleSave] as const;
 };
@@ -265,13 +235,31 @@ export default function HrmSettingsPage() {
     const [deductionFormMode, setDeductionFormMode] = useState<'add' | 'edit'>('add');
     const [deductionFormData, setDeductionFormData] = useState<Partial<Deduction>>({});
 
-    const [salaryConfig, setSalaryConfig, saveSalaryConfig] = usePersistentSingleDocState<SalaryConfig>('salaryConfig', 'main', initialSalaryConfig);
+    const [salaryConfig, setSalaryConfig, saveSalaryConfig] = usePersistentSingleDocState<SalaryConfig>(
+        'salaryConfig',
+        'main',
+        DEFAULT_SALARY_CONFIG,
+        resolveSalaryConfig
+    );
 
     const [newBreakName, setNewBreakName] = useState('');
     const [newBreakStartTime, setNewBreakStartTime] = useState('');
     const [newBreakEndTime, setNewBreakEndTime] = useState('');
 
-    const [payslipSettings, setPayslipSettings, savePayslipSettings] = usePersistentSingleDocState<PayslipSettings & { id: string }>('payslipSettings', 'main', initialPayslipSettings);
+    const [payslipSettings, setPayslipSettings, savePayslipSettings] = usePersistentSingleDocState<PayslipSettings>(
+        'payslipSettings',
+        'main',
+        DEFAULT_PAYSLIP_SETTINGS,
+        resolvePayslipSettings
+    );
+
+    const [previewSalaryType, setPreviewSalaryType] = useState<'Monthly' | 'Semi-Monthly' | 'Weekly' | 'Daily'>('Monthly');
+    const [previewSalaryAmount, setPreviewSalaryAmount] = useState<string>('15000');
+
+    const previewRates = useMemo(
+        () => calculateSalaryRates(parseFloat(previewSalaryAmount) || 0, previewSalaryType, salaryConfig),
+        [previewSalaryAmount, previewSalaryType, salaryConfig]
+    );
 
     const { toast } = useToast();
 
@@ -506,19 +494,6 @@ export default function HrmSettingsPage() {
     }
     const handleDeleteDeduction = (id: string) => deleteDocument('deductions', id);
 
-    const handleSalaryConfigChange = (category: 'divisors' | 'premiums', key: string, value: string) => {
-        const numValue = Number(value);
-        if (!isNaN(numValue)) {
-            setSalaryConfig(prev => ({
-                ...prev,
-                [category]: {
-                    ...prev[category],
-                    [key]: numValue
-                }
-            }));
-        }
-    };
-
     const handleWorkHoursChange = (value: string) => {
         const numValue = Number(value);
         if (!isNaN(numValue)) {
@@ -554,10 +529,52 @@ export default function HrmSettingsPage() {
         }
     };
 
-    const handleSaveAllSettings = (section: string) => {
-        if (['Salary', 'Payroll', 'Schedules'].includes(section)) saveSalaryConfig();
-        if (section === 'Payslip') savePayslipSettings();
+    const handleEarlyTimeInChange = (value: string) => {
+        const numValue = Number(value);
+        if (!isNaN(numValue)) {
+            setSalaryConfig(prev => ({
+                ...prev,
+                earlyTimeInMinutes: Math.min(MAX_EARLY_TIME_IN_MINUTES, Math.max(0, numValue)),
+            }));
+        }
+    };
 
+    const handleMonthlyDivisorChange = (value: string) => {
+        const numValue = Number(value);
+        if (!isNaN(numValue) && numValue > 0) {
+            setSalaryConfig(prev => ({
+                ...prev,
+                divisors: { ...prev.divisors, Monthly: numValue },
+                workDaysPerMonth: numValue,
+            }));
+        }
+    };
+
+    const handleWeeklyDivisorChange = (value: string) => {
+        const numValue = Number(value);
+        if (!isNaN(numValue) && numValue > 0 && numValue <= 7) {
+            setSalaryConfig(prev => ({
+                ...prev,
+                divisors: { ...prev.divisors, Weekly: numValue },
+                workDaysPerWeek: numValue,
+            }));
+        }
+    };
+
+    const handlePremiumChange = (key: keyof SalaryPremiumsConfig, value: string) => {
+        const numValue = Number(value);
+        if (!isNaN(numValue) && numValue >= 0) {
+            setSalaryConfig(prev => ({
+                ...prev,
+                premiums: {
+                    ...prev.premiums,
+                    [key]: numValue,
+                },
+            }));
+        }
+    };
+
+    const handleSaveAllSettings = async (section: string) => {
         const { id, update } = toast({
             title: (
                 <div className="flex items-center gap-2"><Loader2 className="h-5 w-5 animate-spin" /><span>Saving {section} Settings...</span></div>
@@ -565,14 +582,25 @@ export default function HrmSettingsPage() {
             description: "Your changes are being updated.",
         });
 
-        setTimeout(() => {
+        try {
+            if (['Salary', 'Payroll', 'Schedules'].includes(section)) await saveSalaryConfig();
+            if (section === 'Payslip') await savePayslipSettings();
+
             update({
                 id,
-                title: (<div className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-green-600" /><span>Settings Saved</span></div>
+                title: (
+                    <div className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-green-600" /><span>Settings Saved</span></div>
                 ),
-                description: `Your ${section.toLowerCase()} configurations have been successfully updated.`,
+                description: `Your ${section.toLowerCase()} configurations have been saved and synced live across employees, payroll, and payslips.`,
             });
-        }, 1500);
+        } catch (error: any) {
+            update({
+                id,
+                variant: 'destructive',
+                title: 'Save Failed',
+                description: error?.message || `Could not save ${section.toLowerCase()} settings.`,
+            });
+        }
     };
 
     const handleScheduleChange = (type: 'day' | 'night', field: 'startTime' | 'endTime', value: string) => {
@@ -632,6 +660,7 @@ export default function HrmSettingsPage() {
                     <TabsTrigger value="loan">Loan</TabsTrigger>
                     <TabsTrigger value="deduction">Deduction</TabsTrigger>
                     <TabsTrigger value="statutory">Statutory</TabsTrigger>
+                    <TabsTrigger value="salary-computation">Salary &amp; Computation</TabsTrigger>
                     <TabsTrigger value="payroll">Payroll</TabsTrigger>
                     <TabsTrigger value="payslip">Payslip</TabsTrigger>
                 </TabsList>
@@ -687,6 +716,24 @@ export default function HrmSettingsPage() {
                                             />
                                         </div>
                                     </div>
+                                </div>
+                                <div className="space-y-2 border-t pt-4">
+                                    <Label htmlFor="early-time-in-allowance">Early Time-In Allowance (minutes)</Label>
+                                    <Input
+                                        id="early-time-in-allowance"
+                                        type="number"
+                                        min={0}
+                                        max={MAX_EARLY_TIME_IN_MINUTES}
+                                        step={15}
+                                        value={salaryConfig.earlyTimeInMinutes}
+                                        onChange={(e) => handleEarlyTimeInChange(e.target.value)}
+                                        className="max-w-[160px]"
+                                    />
+                                    <p className="text-xs text-muted-foreground">
+                                        How early before the shift start a QR clock-in is accepted and counted (default 180 minutes).
+                                        This covers night-shift staff who time in at 17:00 or 18:00 for a 20:00–05:00 shift: the punch stays
+                                        on that shift day, the early hours count toward the day, and everything past the required hours is overtime.
+                                    </p>
                                 </div>
                                 <div className="space-y-2 border-t pt-4">
                                     <Label htmlFor="required-daily-hours">Required Daily Hours</Label>
@@ -1159,6 +1206,453 @@ export default function HrmSettingsPage() {
                 <TabsContent value="statutory">
                     <StatutorySettings />
                 </TabsContent>
+                <TabsContent value="salary-computation">
+                    <div className="grid gap-6 lg:grid-cols-12">
+                        <div className="space-y-6 lg:col-span-7">
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle className="flex items-center gap-2 text-base">
+                                        <Calculator className="h-4 w-4 text-primary" />
+                                        Salary Divisors &amp; Working Schedule
+                                    </CardTitle>
+                                    <CardDescription>
+                                        Controls how Monthly, Semi-Monthly, Weekly, and Daily salaries convert into Daily, Hourly, and Per-Minute rates across Employee Profiles, Payroll, and Payslips.
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent className="space-y-5">
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                                        <div className="space-y-2">
+                                            <Label htmlFor="monthly-divisor">Monthly Divisor (days)</Label>
+                                            <Input
+                                                id="monthly-divisor"
+                                                type="number"
+                                                min={1}
+                                                max={31}
+                                                step={0.01}
+                                                value={salaryConfig.divisors?.Monthly ?? 21.67}
+                                                onChange={(e) => handleMonthlyDivisorChange(e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Daily Rate = Monthly ÷ Divisor
+                                            </p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="weekly-divisor">Work Days / Week</Label>
+                                            <Select
+                                                value={String(salaryConfig.divisors?.Weekly ?? 5)}
+                                                onValueChange={handleWeeklyDivisorChange}
+                                            >
+                                                <SelectTrigger id="weekly-divisor">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="5">5 days (Mon–Fri)</SelectItem>
+                                                    <SelectItem value="6">6 days (Mon–Sat)</SelectItem>
+                                                    <SelectItem value="7">7 days (Mon–Sun)</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Sets scheduled workdays &amp; weekly divisor
+                                            </p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="salary-work-hours">Work Hours / Day</Label>
+                                            <Input
+                                                id="salary-work-hours"
+                                                type="number"
+                                                min={1}
+                                                max={24}
+                                                step={0.5}
+                                                value={salaryConfig.workHoursPerDay}
+                                                onChange={(e) => handleWorkHoursChange(e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Hourly Rate = Daily ÷ Hours
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+                                        <span className="text-xs font-medium text-muted-foreground">Quick Presets:</span>
+                                        {[
+                                            { label: '21.67d · 5-day wk', monthly: 21.67, weekly: 5 },
+                                            { label: '22d · 5-day wk', monthly: 22, weekly: 5 },
+                                            { label: '26d · 6-day wk', monthly: 26, weekly: 6 },
+                                        ].map((preset) => (
+                                            <Button
+                                                key={preset.label}
+                                                type="button"
+                                                variant="outline"
+                                                size="xs"
+                                                onClick={() =>
+                                                    setSalaryConfig((prev) => ({
+                                                        ...prev,
+                                                        divisors: { Monthly: preset.monthly, Weekly: preset.weekly },
+                                                        workDaysPerMonth: preset.monthly,
+                                                        workDaysPerWeek: preset.weekly,
+                                                    }))
+                                                }
+                                            >
+                                                {preset.label}
+                                            </Button>
+                                        ))}
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle className="flex items-center gap-2 text-base">
+                                        <Zap className="h-4 w-4 text-amber-500" />
+                                        Overtime, Night Differential &amp; Holiday Premiums
+                                    </CardTitle>
+                                    <CardDescription>
+                                        Configure premium percentages applied to hourly and daily rates in Payroll &amp; Payslip computations.
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent className="space-y-5">
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                        <div className="space-y-2">
+                                            <Label htmlFor="ot-premium">Overtime Premium (%)</Label>
+                                            <Input
+                                                id="ot-premium"
+                                                type="number"
+                                                min={0}
+                                                step={1}
+                                                value={salaryConfig.premiums?.overtime ?? 25}
+                                                onChange={(e) => handlePremiumChange('overtime', e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Added on top of hourly rate (25% = 1.25× hourly).
+                                            </p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="night-premium">Night Differential (%)</Label>
+                                            <Input
+                                                id="night-premium"
+                                                type="number"
+                                                min={0}
+                                                step={1}
+                                                value={salaryConfig.premiums?.nightShift ?? 10}
+                                                onChange={(e) => handlePremiumChange('nightShift', e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Applied to hours rendered between 22:00 and 06:00.
+                                            </p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="regular-holiday-premium">Regular Holiday Premium (%)</Label>
+                                            <Input
+                                                id="regular-holiday-premium"
+                                                type="number"
+                                                min={0}
+                                                step={5}
+                                                value={salaryConfig.premiums?.holiday ?? 100}
+                                                onChange={(e) => handlePremiumChange('holiday', e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Additional pay when working a Regular Holiday (100% = +100% daily).
+                                            </p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="special-holiday-premium">Special Non-Working Holiday (%)</Label>
+                                            <Input
+                                                id="special-holiday-premium"
+                                                type="number"
+                                                min={0}
+                                                step={5}
+                                                value={salaryConfig.premiums?.specialHoliday ?? 30}
+                                                onChange={(e) => handlePremiumChange('specialHoliday', e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Additional pay when working a Special Holiday (default 30%).
+                                            </p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="company-holiday-premium">Company Holiday (%)</Label>
+                                            <Input
+                                                id="company-holiday-premium"
+                                                type="number"
+                                                min={0}
+                                                step={5}
+                                                value={salaryConfig.premiums?.companyHoliday ?? 30}
+                                                onChange={(e) => handlePremiumChange('companyHoliday', e.target.value)}
+                                                className="font-mono tabular-nums"
+                                            />
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Premium when working a Company Holiday. Keep 30% to match a special
+                                                non-working day, or set 0 so it is only a paid day off.
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-3 border-t pt-4">
+                                        <div>
+                                            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                                                Manual OT Adjustment Multipliers (% of Hourly Rate)
+                                            </p>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="rgot-rate" className="text-xs">RGOT (%)</Label>
+                                                <Input
+                                                    id="rgot-rate"
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    value={salaryConfig.premiums?.rgot ?? 125}
+                                                    onChange={(e) => handlePremiumChange('rgot', e.target.value)}
+                                                    className="font-mono text-xs tabular-nums"
+                                                />
+                                            </div>
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="rdot-rate" className="text-xs">RDOT (%)</Label>
+                                                <Input
+                                                    id="rdot-rate"
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    value={salaryConfig.premiums?.rdot ?? 130}
+                                                    onChange={(e) => handlePremiumChange('rdot', e.target.value)}
+                                                    className="font-mono text-xs tabular-nums"
+                                                />
+                                            </div>
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="rdnot-rate" className="text-xs">RDNOT (%)</Label>
+                                                <Input
+                                                    id="rdnot-rate"
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    value={salaryConfig.premiums?.rdnot ?? 143}
+                                                    onChange={(e) => handlePremiumChange('rdnot', e.target.value)}
+                                                    className="font-mono text-xs tabular-nums"
+                                                />
+                                            </div>
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="hdot-rate" className="text-xs">HDOT (%)</Label>
+                                                <Input
+                                                    id="hdot-rate"
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    value={salaryConfig.premiums?.hdot ?? 200}
+                                                    onChange={(e) => handlePremiumChange('hdot', e.target.value)}
+                                                    className="font-mono text-xs tabular-nums"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle className="flex items-center gap-2 text-base">
+                                        <Clock className="h-4 w-4 text-rose-500" />
+                                        Tardiness, Undertime &amp; Grace Period
+                                    </CardTitle>
+                                    <CardDescription>
+                                        Leave per-minute deduction rates at 0 to automatically calculate from each employee&apos;s Hourly Rate ÷ 60.
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                                    <div className="space-y-2">
+                                        <Label htmlFor="grace-period">Late Grace Period (min)</Label>
+                                        <Input
+                                            id="grace-period"
+                                            type="number"
+                                            min={0}
+                                            max={120}
+                                            value={salaryConfig.gracePeriodInMinutes ?? 15}
+                                            onChange={(e) => handleGracePeriodChange(e.target.value)}
+                                            className="font-mono tabular-nums"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor="late-deduction-rate">Late Rate (₱ / min)</Label>
+                                        <Input
+                                            id="late-deduction-rate"
+                                            type="number"
+                                            min={0}
+                                            step={0.01}
+                                            value={salaryConfig.lateDeductionPerMinute ?? 0}
+                                            onChange={(e) => handleLateDeductionChange(e.target.value)}
+                                            className="font-mono tabular-nums"
+                                        />
+                                        <p className="text-[11px] text-muted-foreground">0 = Auto (Hourly ÷ 60)</p>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor="early-deduction-rate">Early Leaving (₱ / min)</Label>
+                                        <Input
+                                            id="early-deduction-rate"
+                                            type="number"
+                                            min={0}
+                                            step={0.01}
+                                            value={salaryConfig.earlyLeavingDeductionPerMinute ?? 0}
+                                            onChange={(e) => handleEarlyLeavingDeductionChange(e.target.value)}
+                                            className="font-mono tabular-nums"
+                                        />
+                                        <p className="text-[11px] text-muted-foreground">0 = Auto (Hourly ÷ 60)</p>
+                                    </div>
+                                </CardContent>
+                                <CardFooter className="flex flex-wrap items-center justify-between gap-2">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() =>
+                                            setSalaryConfig((prev) => ({
+                                                ...prev,
+                                                divisors: { ...DEFAULT_SALARY_CONFIG.divisors },
+                                                workDaysPerMonth: DEFAULT_SALARY_CONFIG.workDaysPerMonth,
+                                                workDaysPerWeek: DEFAULT_SALARY_CONFIG.workDaysPerWeek,
+                                                workHoursPerDay: DEFAULT_SALARY_CONFIG.workHoursPerDay,
+                                                premiums: { ...DEFAULT_SALARY_CONFIG.premiums },
+                                                gracePeriodInMinutes: DEFAULT_SALARY_CONFIG.gracePeriodInMinutes,
+                                                lateDeductionPerMinute: DEFAULT_SALARY_CONFIG.lateDeductionPerMinute,
+                                                earlyLeavingDeductionPerMinute:
+                                                    DEFAULT_SALARY_CONFIG.earlyLeavingDeductionPerMinute,
+                                            }))
+                                        }
+                                    >
+                                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                                        Reset Defaults
+                                    </Button>
+                                    <Button type="button" onClick={() => handleSaveAllSettings('Salary')}>
+                                        Save Salary &amp; Computation Settings
+                                    </Button>
+                                </CardFooter>
+                            </Card>
+                        </div>
+
+                        <div className="lg:col-span-5">
+                            <Card className="lg:sticky lg:top-6">
+                                <CardHeader>
+                                    <CardTitle className="flex items-center gap-2 text-base">
+                                        <Coins className="h-4 w-4 text-emerald-600" />
+                                        Live Salary &amp; Payslip Rate Preview
+                                    </CardTitle>
+                                    <CardDescription>
+                                        Test any sample salary to verify exact rates before saving. All employee forms and live payslips use these formulas.
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent className="space-y-4">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="sim-salary-type" className="text-xs">Sample Salary Type</Label>
+                                            <Select
+                                                value={previewSalaryType}
+                                                onValueChange={(v) => setPreviewSalaryType(v as any)}
+                                            >
+                                                <SelectTrigger id="sim-salary-type">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="Monthly">Monthly</SelectItem>
+                                                    <SelectItem value="Semi-Monthly">Semi-Monthly</SelectItem>
+                                                    <SelectItem value="Weekly">Weekly</SelectItem>
+                                                    <SelectItem value="Daily">Daily</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="sim-salary-amount" className="text-xs">Sample Amount (₱)</Label>
+                                            <CurrencyInput
+                                                id="sim-salary-amount"
+                                                value={previewSalaryAmount}
+                                                onValueChange={(_, clean) => setPreviewSalaryAmount(clean || '0')}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="divide-y divide-border/60 rounded-xl border border-border/70 bg-muted/25 px-4 text-sm">
+                                        <div className="flex items-center justify-between py-2.5 font-semibold">
+                                            <span>Monthly Basic Salary</span>
+                                            <span className="font-mono tabular-nums">
+                                                ₱{previewRates.monthlyBasicSalary.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Semi-Monthly Cutoff Pay</span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.semiMonthlyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Daily Rate (÷ {previewRates.monthlyDivisor}d)</span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.dailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Hourly Rate (÷ {previewRates.workHoursPerDay}h)</span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.hourlyRate.toFixed(3)}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Overtime Rate (+{previewRates.overtimePercent}%)</span>
+                                            <span className="font-mono font-medium tabular-nums text-amber-700 dark:text-amber-400">
+                                                ₱{previewRates.overtimePay.toFixed(3)} / hr
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Night Differential (+{previewRates.nightShiftPercent}%)</span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.nightDifferentialRate.toFixed(3)} / hr
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Regular Holiday (+{previewRates.holidayPercent}%)</span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.regularHolidayDailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / day
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>Special Holiday (+{previewRates.specialHolidayPercent}%)</span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.specialHolidayDailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / day
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>
+                                                Company Holiday{' '}
+                                                {previewRates.companyHolidayPercent > 0
+                                                    ? `(+${previewRates.companyHolidayPercent}%)`
+                                                    : '(paid day off)'}
+                                            </span>
+                                            <span className="font-mono tabular-nums text-foreground">
+                                                ₱{previewRates.companyHolidayDailyRate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / day
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>
+                                                Late Deduction ({salaryConfig.lateDeductionPerMinute > 0 ? 'Custom' : 'Auto'})
+                                            </span>
+                                            <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                                                ₱{previewRates.latePerMinuteRate.toFixed(3)} / min
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between py-2 text-muted-foreground">
+                                            <span>
+                                                Early Leaving ({salaryConfig.earlyLeavingDeductionPerMinute > 0 ? 'Custom' : 'Auto'})
+                                            </span>
+                                            <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                                                ₱{previewRates.earlyLeavingPerMinuteRate.toFixed(3)} / min
+                                            </span>
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
+                        </div>
+                    </div>
+                </TabsContent>
                 <TabsContent value="payroll">
                     <Card>
                         <CardHeader>
@@ -1200,42 +1694,214 @@ export default function HrmSettingsPage() {
                     </Card>
                 </TabsContent>
                 <TabsContent value="payslip">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Payslip Configuration</CardTitle>
-                            <CardDescription>Customize the appearance and content of employee payslips.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-6">
-                            <div className="flex items-center space-x-4 rounded-md border p-4">
-                                <div className="flex-1 space-y-1">
-                                    <p className="text-sm font-medium leading-none">Company Logo</p>
-                                    <p className="text-sm text-muted-foreground">Display the company logo at the top of the payslip.</p>
+                    <div className="grid gap-6 lg:grid-cols-2">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="flex items-center gap-2 text-base">
+                                    <Receipt className="h-4 w-4 text-primary" />
+                                    Payslip Layout &amp; Sections
+                                </CardTitle>
+                                <CardDescription>
+                                    Customize colors and choose exactly which data sections appear on employee payslips, previews, and exports.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-4">
+                                <div className="space-y-2.5 rounded-lg border p-4">
+                                    <div className="flex items-center gap-2">
+                                        <Palette className="h-4 w-4 text-primary" />
+                                        <Label htmlFor="payslip-accent-color" className="text-sm font-medium">
+                                            Accent Color
+                                        </Label>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2.5">
+                                        <input
+                                            id="payslip-accent-color"
+                                            type="color"
+                                            value={payslipSettings.accentColor || '#0b44a8'}
+                                            onChange={(e) => handlePayslipSettingChange('accentColor', e.target.value)}
+                                            className="h-9 w-12 cursor-pointer rounded-md border border-input bg-background p-1"
+                                        />
+                                        <Input
+                                            value={payslipSettings.accentColor || '#0b44a8'}
+                                            onChange={(e) => handlePayslipSettingChange('accentColor', e.target.value)}
+                                            className="w-32 font-mono text-xs"
+                                            aria-label="Payslip accent color hex"
+                                        />
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {PAYSLIP_ACCENT_PRESETS.map((swatch) => (
+                                                <button
+                                                    key={swatch.value}
+                                                    type="button"
+                                                    title={swatch.label}
+                                                    aria-label={`Use ${swatch.label}`}
+                                                    onClick={() => handlePayslipSettingChange('accentColor', swatch.value)}
+                                                    className="h-6 w-6 rounded-full border-2 border-background ring-1 ring-border transition-transform hover:scale-110"
+                                                    style={{ backgroundColor: swatch.value }}
+                                                />
+                                            ))}
+                                        </div>
+                                    </div>
                                 </div>
-                                <Switch checked={payslipSettings.showCompanyLogo} onCheckedChange={(checked) => handlePayslipSettingChange('showCompanyLogo', checked)} />
-                            </div>
-                            <div className="flex items-center space-x-4 rounded-md border p-4">
-                                <div className="flex-1 space-y-1">
-                                    <p className="text-sm font-medium leading-none">YTD Totals</p>
-                                    <p className="text-sm text-muted-foreground">Include Year-to-Date earnings and deductions.</p>
+
+                                {([
+                                    {
+                                        key: 'showCompanyLogo',
+                                        title: 'Company Logo',
+                                        desc: 'Display the company logo in the payslip header.',
+                                    },
+                                    {
+                                        key: 'showPayRates',
+                                        title: 'Pay Rate Reference Strip',
+                                        desc: 'Show Monthly Basic, Daily, Hourly, and Overtime rates on the payslip.',
+                                    },
+                                    {
+                                        key: 'showAttendanceSummary',
+                                        title: 'Attendance & Timekeeping Summary',
+                                        desc: 'Show Days Present, Hours Rendered, Absences, Overtime, Late/Early, and Leaves/Holidays.',
+                                    },
+                                    {
+                                        key: 'showGovIds',
+                                        title: 'Government IDs',
+                                        desc: 'Display employee TIN, SSS, PhilHealth, and Pag-IBIG numbers.',
+                                    },
+                                    {
+                                        key: 'showBankDetails',
+                                        title: 'Disbursement & Masked Bank Info',
+                                        desc: 'Display bank name, account type, and masked account number.',
+                                    },
+                                    {
+                                        key: 'showLeaveBalances',
+                                        title: 'Available Leave Credits',
+                                        desc: 'Show remaining leave credits snapshot at the bottom of the payslip.',
+                                    },
+                                    {
+                                        key: 'showSignatories',
+                                        title: 'Signatories Block',
+                                        desc: 'Include Prepared By, Received By, and Verified By signature lines.',
+                                    },
+                                    {
+                                        key: 'showNotes',
+                                        title: 'Footer Message / Notes',
+                                        desc: 'Display the custom compliance/thank-you message at the bottom.',
+                                    },
+                                ] as const).map((item) => (
+                                    <div key={item.key} className="flex items-center space-x-4 rounded-lg border p-3.5">
+                                        <div className="flex-1 space-y-0.5">
+                                            <p className="text-sm font-medium leading-none">{item.title}</p>
+                                            <p className="text-xs text-muted-foreground">{item.desc}</p>
+                                        </div>
+                                        <Switch
+                                            checked={Boolean(payslipSettings[item.key])}
+                                            onCheckedChange={(checked) => handlePayslipSettingChange(item.key, checked)}
+                                        />
+                                    </div>
+                                ))}
+                            </CardContent>
+                        </Card>
+
+                        <Card className="flex flex-col">
+                            <CardHeader>
+                                <CardTitle className="flex items-center gap-2 text-base">
+                                    <FileSignature className="h-4 w-4 text-primary" />
+                                    Signatories &amp; Footer Message
+                                </CardTitle>
+                                <CardDescription>
+                                    Customize signatory labels, default names, and the footer note printed on all payslips.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="flex-1 space-y-5">
+                                <div className="space-y-4 rounded-lg border p-4">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="prepared-label" className="text-xs">Prepared By Label</Label>
+                                            <Input
+                                                id="prepared-label"
+                                                value={payslipSettings.preparedByLabel || ''}
+                                                onChange={(e) => handlePayslipSettingChange('preparedByLabel', e.target.value)}
+                                                placeholder="Prepared By"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="prepared-name" className="text-xs">Prepared By Name</Label>
+                                            <Input
+                                                id="prepared-name"
+                                                value={payslipSettings.preparedByName || ''}
+                                                onChange={(e) => handlePayslipSettingChange('preparedByName', e.target.value)}
+                                                placeholder="e.g., HR / Payroll Officer"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="received-label" className="text-xs">Received By Label</Label>
+                                            <Input
+                                                id="received-label"
+                                                value={payslipSettings.receivedByLabel || ''}
+                                                onChange={(e) => handlePayslipSettingChange('receivedByLabel', e.target.value)}
+                                                placeholder="Received By"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="received-name" className="text-xs">Received By Name</Label>
+                                            <Input
+                                                id="received-name"
+                                                value={payslipSettings.receivedByName || ''}
+                                                onChange={(e) => handlePayslipSettingChange('receivedByName', e.target.value)}
+                                                placeholder="Leave blank for employee signature"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="verified-label" className="text-xs">Verified By Label</Label>
+                                            <Input
+                                                id="verified-label"
+                                                value={payslipSettings.verifiedByLabel || ''}
+                                                onChange={(e) => handlePayslipSettingChange('verifiedByLabel', e.target.value)}
+                                                placeholder="Verified By"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="verified-name" className="text-xs">Verified By Name</Label>
+                                            <Input
+                                                id="verified-name"
+                                                value={payslipSettings.verifiedByName || ''}
+                                                onChange={(e) => handlePayslipSettingChange('verifiedByName', e.target.value)}
+                                                placeholder="e.g., Finance Manager"
+                                            />
+                                        </div>
+                                    </div>
                                 </div>
-                                <Switch checked={payslipSettings.showYtdTotals} onCheckedChange={(checked) => handlePayslipSettingChange('showYtdTotals', checked)} />
-                            </div>
-                            <div className="flex items-center space-x-4 rounded-md border p-4">
-                                <div className="flex-1 space-y-1">
-                                    <p className="text-sm font-medium leading-none">Leave Balances</p>
-                                    <p className="text-sm text-muted-foreground">Show remaining leave balances on the payslip.</p>
+
+                                <div className="space-y-2">
+                                    <Label htmlFor="payslip-footer">Payslip Footer Message</Label>
+                                    <Textarea
+                                        id="payslip-footer"
+                                        rows={4}
+                                        value={payslipSettings.footerMessage || ''}
+                                        onChange={(e) => handlePayslipSettingChange('footerMessage', e.target.value)}
+                                        placeholder="e.g., Thank you for your hard work! Please report discrepancies within 5 working days."
+                                    />
                                 </div>
-                                <Switch checked={payslipSettings.showLeaveBalances} onCheckedChange={(checked) => handlePayslipSettingChange('showLeaveBalances', checked)} />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="payslip-footer">Payslip Footer Message</Label>
-                                <Textarea id="payslip-footer" value={payslipSettings.footerMessage || ''} onChange={(e) => handlePayslipSettingChange('footerMessage', e.target.value)} placeholder="e.g., Thank you for your hard work!" />
-                            </div>
-                        </CardContent>
-                        <CardFooter>
-                            <Button onClick={() => handleSaveAllSettings('Payslip')}>Save Payslip Settings</Button>
-                        </CardFooter>
-                    </Card>
+                            </CardContent>
+                            <CardFooter className="mt-auto flex flex-wrap items-center justify-between gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setPayslipSettings({ ...DEFAULT_PAYSLIP_SETTINGS })}
+                                >
+                                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                                    Reset Defaults
+                                </Button>
+                                <Button type="button" onClick={() => handleSaveAllSettings('Payslip')}>
+                                    Save Payslip Settings
+                                </Button>
+                            </CardFooter>
+                        </Card>
+                    </div>
                 </TabsContent>
             </Tabs>
 

@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import { CurrencyInput } from '@/components/ui/currency-input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
@@ -268,7 +269,13 @@ export default function OfficialReceiptPage() {
             <Card className="no-print">
                 <CardHeader className="flex flex-row items-center justify-between">
                     <div>
-                        <CardTitle>Official Receipts</CardTitle>
+                        <div className="flex items-center gap-2">
+                            <CardTitle>Official Receipts</CardTitle>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                Live
+                            </span>
+                        </div>
                         <CardDescription>Issue and track collection receipts linked to your general ledger.</CardDescription>
                     </div>
                     <Button onClick={() => handleOpenForm('add')}>
@@ -276,38 +283,57 @@ export default function OfficialReceiptPage() {
                     </Button>
                 </CardHeader>
                 <CardContent>
-                    <div className="border rounded-lg">
+                    <div className="overflow-hidden rounded-lg border border-border/70">
                         <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>Receipt No.</TableHead>
-                                    <TableHead>Date</TableHead>
-                                    <TableHead>Received From</TableHead>
-                                    <TableHead>Payment Method</TableHead>
-                                    <TableHead className="text-right">Total Amount</TableHead>
-                                    <TableHead className="text-right">Actions</TableHead>
+                            <TableHeader className="bg-muted/50">
+                                <TableRow className="hover:bg-transparent">
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Receipt No.</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Date</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Received From</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Payment Method</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Total Amount</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {loadingReceipts ? (
                                     <TableRow>
-                                        <TableCell colSpan={6} className="text-center py-8">
-                                            <Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" />
+                                        <TableCell colSpan={6} className="py-8 text-center">
+                                            <Loader2 className="mx-auto h-6 w-6 animate-spin text-muted-foreground" />
                                         </TableCell>
                                     </TableRow>
                                 ) : paginatedReceipts.map(receipt => (
-                                    <TableRow key={receipt.id}>
-                                        <TableCell className="font-semibold">{receipt.receiptNumber}</TableCell>
-                                        <TableCell>{format(parseISO(receipt.date), 'MMM dd, yyyy')}</TableCell>
-                                        <TableCell>{receipt.receivedFrom}</TableCell>
-                                        <TableCell>{receipt.paymentMethod} {receipt.referenceNumber ? `(#${receipt.referenceNumber})` : ''}</TableCell>
-                                        <TableCell className="text-right font-mono">
+                                    <TableRow key={receipt.id} className="transition-colors hover:bg-muted/35">
+                                        <TableCell className="py-2.5 font-mono text-[12px] font-semibold text-foreground">
+                                            {receipt.receiptNumber}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 font-mono text-[12px] tabular-nums text-muted-foreground">
+                                            {format(parseISO(receipt.date), 'MMM dd, yyyy')}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-[12px] font-medium text-foreground">
+                                            {receipt.receivedFrom}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-[12px]">
+                                            <div className="inline-flex items-center gap-1.5">
+                                                <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                                                    {receipt.paymentMethod}
+                                                </span>
+                                                {receipt.referenceNumber && (
+                                                    <span className="font-mono text-[11px] text-muted-foreground">
+                                                        #{receipt.referenceNumber}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-foreground">
                                             ₱{receipt.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                                         </TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="py-2.5 text-right">
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
-                                                    <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
+                                                    <Button variant="default" size="icon" className="h-8 w-8 bg-primary text-primary-foreground shadow-sm hover:bg-primary/90">
+                                                        <MoreHorizontal className="h-4 w-4" />
+                                                    </Button>
                                                 </DropdownMenuTrigger>
                                                 <DropdownMenuContent align="end">
                                                     <DropdownMenuItem onClick={() => handleOpenForm('view', receipt)}>
@@ -328,14 +354,18 @@ export default function OfficialReceiptPage() {
                                     </TableRow>
                                 ))}
                                 {paginatedReceipts.length === 0 && !loadingReceipts && (
-                                    <TableRow><TableCell colSpan={6} className="text-center h-24">No official receipts found.</TableCell></TableRow>
+                                    <TableRow>
+                                        <TableCell colSpan={6} className="h-24 text-center text-[12px] text-muted-foreground">
+                                            No official receipts found.
+                                        </TableCell>
+                                    </TableRow>
                                 )}
                             </TableBody>
                         </Table>
                     </div>
                 </CardContent>
-                <CardFooter className="flex justify-end items-center gap-4">
-                    <span className="text-sm text-muted-foreground">
+                <CardFooter className="flex items-center justify-end gap-4">
+                    <span className="text-[12px] text-muted-foreground">
                         Page {currentPage} of {totalPages}
                     </span>
                     <div className="flex items-center gap-2">
@@ -442,10 +472,10 @@ export default function OfficialReceiptPage() {
                                                     />
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Input type="number" placeholder="0.00" value={split.debit || ''} onChange={e => handleSplitChange(split.id, 'debit', parseFloat(e.target.value))} disabled={formMode === 'view' || (split.credit || 0) > 0} />
+                                                    <CurrencyInput value={split.debit} onValueChange={num => handleSplitChange(split.id, 'debit', num)} disabled={formMode === 'view' || (split.credit || 0) > 0} />
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Input type="number" placeholder="0.00" value={split.credit || ''} onChange={e => handleSplitChange(split.id, 'credit', parseFloat(e.target.value))} disabled={formMode === 'view' || (split.debit || 0) > 0} />
+                                                    <CurrencyInput value={split.credit} onValueChange={num => handleSplitChange(split.id, 'credit', num)} disabled={formMode === 'view' || (split.debit || 0) > 0} />
                                                 </TableCell>
                                                 <TableCell>
                                                     <Input placeholder="Distribution detail" value={split.description} onChange={e => handleSplitChange(split.id, 'description', e.target.value)} readOnly={formMode === 'view'} />

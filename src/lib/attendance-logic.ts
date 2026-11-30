@@ -1,4 +1,5 @@
-import { differenceInMinutes, parse, isValid, getHours, isAfter } from "date-fns";
+import { parse, isValid, getHours, isAfter } from "date-fns";
+import { SHIFT_DAY_CUTOVER_MINUTES } from './time-utils';
 
 export const formatMinutes = (minutes: number): string => {
     if (minutes <= 0) return '—';
@@ -39,9 +40,46 @@ export const DEFAULT_SHIFT_TIMES = {
 } as const;
 
 export const DEFAULT_WORK_HOURS_PER_DAY = 8;
-/** A session of at least 8h30m carries a one-hour unpaid break. */
-export const BREAK_THRESHOLD_MINUTES = 8 * 60 + 30;
+
+/**
+ * How early before a shift starts a clock-in still belongs to that shift.
+ *
+ * Night-shift staff often arrive hours before 20:00 (17:00–19:00). Without an
+ * allowance the terminal reads that as an off-shift scan and refuses it, even
+ * though the hours are real work. The default covers a 17:00 arrival for a
+ * 20:00 shift; HR can change it in HRM Setup → Company Schedule.
+ *
+ * The cap is a bound on the setting itself. Keeping the accepted arrival inside
+ * the 14:00 shift-day cutover is the job of validateShiftTime(), which pulls the
+ * allowance back for any window that starts before 18:00.
+ */
+export const DEFAULT_EARLY_TIME_IN_MINUTES = 180;
+export const MAX_EARLY_TIME_IN_MINUTES = 4 * 60;
+
+/** Reads the company early time-in allowance, capped and never negative. */
+export const resolveEarlyTimeInMinutes = (salaryConfig?: any): number => {
+    const raw = Number(salaryConfig?.earlyTimeInMinutes);
+    if (!Number.isFinite(raw)) return DEFAULT_EARLY_TIME_IN_MINUTES;
+    return Math.min(MAX_EARLY_TIME_IN_MINUTES, Math.max(0, raw));
+};
+
+/**
+ * A session of at least 5 hours carries a one-hour unpaid break.
+ *
+ * This is the rule the Attendance daily record shows, so payroll charges the
+ * same break for the same punch instead of letting a 5–8½ hour shift pay one
+ * hour more than the Attendance table reports.
+ */
+export const BREAK_THRESHOLD_MINUTES = 5 * 60;
 export const BREAK_MINUTES = 60;
+
+/**
+ * Unpaid break owed for `grossMinutes` of presence. The single place the break
+ * policy lives: the Attendance table and the payroll engine both call it, so
+ * the two screens cannot drift apart again.
+ */
+export const unpaidBreakMinutes = (grossMinutes: number): number =>
+    grossMinutes >= BREAK_THRESHOLD_MINUTES ? BREAK_MINUTES : 0;
 
 export interface AttendanceSession {
     clockIn: string;
@@ -158,34 +196,54 @@ export const isWithinShiftWindow = (time: string, window: ShiftWindow): boolean 
  * The shift-window policy applied when the terminal has `restrictTime` on.
  *
  * A clock-in is accepted from the window's start to its end, widened on both
- * sides by the configured grace period (`salaryConfig.gracePeriodInMinutes`).
+ * sides by the configured grace period (`salaryConfig.gracePeriodInMinutes`)
+ * and widened further on the early side by the early time-in allowance
+ * (`salaryConfig.earlyTimeInMinutes`, or the grace when that is smaller), which
+ * is what keeps a 17:00 arrival for a 20:00 night shift inside its own shift.
  * A scan that closes an open session is a clock-out and is always accepted, so
  * strict hours can never strand somebody inside a shift they already started.
  *
  * Windows that cross midnight are handled by measuring from the start, which is
  * what makes 23:00 valid and 12:00 invalid for a 20:00–05:00 night shift.
+ *
+ * One window supplies both the hours and the shift day, so the early allowance
+ * is cut back to the shift-day cutover: a 240-minute allowance on a 17:00 shift
+ * would otherwise accept 13:00, which resolveShiftDay() files under yesterday.
  */
 export const validateShiftTime = (
     employeeShift: string,
     currentTime: Date,
     hasClockIn: boolean = false,
-    shiftTemplate?: any,
-    salaryConfig?: any
+    salaryConfig?: any,
+    shiftWindow?: ShiftWindow
 ): { isValid: boolean; message: string } => {
     if (hasClockIn) return { isValid: true, message: '' };
 
-    const window = resolveShiftWindow(employeeShift, shiftTemplate, salaryConfig);
+    // The terminal already resolved the employee's own window (custom start/end,
+    // then template, then company default); validate against that same window.
+    const window =
+        shiftWindow?.start && shiftWindow?.end
+            ? shiftWindow
+            : resolveShiftWindow(employeeShift, undefined, salaryConfig);
     const start = toMinutes(window.start);
     const end = toMinutes(window.end);
     if (start === null || end === null) return { isValid: true, message: '' };
 
     const value = currentTime.getHours() * 60 + currentTime.getMinutes();
     const grace = Math.max(0, Number(salaryConfig?.gracePeriodInMinutes) || 0);
+    const allowance = Math.max(grace, resolveEarlyTimeInMinutes(salaryConfig));
     const span = (end - start + 1440) % 1440;
     const sinceStart = (value - start + 1440) % 1440;
     const early = (start - value + 1440) % 1440;
 
-    if (span === 0 || sinceStart <= span + grace || early <= grace) {
+    // Only an overnight window can file a punch under the previous date, and it
+    // does so for anything before the cutover. Holding the allowance there keeps
+    // every accepted arrival on tonight's shift day.
+    const earlyBound = end < start
+        ? Math.min(allowance, Math.max(0, start - SHIFT_DAY_CUTOVER_MINUTES))
+        : allowance;
+
+    if (span === 0 || sinceStart <= span + grace || early <= earlyBound) {
         return { isValid: true, message: '' };
     }
 
@@ -232,7 +290,7 @@ export const sessionMinutes = (session: AttendanceSession | null | undefined): n
 export const sessionNetMinutes = (session: AttendanceSession | null | undefined): number => {
     const gross = sessionMinutes(session);
     if (gross <= 0) return 0;
-    return gross >= BREAK_THRESHOLD_MINUTES ? Math.max(0, gross - BREAK_MINUTES) : gross;
+    return Math.max(0, gross - unpaidBreakMinutes(gross));
 };
 
 export interface ShiftDayPortion {
@@ -273,7 +331,7 @@ export const splitSessionAcrossDates = (
     const outMinutes = toMinutes(session?.clockOut);
     const crossedMidnight =
         inMinutes !== null && outMinutes !== null && outMinutes <= inMinutes;
-    const breakMinutes = gross >= BREAK_THRESHOLD_MINUTES ? BREAK_MINUTES : 0;
+    const breakMinutes = unpaidBreakMinutes(gross);
 
     const raw = crossedMidnight
         ? (() => {
@@ -377,18 +435,31 @@ export const splitShiftDayAcrossDates = (
     });
 };
 
-/** Orders sessions along the logical day, starting at the employee's shift start. */
+/**
+ * Orders sessions along the logical day, starting at the employee's shift start.
+ *
+ * An allowed early arrival sorts *before* the shift start (17:00 on a
+ * 20:00–05:00 shift is −180), so it stays the day's first clock-in instead of
+ * being pushed to the end as if it happened after midnight.
+ */
 export const sortSessions = (
     sessions: AttendanceSession[],
     employeeShift?: string,
     salaryConfig?: any
 ): AttendanceSession[] => {
     const windowStart = toMinutes(resolveShiftWindow(employeeShift, undefined, salaryConfig).start) ?? 0;
-    return [...sessions].sort((a, b) => {
-        const aMin = toMinutes(a.clockIn) ?? 0;
-        const bMin = toMinutes(b.clockIn) ?? 0;
-        return ((aMin - windowStart) + 1440) % 1440 - (((bMin - windowStart) + 1440) % 1440);
-    });
+    const earlyAllowance = resolveEarlyTimeInMinutes(salaryConfig);
+    const shiftDayOrder = (value?: string | null): number => {
+        const minutes = toMinutes(value);
+        if (minutes === null) return 0;
+        const diff = minutes - windowStart;
+        if (diff >= 0) return diff;
+        // Anything earlier than the allowance has rolled past midnight (the
+        // shift's post-midnight overtime), so it belongs at the end of the day.
+        return diff >= -earlyAllowance ? diff : diff + 24 * 60;
+    };
+
+    return [...sessions].sort((a, b) => shiftDayOrder(a.clockIn) - shiftDayOrder(b.clockIn));
 };
 
 /**
@@ -623,26 +694,63 @@ function shiftRelativeOffset(clockMin: number, schedStartMin: number): number {
 }
 
 /**
+ * Signed minutes from the scheduled start to a clock-in, on the shift day.
+ *
+ * A punch before the start is early. Only a punch that landed after midnight but
+ * still inside the window (01:00 on a 20:00–05:00 shift) wraps forward and
+ * counts as late; an arrival at 17:00 is 180 minutes early, never 21 hours late.
+ */
+function clockInOffset(
+    clockMin: number,
+    schedStartMin: number,
+    schedEndMin: number | null,
+    earlyAllowance: number
+): number {
+    const diff = clockMin - schedStartMin;
+    if (diff >= 0) return diff;
+    if (-diff <= earlyAllowance) return diff;
+
+    if (schedEndMin !== null) {
+        const span = (schedEndMin - schedStartMin + 1440) % 1440;
+        const sinceStart = diff + 1440;
+        if (span > 0 && sinceStart < span) return sinceStart;
+    } else if (diff >= -4 * 60) {
+        return diff + 1440;
+    }
+
+    return diff;
+}
+
+/**
  * Shared late-arrival and early-departure calculation across Attendance,
- * Employee Profile, and Payroll. Once arrival exceeds `gracePeriodInMinutes`,
- * the full minutes past scheduled start count as late.
+ * Employee Profile, and Payroll.
+ *
+ * Arrival inside `gracePeriodInMinutes` is on time; after it, the full minutes
+ * past the scheduled start count as late. An allowed early arrival is never
+ * late, and the minutes it rendered before the shift start count against an
+ * early departure — so a 17:00 arrival that clocks out at 00:00 is two hours
+ * short of a 20:00–05:00 shift, not five.
  */
 export function computeLateAndEarlyMinutes(
     clockIn: string | null | undefined,
     clockOut: string | null | undefined,
     shiftWindow: { start: string; end: string; isNight?: boolean },
-    gracePeriodInMinutes = 0
+    gracePeriodInMinutes = 0,
+    earlyAllowanceMinutes = 0
 ): { lateMinutes: number; earlyLeavingMinutes: number } {
     const schedStartMin = toMinutes(shiftWindow.start);
     const schedEndMin = toMinutes(shiftWindow.end);
     const actualInMin = toMinutes(clockIn);
     const actualOutMin = toMinutes(clockOut);
     const grace = Number(gracePeriodInMinutes || 0);
+    const earlyAllowance = Math.max(0, Number(earlyAllowanceMinutes) || 0);
 
     let lateMinutes = 0;
+    let earlyArrivalMinutes = 0;
     if (schedStartMin !== null && actualInMin !== null) {
-        const inOffset = shiftRelativeOffset(actualInMin, schedStartMin);
+        const inOffset = clockInOffset(actualInMin, schedStartMin, schedEndMin, earlyAllowance);
         lateMinutes = inOffset > grace ? inOffset : 0;
+        if (inOffset < 0) earlyArrivalMinutes = Math.min(-inOffset, earlyAllowance);
     }
 
     let earlyLeavingMinutes = 0;
@@ -650,7 +758,10 @@ export function computeLateAndEarlyMinutes(
         let schedOutOffset = schedEndMin - schedStartMin;
         if (schedOutOffset <= 0) schedOutOffset += 24 * 60;
         const outOffset = shiftRelativeOffset(actualOutMin, schedStartMin);
-        earlyLeavingMinutes = Math.max(0, schedOutOffset - outOffset);
+        earlyLeavingMinutes = Math.max(
+            0,
+            Math.max(0, schedOutOffset - outOffset) - earlyArrivalMinutes
+        );
     }
 
     return { lateMinutes, earlyLeavingMinutes };

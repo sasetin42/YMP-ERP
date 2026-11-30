@@ -14,7 +14,7 @@ import {
   type QueryConstraint,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { setDocument, addDocument, updateDocument, deleteDocument, writeBatchOperation, deleteField } from './firestore-server';
+import { setDocument, addDocument, getDocument, updateDocument, deleteDocument, writeBatchOperation, deleteField } from './firestore-server';
 import { readDataSyncStamp, writeDataSyncStamp } from './offline/data-sync-stamp';
 
 
@@ -51,7 +51,12 @@ function getCollectionEntry(name: string): CollectionEntry {
 
 function publishCollection(entry: CollectionEntry) {
   entry.subscribers.forEach((subscriber) => {
-    subscriber({ data: entry.data, loading: entry.loading });
+    subscriber({
+      data: entry.data,
+      loading: entry.loading,
+      fromCache: entry.fromCache,
+      lastSyncedAt: entry.lastSyncedAt,
+    });
   });
 }
 
@@ -134,7 +139,12 @@ export function useCollection<T extends { id?: string }>(collectionName: string)
     entry.subscribers.add(subscriber);
     startCollection(collectionName);
     // Catch data that arrived between render and subscription.
-    subscriber({ data: entry.data, loading: entry.loading });
+    subscriber({
+      data: entry.data,
+      loading: entry.loading,
+      fromCache: entry.fromCache,
+      lastSyncedAt: entry.lastSyncedAt,
+    });
 
     return () => {
       entry.subscribers.delete(subscriber);
@@ -195,6 +205,34 @@ export function useCollectionsFreshness(collectionNames: string[]): CollectionFr
   return freshness;
 }
 
+/**
+ * True once every named collection holds a server-confirmed snapshot.
+ *
+ * A caller that persists a computed figure (payroll freezes a run at payment)
+ * must not act on a collection that is still loading or on the offline cache
+ * alone, because the next snapshot can change the number. Pass exactly the
+ * collections the computation reads, so every input is covered by one check.
+ */
+export function useCollectionsLoaded(collectionNames: string[]): boolean {
+  const namesKey = JSON.stringify(collectionNames);
+  const isLoaded = (entry: CollectionEntry) => !entry.loading && !entry.fromCache;
+  const [loaded, setLoaded] = useState(() => collectionNames.map(getCollectionEntry).every(isLoaded));
+
+  useEffect(() => {
+    const entries: CollectionEntry[] = JSON.parse(namesKey).map(getCollectionEntry);
+    const subscriber = () => setLoaded(entries.every(isLoaded));
+
+    entries.forEach((entry) => entry.subscribers.add(subscriber));
+    subscriber();
+
+    return () => {
+      entries.forEach((entry) => entry.subscribers.delete(subscriber));
+    };
+  }, [namesKey]);
+
+  return loaded;
+}
+
 // Reusable hook for fetching a collection with queries
 export function useQueryCollection<T extends { id?: string }>(
   collectionName: string,
@@ -246,4 +284,4 @@ export function useQueryCollection<T extends { id?: string }>(
 }
 
 // Re-export server functions for client-side use if needed, though direct server actions are often better.
-export { setDocument, addDocument, updateDocument, deleteDocument, writeBatchOperation, deleteField };
+export { setDocument, addDocument, getDocument, updateDocument, deleteDocument, writeBatchOperation, deleteField };

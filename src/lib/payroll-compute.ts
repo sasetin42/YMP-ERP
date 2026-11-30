@@ -2,10 +2,10 @@
  * Payroll computation for the YAMASHITA ERP.
  *
  * Every figure comes from the same attendance the Attendance screen shows:
- * `dailyAttendance/{yyyy-MM-dd}` is a map of employee id → that employee's
- * shift day (a 20:00–05:00 night shift stays on the date it started). Payroll
- * re-reads that collection on every render, so a punch recorded today changes
- * the pending payroll run immediately.
+ * `dailyAttendance/{yyyy-MM-dd}` is a map of employee document id → that
+ * employee's shift day (a 20:00–05:00 night shift stays on the date it
+ * started). Payroll re-reads that collection on every render, so a punch
+ * recorded today changes the pending payroll run immediately.
  *
  * Rules applied here:
  *   • Only scheduled work days (Mon–Fri, plus Saturday for a 6-day week) can
@@ -17,21 +17,53 @@
  *     06:00, not a flat per-shift amount.
  */
 
-import { eachDayOfInterval, format, getDay, isValid, parseISO } from 'date-fns';
+import { differenceInDays, eachDayOfInterval, format, isValid, parse, parseISO } from 'date-fns';
 
 import {
     calculateSessionsMetrics,
     computeLateAndEarlyMinutes,
     employeeShiftWindow,
+    resolveEarlyTimeInMinutes,
     sessionMinutes,
     sessionNetMinutes,
     sessionsFromRecord,
     toMinutes,
     type AttendanceSession,
 } from '@/lib/attendance-logic';
-import { approvedOvertimeMinutesByDate, creditedOvertimeMinutes, normalizeDateKey } from '@/lib/overtime-requests';
+import { approvedOvertimeMinutesByDate, normalizeDateKey } from '@/lib/overtime-requests';
 import { roundMoney } from '@/lib/payroll-accounting';
-import type { Holiday } from '@/lib/holidayData';
+import { calculateSalaryRates, isScheduledWorkday, resolveSalaryConfig } from '@/lib/salary-rates';
+import { resolveHolidayKind, type Holiday, type HolidayKind } from '@/lib/holidayData';
+import { getHolidayCalendar } from '@/lib/philippine-holidays';
+
+/**
+ * Premiums are stored as the percentage added on top of the base rate, which
+ * is also how HRM Setup and the employee form read them: overtime 25 → 1.25×,
+ * night differential 10 → 10% of the hourly rate.
+ */
+export const DEFAULT_OVERTIME_PREMIUM_PERCENT = 25;
+export const DEFAULT_NIGHT_PREMIUM_PERCENT = 10;
+export const DEFAULT_REGULAR_HOLIDAY_PREMIUM_PERCENT = 100;
+export const SPECIAL_HOLIDAY_PREMIUM_PERCENT = 30;
+/** HRM Setup default for a company holiday; 0 means a paid day off with no work premium. */
+export const DEFAULT_COMPANY_HOLIDAY_PREMIUM_PERCENT = 30;
+
+/** A stored percentage, or the default when the setting is missing/invalid. */
+const resolvePremiumPercent = (value: unknown, fallback: number): number => {
+    const percent = Number(value);
+    return Number.isFinite(percent) && percent >= 0 ? percent : fallback;
+};
+
+export interface PayslipHolidayRecord {
+    dateKey: string;
+    name: string;
+    type: Holiday['type'];
+    kind: HolidayKind;
+    /** True when the employee rendered work on the holiday. */
+    worked: boolean;
+    /** Extra holiday premium paid on top of the day's basic pay (0 for a paid day off). */
+    amount: number;
+}
 
 export interface ComputePayslipsParams {
     startDate: Date;
@@ -55,7 +87,6 @@ export type AttendanceDayStatus = 'Present' | 'Absent' | 'Paid Leave' | 'Holiday
 
 export interface PayslipDayRecord {
     dateKey: string;
-    dayName: string;
     status: AttendanceDayStatus;
     shiftWindow: string;
     holidayName?: string;
@@ -66,100 +97,66 @@ export interface PayslipDayRecord {
     lateMinutes: number;
     earlyLeavingMinutes: number;
     nightMinutes: number;
-    running?: boolean;
 }
 
-/** Keys that hold day-level metadata, never an employee record. */
-const RESERVED_DAY_KEYS = new Set([
-    'id',
-    'date',
-    'dateKey',
-    'records',
-    'lastPunch',
-    'createdAt',
-    'updatedAt',
-    'updatedBy',
-    'meta',
-    'summary',
-    'totalEmployees',
-]);
-
-/** Every id an attendance entry may be filed under for this employee. */
-export const employeeAttendanceKeys = (employee: any): string[] => {
+/** Ids a leave request may use to name this employee. */
+const employeeLeaveKeys = (employee: any): string[] => {
     const keys = [employee?.id, employee?.employeeId, employee?.empNo, employee?.employeeCode]
         .map((value) => (value === undefined || value === null ? '' : String(value).trim()))
         .filter(Boolean);
     return Array.from(new Set(keys));
 };
 
-const lowerKeys = (employee: any) => [{ keys: employeeAttendanceKeys(employee) }]
-    .map(({ keys }) => keys.map((key) => key.toLowerCase()));
-
 /**
  * Finds one employee's entry inside a `dailyAttendance/{date}` document.
- * Entries are keyed by the employee's document id, but older imports filed them
- * under the employee number, inside a `records` map/array, or with the id on
- * the record itself — payroll accepts all of them so a shift is never lost.
+ *
+ * Every writer files the entry under the employee's document id (see
+ * `buildAttendanceDayWrite`), so this is a single key read.
  */
 export const resolveEmployeeDayRecord = (dayDoc: any, employee: any): any | null => {
     if (!dayDoc || typeof dayDoc !== 'object') return null;
-    const keys = employeeAttendanceKeys(employee);
-    if (!keys.length) return null;
-    const lower = new Set(lowerKeys(employee)[0]);
+    const key = employee?.id === undefined || employee?.id === null ? '' : String(employee.id);
+    if (!key) return null;
 
-    const matchesRecord = (value: any): boolean => {
-        const candidates = [value?.employeeId, value?.empNo, value?.employeeCode, value?.id]
-            .map((entry) => (entry === undefined || entry === null ? '' : String(entry).trim().toLowerCase()))
-            .filter(Boolean);
-        return candidates.some((candidate) => lower.has(candidate));
-    };
-
-    const readContainer = (container: any): any | null => {
-        if (!container || typeof container !== 'object') return null;
-        for (const key of keys) {
-            const candidate = container[key];
-            if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) return candidate;
-        }
-        for (const [key, value] of Object.entries(container)) {
-            if (RESERVED_DAY_KEYS.has(key)) continue;
-            if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-            if (lower.has(key.trim().toLowerCase())) return value;
-            if (matchesRecord(value)) return value;
-        }
-        return null;
-    };
-
-    return readContainer(dayDoc) ?? readContainer(dayDoc.records);
+    const record = dayDoc[key];
+    return record && typeof record === 'object' && !Array.isArray(record) ? record : null;
 };
 
-/** `dailyAttendance` rows indexed by their date key. */
+/** `dailyAttendance` rows indexed by their date key (`2026-11-27`). */
 export const indexAttendanceByDate = (dailyAttendance: any[] = []): Map<string, any> => {
     const byDate = new Map<string, any>();
     (dailyAttendance || []).forEach((doc) => {
-        if (!doc) return;
-        const key = normalizeDateKey(doc.id) || normalizeDateKey(doc.date) || normalizeDateKey(doc.dateKey);
+        const key = doc ? normalizeDateKey(doc.id) : '';
         if (key) byDate.set(key, doc);
     });
     return byDate;
 };
 
-/** Minutes of one session that fall inside the 22:00–06:00 night window. */
+const rangeOverlap = (start: number, end: number, from: number, to: number): number =>
+    Math.max(0, Math.min(end, to) - Math.max(start, from));
+
+/**
+ * Minutes of one session that fall inside the 22:00–06:00 night window.
+ *
+ * `sessionMinutes` wraps at midnight but does not cap the length, so each
+ * night slice is checked on the clock-in's day and again one day later.
+ */
 export const paidNightMinutes = (session: AttendanceSession): number => {
     const gross = sessionMinutes(session);
-    if (gross <= 0) return 0;
     const clockIn = toMinutes(session.clockIn);
-    if (clockIn === null) return 0;
+    if (gross <= 0 || clockIn === null) return 0;
 
     const start = clockIn;
     const end = clockIn + gross;
     let overlap = 0;
     for (const [from, to] of [[22 * 60, 24 * 60], [0, 6 * 60]] as const) {
-        for (const dayOffset of [0, 24 * 60]) {
-            overlap += Math.max(0, Math.min(end, to + dayOffset) - Math.max(start, from + dayOffset));
-        }
+        overlap += rangeOverlap(start, end, from, to);
+        overlap += rangeOverlap(start, end, from + 24 * 60, to + 24 * 60);
     }
+
     // The unpaid break is shared proportionally, so night pay follows paid time.
-    return Math.round(overlap * (sessionNetMinutes(session) / gross));
+    const scaled = Math.round(overlap * (sessionNetMinutes(session) / gross));
+    return Number.isFinite(scaled) && scaled > 0 ? scaled : 0;
 };
 
 const parseDay = (value?: string | null): Date | null => {
@@ -178,7 +175,7 @@ const isDayCoveredByLeave = (leaves: any[], day: Date): boolean =>
 const isApprovedStatus = (status: any) => String(status ?? '').trim().toLowerCase() === 'approved';
 
 const leavesForEmployee = (leaveRequests: any[], employee: any): any[] => {
-    const ids = employeeAttendanceKeys(employee).map((key) => key.toLowerCase());
+    const ids = employeeLeaveKeys(employee).map((key) => key.toLowerCase());
     const name = String(employee?.name ?? '').trim().toLowerCase();
 
     return (leaveRequests || []).filter((request) => {
@@ -193,7 +190,46 @@ const leavesForEmployee = (leaveRequests: any[], employee: any): any[] => {
 };
 
 const isRegularHoliday = (holiday: Holiday | undefined) =>
-    String(holiday?.type ?? '').trim().toLowerCase().startsWith('regular');
+    resolveHolidayKind(holiday?.type) === 'regular';
+
+export interface ParsedPayrollPeriod {
+    startDate: Date;
+    endDate: Date;
+    payrollType: string;
+    selectedPeriod: string;
+}
+
+/** Parses a payroll run's period string (e.g. `"Oct 26, 2026 - Nov 10, 2026"`) into period parameters. */
+export function parsePayrollPeriod(run: any): ParsedPayrollPeriod | null {
+    if (!run?.period) return null;
+    const parts = String(run.period).split(/\s*-\s*/);
+    if (parts.length !== 2) return null;
+
+    const parsePart = (raw: string) => {
+        const trimmed = raw.trim();
+        const fmt = parse(trimmed, 'MMM d, yyyy', new Date());
+        if (isValid(fmt)) return fmt;
+        const iso = parseISO(trimmed);
+        return isValid(iso) ? iso : null;
+    };
+
+    const startDate = parsePart(parts[0]);
+    const endDate = parsePart(parts[1]);
+    if (!startDate || !endDate || startDate > endDate) return null;
+
+    const spanDays = differenceInDays(endDate, startDate) + 1;
+    const payrollType = run.cutoff === 'Monthly' || spanDays > 20 ? 'monthly' : 'semi-monthly';
+    const selectedPeriod =
+        run.cutoff === '2nd Cutoff'
+            ? '2'
+            : run.cutoff === '1st Cutoff'
+                ? '1'
+                : endDate.getDate() >= 20
+                    ? '2'
+                    : '1';
+
+    return { startDate, endDate, payrollType, selectedPeriod };
+}
 
 export function computePayslipsForPeriod({
     startDate,
@@ -212,7 +248,8 @@ export function computePayslipsForPeriod({
     pagibigContributionConfig,
     withholdingTaxTable,
 }: ComputePayslipsParams): any[] {
-    const config = salaryConfig || {};
+    const rawConfig = salaryConfig || {};
+    const config = resolveSalaryConfig(salaryConfig);
     const periodDays = eachDayOfInterval({ start: startDate, end: endDate });
     const activeEmployees = (employees || []).filter(
         (employee) => employee && (employee.status === 'Active' || employee.status === 'On Leave')
@@ -220,48 +257,74 @@ export function computePayslipsForPeriod({
 
     const attendanceByDate = indexAttendanceByDate(dailyAttendance);
 
-    const holidayByDate = new Map<string, Holiday>();
-    (holidays || []).forEach((holiday) => {
-        const key = normalizeDateKey(holiday?.date) || (holiday?.date ? format(parseISO(holiday.date), 'yyyy-MM-dd') : '');
-        if (key) holidayByDate.set(key, holiday);
-    });
+    // Statutory Philippine presets (including Holy Week and National Heroes Day)
+    // with the company's saved holidays layered on top by date.
+    const holidayYears: number[] = [];
+    for (let year = startDate.getFullYear(); year <= endDate.getFullYear(); year += 1) {
+        holidayYears.push(year);
+    }
+    const holidayByDate = new Map<string, Holiday>(
+        getHolidayCalendar(holidays, holidayYears).map((holiday) => [holiday.date, holiday])
+    );
 
-    const workHoursPerDay = Number(config.workHoursPerDay) || 8;
+    const workHoursPerDay = config.workHoursPerDay;
     const requiredWorkMinutes = workHoursPerDay * 60;
-    const gracePeriod = Number(config.gracePeriodInMinutes ?? 0);
-    const workDaysPerWeek = Number(config.workDaysPerWeek) || 5;
-    const workDaysPerMonth = Number(config.workDaysPerMonth) || 26;
+    const gracePeriod = Number(rawConfig.gracePeriodInMinutes ?? config.gracePeriodInMinutes ?? 0);
+    const earlyTimeInMinutes = resolveEarlyTimeInMinutes(config);
     const deductionDivisor = payrollType === 'semi-monthly' ? 2 : 1;
 
-    const isScheduledDay = (day: Date) => {
-        const weekday = getDay(day);
-        if (weekday === 0) return false;
-        if (weekday === 6) return workDaysPerWeek >= 6;
-        return true;
-    };
+    const isScheduledDay = (day: Date) => isScheduledWorkday(day, config);
 
     return activeEmployees.map((employee) => {
-        const monthlyBasicSalary = Number(employee.monthlyBasicSalary) || 0;
         const configuredDailyRate = Number(employee.dailyRate) || 0;
         const configuredHourlyRate = Number(employee.hourlyRate) || 0;
         const configuredOvertimeRate = Number(employee.overtimePay) || 0;
 
-        const effectiveDailyRate = configuredDailyRate > 0
-            ? configuredDailyRate
-            : monthlyBasicSalary / workDaysPerMonth;
-        const effectiveHourlyRate = configuredHourlyRate > 0
-            ? configuredHourlyRate
-            : effectiveDailyRate / workHoursPerDay;
-        const effectiveOvertimeRate = configuredOvertimeRate > 0
-            ? configuredOvertimeRate
-            : effectiveHourlyRate * ((Number(config.premiums?.overtime) || 125) / 100);
+        // Derive rates live from HRM Setup config using `salary` + `salaryType`
+        // (falling back to stored `monthlyBasicSalary` for legacy/test objects),
+        // so updating divisors, work hours, or OT/night/holiday premiums in HRM Setup
+        // takes effect immediately across Monthly, Semi-Monthly, Weekly, and Daily staff.
+        const rawSalaryInput = Number(employee.salary) > 0
+            ? Number(employee.salary)
+            : Number(employee.monthlyBasicSalary) || 0;
+        const rawSalaryType = Number(employee.salary) > 0 && employee.salaryType
+            ? employee.salaryType
+            : 'Monthly';
+        const liveRates = calculateSalaryRates(rawSalaryInput, rawSalaryType, config);
+
+        const monthlyBasicSalary = liveRates.monthlyBasicSalary;
+        const effectiveDailyRate = liveRates.dailyRate > 0 ? liveRates.dailyRate : configuredDailyRate;
+        const effectiveHourlyRate = effectiveDailyRate > 0
+            ? effectiveDailyRate / workHoursPerDay
+            : configuredHourlyRate;
+        const overtimePremiumPercent = resolvePremiumPercent(
+            config.premiums?.overtime,
+            DEFAULT_OVERTIME_PREMIUM_PERCENT
+        );
+        const nightPremiumPercent = resolvePremiumPercent(
+            config.premiums?.nightShift,
+            DEFAULT_NIGHT_PREMIUM_PERCENT
+        );
+        const specialHolidayPremiumPercent = resolvePremiumPercent(
+            config.premiums?.specialHoliday,
+            SPECIAL_HOLIDAY_PREMIUM_PERCENT
+        );
+        const companyHolidayPremiumPercent = resolvePremiumPercent(
+            config.premiums?.companyHoliday,
+            DEFAULT_COMPANY_HOLIDAY_PREMIUM_PERCENT
+        );
+        // Pay time-and-a-quarter, not a quarter of the hourly rate: the stored
+        // setting is the premium (25%), so the multiplier is 1 + 25 / 100.
+        const effectiveOvertimeRate = effectiveHourlyRate > 0
+            ? effectiveHourlyRate * (1 + overtimePremiumPercent / 100)
+            : configuredOvertimeRate;
 
         const employeeShift = employee.shift || employee.schedule || '';
         const shiftWindow = employeeShiftWindow(employee, shiftTemplates || [], config);
         const shiftWindowText = `${shiftWindow.start}–${shiftWindow.end}`;
         const employeeLeaves = leavesForEmployee(leaveRequests || [], employee);
         const approvedOvertimeByDate = approvedOvertimeMinutesByDate(overtimeRequests || [], employee);
-        const hireDateKey = normalizeDateKey(employee.dateHired || employee.dateOfJoining || employee.hireDate);
+        const hireDateKey = normalizeDateKey(employee.dateHired || employee.dateOfJoining);
 
         const attendanceDays: PayslipDayRecord[] = [];
         let scheduledWorkDays = 0;
@@ -269,12 +332,15 @@ export function computePayslipsForPeriod({
         let presentOnScheduledDays = 0;
         let paidLeaveDays = 0;
         let paidHolidayDays = 0;
+        let workedHolidayDays = 0;
         let totalWorkMinutes = 0;
+        let presentWorkMinutes = 0;
         let totalLateMinutes = 0;
         let totalEarlyLeavingMinutes = 0;
         let totalOvertimeMinutes = 0;
         let totalNightMinutes = 0;
         let holidayPay = 0;
+        const holidayDays: PayslipHolidayRecord[] = [];
 
         let totalRgotMinutes = 0;
         let totalRdotMinutes = 0;
@@ -303,7 +369,6 @@ export function computePayslipsForPeriod({
             let lateMinutes = 0;
             let earlyLeavingMinutes = 0;
             let nightMinutes = 0;
-            let running = false;
             let clockIn: string | undefined;
             let clockOut: string | undefined;
 
@@ -312,35 +377,51 @@ export function computePayslipsForPeriod({
                 workedMinutes = metrics.netWorkMinutes;
                 clockIn = metrics.clockIn;
                 clockOut = metrics.clockOut;
-                running = Boolean(metrics.runningSince) && !metrics.clockOut;
 
-                // Hours past the required day only become pay with an approved
-                // Overtime Request for that date.
-                overtimeMinutes = creditedOvertimeMinutes(
-                    metrics.overtimeMinutes,
-                    approvedOvertimeByDate.get(dateKey) || 0
-                );
+                // Compute rendered overtime live from attendance and still honor any approved OT request.
+                const approvedOt = approvedOvertimeByDate.get(dateKey) || 0;
+                overtimeMinutes = Math.max(metrics.overtimeMinutes, approvedOt);
 
                 const lateEarly = computeLateAndEarlyMinutes(
                     clockIn,
                     clockOut,
                     shiftWindow,
-                    gracePeriod
+                    gracePeriod,
+                    earlyTimeInMinutes
                 );
                 lateMinutes = lateEarly.lateMinutes;
                 earlyLeavingMinutes = lateEarly.earlyLeavingMinutes;
                 nightMinutes = sessions.reduce((sum, session) => sum + paidNightMinutes(session), 0);
 
                 if (holiday) {
-                    const premium = isRegularHoliday(holiday)
-                        ? (Number(config.premiums?.holiday) || 100) / 100
-                        : 0.3;
-                    holidayPay += effectiveDailyRate * premium;
+                    // Regular holidays pay 200% for work rendered, special
+                    // non-working days 130%; a company holiday uses its own
+                    // HRM Setup premium (0 = paid day off, no work premium).
+                    const holidayPremiumPercent = isRegularHoliday(holiday)
+                        ? resolvePremiumPercent(
+                            config.premiums?.holiday,
+                            DEFAULT_REGULAR_HOLIDAY_PREMIUM_PERCENT
+                        )
+                        : resolveHolidayKind(holiday.type) === 'company'
+                            ? companyHolidayPremiumPercent
+                            : specialHolidayPremiumPercent;
+                    const holidayAmount = effectiveDailyRate * (holidayPremiumPercent / 100);
+                    holidayPay += holidayAmount;
+                    workedHolidayDays += 1;
+                    holidayDays.push({
+                        dateKey,
+                        name: holiday.name,
+                        type: holiday.type,
+                        kind: resolveHolidayKind(holiday.type) ?? 'special',
+                        worked: true,
+                        amount: holidayAmount,
+                    });
                 }
 
                 presentDays += 1;
                 if (scheduled) presentOnScheduledDays += 1;
                 totalWorkMinutes += workedMinutes;
+                presentWorkMinutes += workedMinutes;
                 totalLateMinutes += lateMinutes;
                 totalEarlyLeavingMinutes += earlyLeavingMinutes;
                 totalOvertimeMinutes += overtimeMinutes;
@@ -354,9 +435,18 @@ export function computePayslipsForPeriod({
                 paidLeaveDays += 1;
                 totalWorkMinutes += requiredWorkMinutes;
             } else if (holiday) {
-                // Non-working holidays are paid for a fixed salary and never an absence.
+                // A non-working holiday is a paid day, never an absence. The
+                // basic pay already covers the day, so no extra premium is added.
                 paidHolidayDays += 1;
                 totalWorkMinutes += requiredWorkMinutes;
+                holidayDays.push({
+                    dateKey,
+                    name: holiday.name,
+                    type: holiday.type,
+                    kind: resolveHolidayKind(holiday.type) ?? 'special',
+                    worked: false,
+                    amount: 0,
+                });
             }
 
             const status: AttendanceDayStatus = hasPunch
@@ -369,7 +459,6 @@ export function computePayslipsForPeriod({
 
             attendanceDays.push({
                 dateKey,
-                dayName: format(day, 'EEE'),
                 status,
                 shiftWindow: shiftWindowText,
                 holidayName: holiday?.name,
@@ -380,7 +469,6 @@ export function computePayslipsForPeriod({
                 lateMinutes,
                 earlyLeavingMinutes,
                 nightMinutes,
-                running,
             });
         });
 
@@ -407,13 +495,15 @@ export function computePayslipsForPeriod({
             basePayForPeriod = effectiveDailyRate * paidDays;
         }
 
+        const roundedBasePay = roundMoney(basePayForPeriod);
+
         // An absence is charged against the period's own basic pay, so a half
         // month of absences costs half a month — not 26ths stacked on a half.
-        const periodDailyRate = isFixedSalary && scheduledWorkDays > 0
-            ? basePayForPeriod / scheduledWorkDays
-            : effectiveDailyRate;
-        const absenceDeductions = isFixedSalary && daysAbsent > 0
-            ? Math.min(basePayForPeriod, roundMoney(daysAbsent * periodDailyRate))
+        // A daily-rate employee is already paid only for days present.
+        // `daysAbsent` never exceeds `scheduledWorkDays`, so the charge cannot
+        // exceed the period's basic pay.
+        const absenceDeductions = isFixedSalary && daysAbsent > 0 && scheduledWorkDays > 0
+            ? roundMoney((roundedBasePay / scheduledWorkDays) * daysAbsent)
             : 0;
 
         const lateDeductionRate = Number(config.lateDeductionPerMinute) || effectiveHourlyRate / 60;
@@ -422,26 +512,35 @@ export function computePayslipsForPeriod({
         const earlyLeavingDeductions = roundMoney(totalEarlyLeavingMinutes * earlyLeavingDeductionRate);
         const overtimePay = roundMoney((totalOvertimeMinutes / 60) * effectiveOvertimeRate);
 
-        const rgotPay = (totalRgotMinutes / 60) * effectiveHourlyRate * 1.25;
-        const rdotPay = (totalRdotMinutes / 60) * effectiveHourlyRate * 1.3;
-        const rdnotPay = (totalRdnotMinutes / 60) * effectiveHourlyRate * 1.43;
-        const hdotPay = (totalHdotMinutes / 60) * effectiveHourlyRate * 2;
-        const totalManualAdjustmentPay = rgotPay + rdotPay + rdnotPay + hdotPay;
+        const rgotMultiplier = resolvePremiumPercent(config.premiums?.rgot, 125) / 100;
+        const rdotMultiplier = resolvePremiumPercent(config.premiums?.rdot, 130) / 100;
+        const rdnotMultiplier = resolvePremiumPercent(config.premiums?.rdnot, 143) / 100;
+        const hdotMultiplier = resolvePremiumPercent(config.premiums?.hdot, 200) / 100;
 
+        const rgotPay = roundMoney((totalRgotMinutes / 60) * effectiveHourlyRate * rgotMultiplier);
+        const rdotPay = roundMoney((totalRdotMinutes / 60) * effectiveHourlyRate * rdotMultiplier);
+        const rdnotPay = roundMoney((totalRdnotMinutes / 60) * effectiveHourlyRate * rdnotMultiplier);
+        const hdotPay = roundMoney((totalHdotMinutes / 60) * effectiveHourlyRate * hdotMultiplier);
+        const totalManualAdjustmentPay = roundMoney(rgotPay + rdotPay + rdnotPay + hdotPay);
+
+        const nightDifferentialRate = effectiveHourlyRate * (nightPremiumPercent / 100);
         const nightDifferential = roundMoney(
-            (totalNightMinutes / 60) * effectiveHourlyRate * ((Number(config.premiums?.nightShift) || 10) / 100)
+            (totalNightMinutes / 60) * nightDifferentialRate
         );
 
         const allowances = (employee.assignedAllowances || []).map((item: any) => ({
             name: item.name,
-            amount: item.type === 'Percentage'
-                ? basePayForPeriod * (Number(item.amount) / 100)
-                : (Number(item.amount) || 0) / deductionDivisor,
+            amount: roundMoney(
+                item.type === 'Percentage'
+                    ? roundedBasePay * (Number(item.amount) / 100)
+                    : (Number(item.amount) || 0) / deductionDivisor
+            ),
         }));
         const totalAllowances = roundMoney(allowances.reduce((sum: number, item: any) => sum + item.amount, 0));
 
+        const roundedHolidayPay = roundMoney(holidayPay);
         const grossPay = roundMoney(
-            basePayForPeriod + overtimePay + holidayPay + nightDifferential + totalAllowances + totalManualAdjustmentPay
+            roundedBasePay + overtimePay + roundedHolidayPay + nightDifferential + totalAllowances + totalManualAdjustmentPay
         );
 
         // No attendance / earnings in the period means nothing is withheld;
@@ -498,22 +597,26 @@ export function computePayslipsForPeriod({
             withholdingTax = roundMoney((Math.max(0, taxForMonth) / deductionDivisor) * statutoryAttendanceFactor);
         }
 
-        const totalStatutoryDeductions = sssContribution + philhealthContribution + pagibigContribution;
+        const totalStatutoryDeductions = roundMoney(sssContribution + philhealthContribution + pagibigContribution);
 
         const otherDeductions = (employee.assignedDeductions || []).map((item: any) => ({
             name: item.name,
-            amount: (item.type === 'Percentage'
-                ? basePayForPeriod * (Number(item.amount) / 100)
-                : Number(item.amount) || 0) / (payrollType === 'monthly' ? 1 : deductionDivisor),
+            amount: roundMoney(
+                item.type === 'Percentage'
+                    ? roundedBasePay * (Number(item.amount) / 100)
+                    : (Number(item.amount) || 0) / deductionDivisor
+            ),
         }));
         const totalOtherDeductions = roundMoney(
             otherDeductions.reduce((sum: number, item: any) => sum + item.amount, 0)
         );
 
         const loanDeductionDivisor = payrollType === 'semi-monthly' && config.deductLoanEveryCutoff ? 2 : 1;
+        // Without the every-cutoff setting, a semi-monthly loan is collected
+        // once a month — on the second cutoff.
         const isLoanDeductionPeriod = payrollType !== 'semi-monthly'
             || Boolean(config.deductLoanEveryCutoff)
-            || (selectedPeriod === '2' && !config.deductLoanEveryCutoff);
+            || selectedPeriod === '2';
 
         const loanPayments = isLoanDeductionPeriod
             ? (employee.assignedLoans || [])
@@ -525,9 +628,7 @@ export function computePayslipsForPeriod({
             : [];
         const totalLoanPayments = roundMoney(loanPayments.reduce((sum: number, item: any) => sum + item.amount, 0));
 
-        // Payroll never collects more than the gross it pays.
-        const totalDeductions = roundMoney(Math.min(
-            grossPay,
+        const rawTotalDeductions = roundMoney(
             totalStatutoryDeductions
             + withholdingTax
             + totalOtherDeductions
@@ -535,7 +636,11 @@ export function computePayslipsForPeriod({
             + lateDeductions
             + earlyLeavingDeductions
             + absenceDeductions
-        ));
+        );
+
+        // Payroll never collects more than the gross it pays.
+        const totalDeductions = roundMoney(Math.min(grossPay, rawTotalDeductions));
+        const isDeductionsCapped = rawTotalDeductions > grossPay;
         const netPay = roundMoney(Math.max(0, grossPay - totalDeductions));
 
         return {
@@ -545,20 +650,28 @@ export function computePayslipsForPeriod({
             employeeName: employee.name,
             employeeEmail: employee.email,
             employeeRole: employee.role,
+            salaryType: employee.salaryType || 'Monthly',
+            shiftWindow: shiftWindowText,
             monthlySalary: monthlyBasicSalary,
             dailyRate: roundMoney(effectiveDailyRate),
             hourlyRate: roundMoney(effectiveHourlyRate),
-            basePay: roundMoney(basePayForPeriod),
+            basePay: roundedBasePay,
             allowances,
             totalAllowances,
             overtimePay,
-            holidayPay: roundMoney(holidayPay),
+            workHoursPerDay,
+            overtimeRate: roundMoney(effectiveOvertimeRate),
+            overtimePremiumPercent,
+            holidayPay: roundedHolidayPay,
             nightDifferential,
+            nightDifferentialRate: roundMoney(nightDifferentialRate),
+            nightPremiumPercent,
             grossPay,
             sssContribution,
             philhealthContribution,
             pagibigContribution,
             withholdingTax,
+            statutoryAttendanceFactor: Number(statutoryAttendanceFactor.toFixed(4)),
             lateDeductions,
             earlyLeavingDeductions,
             absenceDeductions,
@@ -566,14 +679,22 @@ export function computePayslipsForPeriod({
             totalOtherDeductions,
             loanPayments,
             totalLoanPayments,
+            rawTotalDeductions,
+            isDeductionsCapped,
             totalDeductions,
             netPay,
             daysWorked: paidDays,
             daysPresent: presentDays,
             scheduledWorkDays,
             totalWorkHours: totalWorkMinutes / 60,
+            presentWorkHours: presentWorkMinutes / 60,
             paidLeaveDays,
             paidHolidayDays,
+            workedHolidayDays,
+            holidayDays: holidayDays.map((holiday) => ({
+                ...holiday,
+                amount: roundMoney(holiday.amount),
+            })),
             totalLateMinutes,
             totalEarlyLeavingMinutes,
             totalOvertimeMinutes,
@@ -581,10 +702,10 @@ export function computePayslipsForPeriod({
             totalRdotMinutes,
             totalRdnotMinutes,
             totalHdotMinutes,
-            rgotPay: roundMoney(rgotPay),
-            rdotPay: roundMoney(rdotPay),
-            rdnotPay: roundMoney(rdnotPay),
-            hdotPay: roundMoney(hdotPay),
+            rgotPay,
+            rdotPay,
+            rdnotPay,
+            hdotPay,
             totalNightMinutes,
             daysAbsent,
             absentHours,

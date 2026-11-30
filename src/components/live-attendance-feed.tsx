@@ -110,6 +110,15 @@ const parseToSeconds = (timeStr: string | null): number => {
   return hours * 3600 + minutes * 60 + seconds;
 };
 
+/** Latest punch of a row, counting a cross-midnight clock-out as the next day. */
+const latestPunchSeconds = (
+  item: Pick<EmployeeAttendance, 'timeIn' | 'timeOut' | 'crossedMidnight'>,
+): number =>
+  Math.max(
+    parseToSeconds(item.timeIn),
+    parseToSeconds(item.timeOut) + (item.crossedMidnight ? 86_400 : 0),
+  );
+
 const workedDuration = (timeIn: string | null, timeOut: string | null) => {
   if (!timeIn || !timeOut) return null;
   let diffSec = parseToSeconds(timeOut) - parseToSeconds(timeIn);
@@ -435,8 +444,8 @@ export function LiveAttendanceFeed({
       // Only employees with a recorded scan belong on the live roster.
       .filter((emp) => !!(emp.timeIn || emp.timeOut))
       .sort((a, b) => {
-        const aLatest = Math.max(parseToSeconds(a.timeIn), parseToSeconds(a.timeOut));
-        const bLatest = Math.max(parseToSeconds(b.timeIn), parseToSeconds(b.timeOut));
+        const aLatest = latestPunchSeconds(a);
+        const bLatest = latestPunchSeconds(b);
         if (bLatest !== aLatest) return bLatest - aLatest;
         // Identical timestamps: keep the most recently added record on top.
         return b._idx - a._idx;

@@ -31,10 +31,19 @@ export interface AttendanceSummaryPdfEmployee {
     remarks: string;
 }
 
+export interface AttendanceSummaryPdfHoliday {
+    dateKey: string;
+    dateLabel: string;
+    name: string;
+    typeLabel: string;
+}
+
 export interface AttendanceSummaryPdfData {
     title: string;
     range: string;
     summaries: AttendanceSummaryPdfEmployee[];
+    /** Holidays in the range — listed under the title, never counted as absences. */
+    holidays?: AttendanceSummaryPdfHoliday[];
 }
 
 export const formatDuration = (minutes: number): string => {
@@ -66,7 +75,19 @@ export const buildAttendanceSummaryPdf = (
     doc.setTextColor(100);
     doc.text(data.range, 14, 30);
 
-    const yPos = 40;
+    // Holidays are shown up front so a paid day off is never read as an absence.
+    const holidayLine = (data.holidays || [])
+        .map((holiday) => `${holiday.dateLabel} ${holiday.name} (${holiday.typeLabel})`)
+        .join(' · ');
+    const holidayLines = holidayLine ? doc.splitTextToSize(`Holidays: ${holidayLine}`, 260) : [];
+    let yPos = 40;
+    if (holidayLines.length) {
+        doc.setFontSize(9);
+        doc.setTextColor(180, 83, 9);
+        doc.text(holidayLines, 14, 36);
+        doc.setTextColor(100);
+        yPos = 36 + holidayLines.length * 4 + 4;
+    }
 
     const headRow = [
         'Employee Name', 'Shift Window', 'Shift Day', 'Absent', 'Late', 'UT',

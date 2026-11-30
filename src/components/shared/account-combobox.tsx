@@ -133,7 +133,6 @@ export function AccountCombobox({
                 <Command>
                     <CommandInput
                         placeholder="Search by code or name…"
-                        className="h-9"
                         value={search}
                         onValueChange={setSearch}
                     />

@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import { CurrencyInput } from '@/components/ui/currency-input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { Toaster } from '@/components/ui/toaster';
@@ -352,7 +353,13 @@ export default function JournalAccountPage() {
                 <CardHeader>
                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                         <div>
-                            <CardTitle>Journal Entries</CardTitle>
+                            <div className="flex items-center gap-2">
+                                <CardTitle>Journal Entries</CardTitle>
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
                             <CardDescription>Record and manage all your business transactions.</CardDescription>
                         </div>
                         <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center">
@@ -419,36 +426,42 @@ export default function JournalAccountPage() {
                     </div>
                 </CardHeader>
                 <CardContent>
-                    <div className="border rounded-lg">
+                    <div className="overflow-hidden rounded-lg border border-border/70">
                         <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>Journal No.</TableHead>
-                                    <TableHead>Date</TableHead>
-                                    <TableHead>Description</TableHead>
-                                    <TableHead className="text-right">Total Amount</TableHead>
-                                    <TableHead className="text-right">Actions</TableHead>
+                            <TableHeader className="bg-muted/50">
+                                <TableRow className="hover:bg-transparent">
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Journal No.</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Date</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Description</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Total Amount</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {paginatedEntries.map(entry => (
-                                    <TableRow key={entry.id}>
-                                        <TableCell>{entry.journalNumber}</TableCell>
-                                        <TableCell>
+                                    <TableRow key={entry.id} className="transition-colors hover:bg-muted/35">
+                                        <TableCell className="py-2.5 font-mono text-[12px] font-semibold text-foreground">
+                                            {entry.journalNumber}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 font-mono text-[12px] tabular-nums text-muted-foreground">
                                             {entry.endDate && entry.endDate !== entry.date ? (
                                                 `${format(parseISO(entry.date), 'MMM dd, yyyy')} - ${format(parseISO(entry.endDate), 'MMM dd, yyyy')}`
                                             ) : (
                                                 format(parseISO(entry.date), 'MMM dd, yyyy')
                                             )}
                                         </TableCell>
-                                        <TableCell>{entry.description}</TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="py-2.5 text-[12px] text-foreground/90">
+                                            {entry.description ? entry.description : <span className="text-muted-foreground">—</span>}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-foreground">
                                             ₱{getTotalAmount(entry.splits).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="py-2.5 text-right">
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
-                                                    <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
+                                                    <Button variant="default" size="icon" className="h-8 w-8 bg-primary text-primary-foreground shadow-sm hover:bg-primary/90">
+                                                        <MoreHorizontal className="h-4 w-4" />
+                                                    </Button>
                                                 </DropdownMenuTrigger>
                                                 <DropdownMenuContent align="end">
                                                     <DropdownMenuItem onClick={() => handleOpenForm('view', entry)}>
@@ -466,14 +479,18 @@ export default function JournalAccountPage() {
                                     </TableRow>
                                 ))}
                                 {paginatedEntries.length === 0 && (
-                                    <TableRow><TableCell colSpan={5} className="text-center h-24">No journal entries found.</TableCell></TableRow>
+                                    <TableRow>
+                                        <TableCell colSpan={5} className="h-24 text-center text-[12px] text-muted-foreground">
+                                            No journal entries found.
+                                        </TableCell>
+                                    </TableRow>
                                 )}
                             </TableBody>
                         </Table>
                     </div>
                 </CardContent>
-                <CardFooter className="flex justify-end items-center gap-4">
-                    <span className="text-sm text-muted-foreground">
+                <CardFooter className="flex items-center justify-end gap-4">
+                    <span className="text-[12px] text-muted-foreground">
                         Page {currentPage} of {totalPages}
                     </span>
                     <div className="flex items-center gap-2">
@@ -625,27 +642,23 @@ export default function JournalAccountPage() {
                                                         />
                                                     </TableCell>
                                                     <TableCell className="py-3.5">
-                                                        <Input 
-                                                            id={`debit-${split.id}`} 
-                                                            name={`debit-${split.id}`} 
-                                                            type="number" 
-                                                            placeholder="0.00" 
-                                                            value={split.debit || ''} 
-                                                            onChange={e => handleSplitChange(split.id, 'debit', parseFloat(e.target.value))} 
-                                                            disabled={formMode === 'view' || (split.credit || 0) > 0} 
-                                                            className="h-9 border-border focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-[5px] text-sm font-mono"
+                                                        <CurrencyInput
+                                                            id={`debit-${split.id}`}
+                                                            name={`debit-${split.id}`}
+                                                            value={split.debit}
+                                                            onValueChange={num => handleSplitChange(split.id, 'debit', num)}
+                                                            disabled={formMode === 'view' || (split.credit || 0) > 0}
+                                                            className="h-9 border-border focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-[5px] text-sm"
                                                         />
                                                     </TableCell>
                                                     <TableCell className="py-3.5">
-                                                        <Input 
-                                                            id={`credit-${split.id}`} 
-                                                            name={`credit-${split.id}`} 
-                                                            type="number" 
-                                                            placeholder="0.00" 
-                                                            value={split.credit || ''} 
-                                                            onChange={e => handleSplitChange(split.id, 'credit', parseFloat(e.target.value))} 
-                                                            disabled={formMode === 'view' || (split.debit || 0) > 0} 
-                                                            className="h-9 border-border focus:border-info focus:ring-1 focus:ring-info rounded-[5px] text-sm font-mono"
+                                                        <CurrencyInput
+                                                            id={`credit-${split.id}`}
+                                                            name={`credit-${split.id}`}
+                                                            value={split.credit}
+                                                            onValueChange={num => handleSplitChange(split.id, 'credit', num)}
+                                                            disabled={formMode === 'view' || (split.debit || 0) > 0}
+                                                            className="h-9 border-border focus:border-info focus:ring-1 focus:ring-info rounded-[5px] text-sm"
                                                         />
                                                     </TableCell>
                                                     <TableCell className="py-3.5">

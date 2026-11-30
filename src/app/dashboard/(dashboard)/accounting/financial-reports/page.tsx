@@ -3,6 +3,7 @@
 'use client';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import type { DateRange } from 'react-day-picker';
 import {
     Table,
@@ -25,19 +26,19 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
 import type { JournalEntry } from '@/lib/journalData';
 import { Separator } from '@/components/ui/separator';
-import { toJpeg } from 'html-to-image';
 import { Badge } from '@/components/ui/badge';
 import type { SalesOrder } from '@/lib/data';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { ChevronDown, ChevronRight as ChevronRightIcon } from 'lucide-react';
 import { Line, ComposedChart, Bar, Pie, Cell, XAxis, YAxis, Tooltip, Legend, LineChart, PieChart, CartesianGrid } from 'recharts';
 import { ChartContainer, ChartTooltipContent, ChartTooltip, ChartLegend, ChartLegendContent } from '@/components/ui/chart';
-import GeneralAdminExpensesReportPage from '../general-admin-expenses-report/GeneralAdminExpensesReportPage';
-import AssetsReportPage from "../assets-report/AssetsReportPage";
+const GeneralAdminExpensesReportPage = dynamic(
+    () => import('../general-admin-expenses-report/GeneralAdminExpensesReportPage'),
+    { ssr: false }
+);
+const AssetsReportPage = dynamic(() => import('../assets-report/AssetsReportPage'), { ssr: false });
 
 
 type ReportType = 'trial-balance' | 'statement-of-changes-in-equity' | 'balance-sheet' | 'income-statement' | 'cash-flow-statement' | 'sales-report' | 'cost-of-sales' | 'general-admin-expenses' | 'assets-breakdown' | 'liability-breakdown' | 'other-income-breakdown' | 'overview-report' | 'sales-balance-report' | 'cost-of-sales-report' | 'general-admin-expenses-report' | 'liabilities-report' | 'assets-report' | 'other-incomes-report';
@@ -262,10 +263,12 @@ export default function FinancialReportsPage() {
         window.print();
     }
 
-    const handleDownloadJpg = () => {
+    const handleDownloadJpg = async () => {
         if (!reportRef.current) {
             return;
         }
+
+        const { toJpeg } = await import('html-to-image');
 
         toJpeg(reportRef.current, { cacheBust: true, backgroundColor: '#ffffff' })
             .then((dataUrl) => {

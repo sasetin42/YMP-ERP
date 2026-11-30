@@ -1,6 +1,8 @@
 'use client'
 
 import { StatCard } from '@/components/stat-card';
+import { ShiftTestDialog } from '@/components/shift-test-dialog';
+import { FlaskConical } from 'lucide-react';
 
 import * as React from 'react';
 import {
@@ -13,16 +15,23 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Clock, Edit, Download, Trash2, Calendar as CalendarIcon, UserCheck, AlertTriangle, TrendingUp, HelpCircle, Sun, Moon } from 'lucide-react';
+import { Clock, Edit, Download, Search, Trash2, Calendar as CalendarIcon, UserCheck, AlertTriangle, TrendingUp, HelpCircle, Sun, Moon, LogIn, LogOut } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { AttendanceReportTab } from '@/components/attendance-report-tab';
+import dynamic from 'next/dynamic';
+
+// The report tab carries PDF export and preset UI; load it when opened.
+const AttendanceReportTab = dynamic(() => import('@/components/attendance-report-tab').then((mod) => mod.AttendanceReportTab), {
+    ssr: false,
+    loading: () => <div className="h-64 animate-pulse rounded-xl bg-muted/40" />,
+});
 import { useToast } from '@/hooks/use-toast';
-import { format, differenceInMinutes, parse, isValid, startOfDay, isAfter, differenceInMilliseconds, set, addHours, subDays } from 'date-fns';
+import { format, differenceInMinutes, parse, isValid, startOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isAfter, differenceInMilliseconds, set, addHours, subDays } from 'date-fns';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
     DropdownMenu,
@@ -34,17 +43,111 @@ import { MoreHorizontal, MessageSquarePlus } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
-import { useCollection, setDocument, updateDocument, deleteField, deleteDocument } from '@/lib/firestore';
+import { useCollection, useCollectionsFreshness, setDocument, updateDocument, deleteField, deleteDocument } from '@/lib/firestore';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDataChangeDetection } from '@/lib/hooks/useDataChangeDetection';
 import { formatDistanceToNow } from 'date-fns';
+import { resolveShiftDayKey } from '@/lib/time-utils';
 import { LiveStatusIndicator } from '@/components/live-status-indicator';
+import { DataFreshnessIndicator } from '@/components/data-freshness-indicator';
 
 
-import { formatMinutes, calculateBreakHours, calculateShiftMetrics } from '@/lib/attendance-logic';
+import {
+    formatMinutes,
+    calculateShiftMetrics,
+    calculateSessionsMetrics,
+    sessionsFromRecord,
+    sessionMinutes,
+    employeeShiftWindow,
+    shiftWindowLabel,
+    applyManualEdit,
+    toMinutes,
+    type ShiftWindow,
+} from '@/lib/attendance-logic';
+
+function shiftRelativeOffset(clockMin: number, schedStartMin: number): number {
+    let diff = clockMin - schedStartMin;
+    if (diff < -4 * 60) diff += 24 * 60;
+    if (diff > 20 * 60) diff -= 24 * 60;
+    return diff;
+}
+
+function enrichDailyRecordMetric<T extends Record<string, any>>(
+    metric: T,
+    shiftWindow: ShiftWindow,
+    salaryConfig?: any
+): T {
+    if (!metric || !metric.clockIn) return metric;
+
+    const schedStartMin = toMinutes(shiftWindow.start);
+    const schedEndMin = toMinutes(shiftWindow.end);
+    const actualInMin = toMinutes(metric.clockIn);
+    const actualOutMin = toMinutes(metric.clockOut);
+    const gracePeriod = Number(salaryConfig?.gracePeriodInMinutes ?? 0);
+    const requiredWorkMinutes = (salaryConfig?.workHoursPerDay || 8) * 60;
+
+    let lateMinutes = Number(metric.lateMinutes || 0);
+    if (schedStartMin !== null && actualInMin !== null) {
+        const inOffset = shiftRelativeOffset(actualInMin, schedStartMin);
+        lateMinutes = inOffset > gracePeriod ? inOffset : 0;
+    }
+
+    let earlyLeavingMinutes = Number(metric.earlyLeavingMinutes || 0);
+    if (schedStartMin !== null && schedEndMin !== null && actualOutMin !== null) {
+        let schedOutOffset = schedEndMin - schedStartMin;
+        if (schedOutOffset <= 0) schedOutOffset += 24 * 60;
+        const outOffset = shiftRelativeOffset(actualOutMin, schedStartMin);
+        earlyLeavingMinutes = Math.max(0, schedOutOffset - outOffset);
+    }
+
+    let breakDisplay = metric.break || '—';
+    let totalWork = metric.totalWork || '—';
+    let overtimeMinutes = Number(metric.overtimeMinutes || 0);
+    let overtimeDisplay = metric.overtime || '—';
+
+    if (metric.clockOut) {
+        const grossMinutes = sessionMinutes({ clockIn: metric.clockIn, clockOut: metric.clockOut });
+        const breakMinutes = grossMinutes >= 300 ? 60 : 0;
+        const netWorkMinutes = Math.max(0, grossMinutes - breakMinutes);
+        breakDisplay = formatMinutes(breakMinutes);
+        totalWork = formatMinutes(netWorkMinutes);
+        overtimeMinutes = Math.max(0, netWorkMinutes - requiredWorkMinutes);
+        overtimeDisplay = formatMinutes(overtimeMinutes);
+    } else {
+        totalWork = 'Running';
+        breakDisplay = '—';
+    }
+
+    return {
+        ...metric,
+        break: breakDisplay,
+        totalWork,
+        overtimeMinutes,
+        overtime: overtimeDisplay,
+        lateMinutes,
+        late: formatMinutes(lateMinutes),
+        earlyLeavingMinutes,
+        earlyLeaving: formatMinutes(earlyLeavingMinutes),
+    };
+}
+
+function normalizeEmployeeName(name?: string): string {
+    return String(name || '')
+        .replace(/[\u200B-\u200F\uFEFF\u00A0\u2028\u2029]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function compareEmployeeNames(a?: string, b?: string): number {
+    const nameA = normalizeEmployeeName(a);
+    const nameB = normalizeEmployeeName(b);
+    if (!nameA && !nameB) return 0;
+    if (!nameA) return 1;
+    if (!nameB) return -1;
+    return nameA.localeCompare(nameB, 'en', { sensitivity: 'base', numeric: true });
+}
 
 interface DailyAttendance {
     [employeeId: string]: {
@@ -57,11 +160,14 @@ interface DailyAttendance {
     }
 }
 
+const ATTENDANCE_DATA_COLLECTIONS = ['employees', 'shifts', 'dailyAttendance', 'salaryConfig'];
+
 export default function AttendancePage() {
     const { data: rawEmployees, loading: loadingEmployees } = useCollection<any>('employees');
     const { data: shiftTemplates, loading: loadingShifts } = useCollection<any>('shifts');
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: salaryConfigData, loading: loadingSalaryConfig } = useCollection<any>('salaryConfig');
+    const dataFreshness = useCollectionsFreshness(ATTENDANCE_DATA_COLLECTIONS);
 
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const [selectedEmployee, setSelectedEmployee] = React.useState<any | null>(null);
@@ -73,7 +179,47 @@ export default function AttendancePage() {
 
     const [isClearLogDialogOpen, setIsClearLogDialogOpen] = React.useState(false);
     const [dateForClearLogs, setDateForClearLogs] = React.useState<Date>(new Date());
+    const [clearScope, setClearScope] = React.useState<'day' | 'weekly' | 'monthly' | 'yearly'>('day');
     const [isClearingLogs, setIsClearingLogs] = React.useState(false);
+
+    const clearRangeInfo = React.useMemo(() => {
+        const base = dateForClearLogs || new Date();
+        let rangeStart = base;
+        let rangeEnd = base;
+        let label = format(base, 'MMMM dd, yyyy');
+
+        if (clearScope === 'weekly') {
+            rangeStart = startOfWeek(base, { weekStartsOn: 1 });
+            rangeEnd = endOfWeek(base, { weekStartsOn: 1 });
+            label = `${format(rangeStart, 'MMM d')} – ${format(rangeEnd, 'MMM d, yyyy')}`;
+        } else if (clearScope === 'monthly') {
+            rangeStart = startOfMonth(base);
+            rangeEnd = endOfMonth(base);
+            label = format(base, 'MMMM yyyy');
+        } else if (clearScope === 'yearly') {
+            rangeStart = startOfYear(base);
+            rangeEnd = endOfYear(base);
+            label = format(base, 'yyyy');
+        }
+
+        const startKey = format(rangeStart, 'yyyy-MM-dd');
+        const endKey = format(rangeEnd, 'yyyy-MM-dd');
+        const matchingIds = (dailyAttendance || [])
+            .map((doc: any) => String(doc?.id || ''))
+            .filter((id: string) => /^\d{4}-\d{2}-\d{2}$/.test(id) && id >= startKey && id <= endKey);
+
+        const uniqueIds = Array.from(
+            new Set(clearScope === 'day' ? [...matchingIds, startKey] : matchingIds)
+        );
+
+        return {
+            startKey,
+            endKey,
+            label,
+            existingCount: matchingIds.length,
+            matchingDocIds: uniqueIds,
+        };
+    }, [dateForClearLogs, clearScope, dailyAttendance]);
 
     // Remarks and Adjustment Dialog State
     const [isRemarksDialogOpen, setIsRemarksDialogOpen] = React.useState(false);
@@ -96,7 +242,9 @@ export default function AttendancePage() {
     }, {});
 
     const employees = React.useMemo(() => {
-        return (rawEmployees || []).filter(emp => emp.role !== 'Admin');
+        return (rawEmployees || [])
+            .filter(emp => emp.role !== 'Admin')
+            .sort((a: any, b: any) => compareEmployeeNames(a?.name, b?.name));
     }, [rawEmployees]);
 
     // Real-time update detection
@@ -151,15 +299,14 @@ export default function AttendancePage() {
                 });
                 toast({ title: "Attendance Removed", description: `Removed record for ${selectedEmployee.name}.` });
             } else {
-                // Construct the updated record with Double Shift structure
-                const updatedEmployeeAttendance = {
-                    ...existingRecord, 
-                    clockIn: dayClockIn || '',
-                    clockOut: dayClockOut || '',
-                    status: (dayClockIn || nightClockIn) ? 'Present' : 'Absent',
-                    dayShift: { clockIn: dayClockIn || '', clockOut: dayClockOut || '' },
-                    nightShift: { clockIn: nightClockIn || '', clockOut: nightClockOut || '' }
-                };
+                // Rebuild sessions and metrics too, so the corrected times are
+                // what every total is computed from.
+                const updatedEmployeeAttendance = applyManualEdit(
+                    existingRecord,
+                    { dayClockIn, dayClockOut, nightClockIn, nightClockOut },
+                    selectedEmployee.shift || selectedEmployee.schedule || '',
+                    salaryConfig
+                );
 
                 // Use granular update to avoid overwriting other employees' data
                 await setDocument('dailyAttendance', dateKey, {
@@ -216,8 +363,11 @@ export default function AttendancePage() {
             // But if user was absent, maybe we still want to add remarks (e.g., "Sick Leave").
             // So we persist even if clockIn is empty.
 
-            currentDayRecord[selectedEmployeeForRemarks.id] = updatedRecord;
-            await setDocument('dailyAttendance', dateKey, currentDayRecord);
+            // Per-employee write: the rest of the day belongs to other terminals
+            // and must not be rewritten from this screen's snapshot.
+            await setDocument('dailyAttendance', dateKey, {
+                [selectedEmployeeForRemarks.id]: updatedRecord
+            });
 
             toast({ title: "Adjustments Saved", description: "Attendance remarks and manual adjustments updated." });
             setIsRemarksDialogOpen(false);
@@ -240,8 +390,11 @@ export default function AttendancePage() {
                 ...updates
             };
 
-            currentDayRecord[employeeId] = updatedRecord;
-            await setDocument('dailyAttendance', dateKey, currentDayRecord);
+            // Per-employee write, so an overtime adjustment cannot restore a
+            // colleague's stale clock-in from this screen's snapshot.
+            await setDocument('dailyAttendance', dateKey, {
+                [employeeId]: updatedRecord
+            });
             toast({ title: "Record Updated", description: "Attendance adjustments saved." });
         } catch (error) {
             console.error(error);
@@ -256,47 +409,48 @@ export default function AttendancePage() {
 
         // RESOLVE SHIFTS using employee shift setting or default
         const empShiftName = employee.shift || 'Day Shift';
-        const shiftTemplate = (shiftTemplates || []).find(s => s.name === empShiftName);
+        // Employee custom window → shift template → company default.
+        const employeeWindow = employeeShiftWindow(employee, shiftTemplates, salaryConfig);
+        const shiftTemplate = { startTime: employeeWindow.start, endTime: employeeWindow.end };
+
+        // Night status comes from the employee's real window, so a custom
+        // overnight schedule is treated as a night shift under any name.
+        const isNightEmployee = employeeWindow.isNight;
 
         // --- DAY SHIFT CALCULATION ---
-        // Prefer explicit dayShift obj, fallback to root if not present
-        const dayIn = attendance.dayShift?.clockIn || attendance.clockIn;
-        const dayOut = attendance.dayShift?.clockOut || attendance.clockOut;
+        // Prefer the explicit dayShift object. The flat clockIn/clockOut fields
+        // mirror the first/last session of the day, so for a night-shift
+        // employee they belong in the night column, not the day one.
+        const dayIn =
+            attendance.dayShift?.clockIn || (isNightEmployee ? undefined : attendance.clockIn);
+        const dayOut =
+            attendance.dayShift?.clockOut || (isNightEmployee ? undefined : attendance.clockOut);
         const dayMetrics = calculateShiftMetrics(dayIn, dayOut, dateKey, shiftTemplate, salaryConfig, empShiftName);
 
         // --- NIGHT SHIFT CALCULATION ---
-        const nightIn = attendance.nightShift?.clockIn;
-        const nightOut = attendance.nightShift?.clockOut;
-        // For Night Shift, we ideally need a separate Night Shift Template. 
-        // For now, using same template or empty logic if not defined.
-        // Assuming strict double shift without separate template logic for now implies basic duration calc.
+        // Falls back to the flat fields for legacy records that stored only one
+        // pair of clock times.
+        const nightIn =
+            attendance.nightShift?.clockIn || (isNightEmployee ? attendance.clockIn : undefined);
+        const nightOut =
+            attendance.nightShift?.clockOut || (isNightEmployee ? attendance.clockOut : undefined);
         const nightMetrics = calculateShiftMetrics(nightIn, nightOut, dateKey, null, salaryConfig, empShiftName);
 
         // --- AGGREGATION ---
-        const totalLateMin = dayMetrics.lateMinutes + nightMetrics.lateMinutes;
-        const totalEarlyMin = dayMetrics.earlyLeavingMinutes + nightMetrics.earlyLeavingMinutes;
-        const totalOtMin = dayMetrics.overtimeMinutes + nightMetrics.overtimeMinutes;
-        const totalNetMin = (dayMetrics.netWorkMinutes || 0) + (nightMetrics.netWorkMinutes || 0);
-        const totalCrossShiftOtMin = (dayMetrics.crossShiftOvertimeMinutes || 0) + (nightMetrics.crossShiftOvertimeMinutes || 0);
-        const hasCrossShift = dayMetrics.isCrossShift || nightMetrics.isCrossShift;
+        // Every session of the day counts: the 8-hour day is fulfilled first and
+        // everything past it is overtime. No late, no undertime.
+        const sessions = sessionsFromRecord(attendance, empShiftName, salaryConfig);
+        const dayTotalMetrics = calculateSessionsMetrics(sessions, salaryConfig, empShiftName);
 
-        const status = (dayIn || nightIn) ? 'Present' : 'Absent';
+        const status = sessions.length ? 'Present' : 'Absent';
 
         return {
+            ...dayTotalMetrics,
             status,
             attendance,
-            // Aggregated totals for high-level views
-            late: formatMinutes(totalLateMin),
-            lateMinutes: totalLateMin,
-            earlyLeaving: formatMinutes(totalEarlyMin),
-            earlyLeavingMinutes: totalEarlyMin,
-            overtime: formatMinutes(totalOtMin),
-            overtimeMinutes: totalOtMin,
-            totalWork: formatMinutes(totalNetMin),
-            // Cross-shift indicators
-            isCrossShift: hasCrossShift,
-            crossShiftOvertimeMinutes: totalCrossShiftOtMin,
-            // Detailed objects for split columns
+            sessions,
+            sessionCount: sessions.length,
+            // Detailed objects for the split day/night columns.
             day: dayMetrics,
             night: nightMetrics
         };
@@ -305,28 +459,30 @@ export default function AttendancePage() {
 
 
     const handleClearLogs = async () => {
-        const dateKey = format(dateForClearLogs, 'yyyy-MM-dd');
+        const { startKey, endKey, label, existingCount, matchingDocIds } = clearRangeInfo;
         setIsClearingLogs(true);
         try {
-            // Permanently delete the Firestore document for this date
-            // (setDocument with {} and merge:true is a no-op — we must deleteDoc)
-            await deleteDocument('dailyAttendance', dateKey);
+            // Permanently delete all matching Firestore documents for the selected scope
+            // in chunks of 20 so weekly/monthly/yearly cleanups complete reliably.
+            for (let i = 0; i < matchingDocIds.length; i += 20) {
+                const chunk = matchingDocIds.slice(i, i + 20);
+                await Promise.all(chunk.map((docId) => deleteDocument('dailyAttendance', docId)));
+            }
 
-            // Also clear the QR scanner's localStorage cache for this date
-            // so the Live Feed reflects the cleared state immediately
+            // Also clear the QR scanner's localStorage cache for the cleared date range
+            // so the Live Feed reflects the cleared state immediately.
             if (typeof window !== 'undefined') {
                 const lsKey = 'yamashita_attendance_history';
                 try {
                     const raw = localStorage.getItem(lsKey);
                     if (raw) {
                         const history = JSON.parse(raw);
-                        // Filter out scans that belong to the cleared date
                         const filtered = Array.isArray(history)
                             ? history.filter((scan: any) => {
                                 const scanDate = scan.timestamp
                                     ? format(new Date(scan.timestamp), 'yyyy-MM-dd')
                                     : null;
-                                return scanDate !== dateKey;
+                                return !scanDate || scanDate < startKey || scanDate > endKey;
                             })
                             : [];
                         localStorage.setItem(lsKey, JSON.stringify(filtered));
@@ -338,9 +494,12 @@ export default function AttendancePage() {
 
             toast({
                 title: "✅ Logs Cleared",
-                description: `All attendance records for ${format(dateForClearLogs, 'MMMM dd, yyyy')} have been permanently deleted.`,
+                description: existingCount > 0
+                    ? `Permanently deleted ${existingCount} day record(s) for ${label} from Firebase.`
+                    : `Cleared attendance logs for ${label}.`,
             });
             setIsClearLogDialogOpen(false);
+            setClearScope('day');
         } catch (error) {
             console.error('Failed to clear attendance logs:', error);
             toast({
@@ -354,8 +513,7 @@ export default function AttendancePage() {
     }
 
     const dailyAnalytics = React.useMemo(() => {
-        const todayKey = format(new Date(), 'yyyy-MM-dd');
-        const todaysRecords = attendanceRecords[todayKey] || {};
+        const now = new Date();
 
         // Base list of employees to consider for attendance (not Inactive or Admins)
         const relevantEmployees = employees.filter(e => e.status !== 'Inactive' && e.role !== 'Admin');
@@ -365,10 +523,29 @@ export default function AttendancePage() {
         let totalOtMinutes = 0;
 
         relevantEmployees.forEach(emp => {
-            const attendance = todaysRecords[emp.id];
-            if (attendance?.clockIn) {
+            // Each employee is read on their own shift day: a night shift whose
+            // clock-out lands after midnight still lives in yesterday's record.
+            const shiftDayKey = resolveShiftDayKey(
+                now,
+                emp.shift || emp.schedule || '',
+                undefined,
+                employeeShiftWindow(emp, shiftTemplates, salaryConfig),
+                salaryConfig?.gracePeriodInMinutes
+            );
+            const attendance = (attendanceRecords[shiftDayKey] || {})[emp.id];
+            const hasPunch = !!attendance && (
+                !!attendance.clockIn ||
+                !!attendance.nightShift?.clockIn ||
+                (Array.isArray(attendance.sessions) && attendance.sessions.length > 0)
+            );
+            if (hasPunch) {
                 presentCount++;
-                const metrics = getAttendanceMetricsForEmployee(emp, attendance, todayKey);
+                const empWindow = employeeShiftWindow(emp, shiftTemplates, salaryConfig);
+                const metrics = enrichDailyRecordMetric(
+                    getAttendanceMetricsForEmployee(emp, attendance, shiftDayKey),
+                    empWindow,
+                    salaryConfig
+                );
                 if (metrics.lateMinutes > 0) {
                     lateCount++;
                 }
@@ -387,18 +564,52 @@ export default function AttendancePage() {
             { title: "Late Arrivals", value: lateCount.toString(), icon: Clock, color: "text-warning", description: "Employees who clocked in after the grace period." },
             { title: "Total OT Hours", value: totalOtHours === "—" ? "0h" : totalOtHours, icon: TrendingUp, color: "text-info", description: "Total overtime hours accumulated today." },
         ];
-    }, [attendanceRecords, employees, getAttendanceMetricsForEmployee]);
+    }, [attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig]);
+
+    // Who earned overtime today, highest first.
+    const overtimeToday = React.useMemo(() => {
+        const now = new Date();
+        const relevantEmployees = employees.filter(e => e.status !== 'Inactive' && e.role !== 'Admin');
+
+        const rows = relevantEmployees
+            .map(emp => {
+                const shiftDayKey = resolveShiftDayKey(
+                    now,
+                    emp.shift || emp.schedule || '',
+                    undefined,
+                    employeeShiftWindow(emp, shiftTemplates, salaryConfig),
+                    salaryConfig?.gracePeriodInMinutes
+                );
+                const attendance = (attendanceRecords[shiftDayKey] || {})[emp.id];
+                if (!attendance) return null;
+                const metrics = getAttendanceMetricsForEmployee(emp, attendance, shiftDayKey);
+                if (!metrics.overtimeMinutes || metrics.overtimeMinutes <= 0) return null;
+                return {
+                    id: emp.id,
+                    name: emp.name || 'Unnamed employee',
+                    department: emp.department || 'Unassigned',
+                    shift: emp.shift || 'Day Shift',
+                    minutes: metrics.overtimeMinutes,
+                };
+            })
+            .filter((row): row is { id: string; name: string; department: string; shift: string; minutes: number } => !!row)
+            .sort((a, b) => b.minutes - a.minutes);
+
+        const totalMinutes = rows.reduce((sum, row) => sum + row.minutes, 0);
+        return { rows, totalMinutes };
+    }, [attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig]);
 
 
     return (
         <TooltipProvider delayDuration={0}>
             <div className="space-y-6">
-                <div className="flex justify-between items-center">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h1 className="page-title">Attendance Management</h1>
                         <p className="page-subtitle">Track employee attendance, overtime, and compliance with Philippine labor standards.</p>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                        <DataFreshnessIndicator sources={dataFreshness} />
                         <LiveStatusIndicator />
                         <div className="text-xs text-muted-foreground">
                             Updated {formatDistanceToNow(lastUpdateTime, { addSuffix: true })}
@@ -419,6 +630,37 @@ export default function AttendancePage() {
                     ))}
                 </div>
 
+                <Card>
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-3">
+                        <div className="space-y-1">
+                            <CardTitle className="text-base">Overtime Today</CardTitle>
+                            <CardDescription>Rendered hours beyond the required daily hours.</CardDescription>
+                        </div>
+                        <Badge variant="secondary" className="font-mono text-xs">
+                            {overtimeToday.totalMinutes > 0 ? `${formatMinutes(overtimeToday.totalMinutes)} total` : 'No overtime'}
+                        </Badge>
+                    </CardHeader>
+                    <CardContent>
+                        {overtimeToday.rows.length === 0 ? (
+                            <p className="text-sm text-muted-foreground">Nobody has rendered overtime today.</p>
+                        ) : (
+                            <ul className="divide-y divide-border/60">
+                                {overtimeToday.rows.map((row) => (
+                                    <li key={row.id} className="flex items-center justify-between gap-3 py-2">
+                                        <div className="min-w-0">
+                                            <p className="truncate text-sm font-medium">{row.name}</p>
+                                            <p className="truncate text-xs text-muted-foreground">{row.department} · {row.shift}</p>
+                                        </div>
+                                        <span className="shrink-0 rounded-md border border-amber-300/70 bg-amber-50 px-2 py-0.5 font-mono text-xs font-bold text-amber-700 tabular-nums dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300">
+                                            +{formatMinutes(row.minutes)}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </CardContent>
+                </Card>
+
                 <Tabs defaultValue="daily-record" className="space-y-4">
                     <TabsList>
                         <TabsTrigger value="daily-record">Daily Attendance Record</TabsTrigger>
@@ -431,6 +673,8 @@ export default function AttendancePage() {
                             attendanceRecords={attendanceRecords}
                             employees={employees}
                             getAttendanceMetricsForEmployee={getAttendanceMetricsForEmployee}
+                            shiftTemplates={shiftTemplates || []}
+                            salaryConfig={salaryConfig}
                             onClearLogs={(date: Date) => {
                                 setDateForClearLogs(date);
                                 setIsClearLogDialogOpen(true);
@@ -445,13 +689,38 @@ export default function AttendancePage() {
                             employees={employees}
                             onRecordAdd={async (employee: any, date: Date, data: any) => {
                                 const dateKey = format(date, 'yyyy-MM-dd');
-                                const currentDayRecord = attendanceRecords[dateKey] || {};
-                                currentDayRecord[employee.id] = {
-                                    clockIn: data.clockIn,
-                                    clockOut: data.clockOut,
-                                    status: data.clockIn ? 'Present' : 'Absent',
-                                };
-                                await setDocument('dailyAttendance', dateKey, currentDayRecord);
+                                const existing = attendanceRecords[dateKey]?.[employee.id];
+                                const existingSessions = Array.isArray(existing?.sessions) ? existing.sessions : [];
+                                const alreadyCompleted =
+                                    Boolean(existing?.clockIn && existing?.clockOut) ||
+                                    existingSessions.some((s: any) => Boolean(s?.clockIn && s?.clockOut));
+
+                                if (alreadyCompleted) {
+                                    toast({
+                                        variant: 'destructive',
+                                        title: 'Attendance Already Completed',
+                                        description: `${employee.name} already timed in and timed out on ${dateKey}. Use Daily Attendance Record → Edit to modify.`,
+                                    });
+                                    return;
+                                }
+
+                                const isNight = String(employee.shift || employee.schedule || '').toLowerCase().includes('night');
+                                const shiftKey = isNight ? 'nightShift' : 'dayShift';
+                                const sessions = data.clockIn
+                                    ? [{ clockIn: data.clockIn, clockOut: data.clockOut || null }]
+                                    : [];
+
+                                await setDocument('dailyAttendance', dateKey, {
+                                    [employee.id]: {
+                                        clockIn: data.clockIn || undefined,
+                                        clockOut: data.clockOut || undefined,
+                                        [shiftKey]: data.clockIn
+                                            ? { clockIn: data.clockIn, clockOut: data.clockOut || undefined }
+                                            : undefined,
+                                        sessions,
+                                        status: data.clockIn ? 'Present' : 'Absent',
+                                    },
+                                });
                                 toast({
                                     title: "Attendance Added",
                                     description: `Record for ${employee.name} saved successfully.`
@@ -466,6 +735,8 @@ export default function AttendancePage() {
                             attendanceRecords={attendanceRecords}
                             getAttendanceMetricsForEmployee={getAttendanceMetricsForEmployee}
                             onUpdateRecord={handleUpdateRecord}
+                            shiftTemplates={shiftTemplates || []}
+                            salaryConfig={salaryConfig}
                         />
                     </TabsContent>
                 </Tabs>
@@ -584,22 +855,77 @@ export default function AttendancePage() {
                 </DialogContent>
             </Dialog>
 
-            <AlertDialog open={isClearLogDialogOpen} onOpenChange={setIsClearLogDialogOpen}>
+            <AlertDialog
+                open={isClearLogDialogOpen}
+                onOpenChange={(open) => {
+                    if (!isClearingLogs) {
+                        setIsClearLogDialogOpen(open);
+                        if (!open) setClearScope('day');
+                    }
+                }}
+            >
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+                        <AlertDialogTitle>Delete Attendance Logs</AlertDialogTitle>
                         <AlertDialogDescription>
-                            This will permanently clear all attendance logs for {format(dateForClearLogs, 'MMMM dd, yyyy')}. This action cannot be undone.
+                            Choose the period to permanently delete from the Firebase database. This action cannot be undone.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
+
+                    <div className="space-y-3 py-1">
+                        <div className="grid grid-cols-4 gap-1.5 rounded-lg border border-border/70 bg-muted/40 p-1">
+                            {(
+                                [
+                                    { value: 'day', label: 'Day' },
+                                    { value: 'weekly', label: 'Weekly' },
+                                    { value: 'monthly', label: 'Monthly' },
+                                    { value: 'yearly', label: 'Yearly' },
+                                ] as const
+                            ).map((option) => (
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    disabled={isClearingLogs}
+                                    onClick={() => setClearScope(option.value)}
+                                    className={cn(
+                                        'rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors',
+                                        clearScope === option.value
+                                            ? 'bg-destructive text-destructive-foreground shadow-sm'
+                                            : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+                                    )}
+                                >
+                                    {option.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-muted-foreground">Target Period:</span>
+                                <span className="font-semibold text-foreground">{clearRangeInfo.label}</span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                                <span className="font-medium text-muted-foreground">Firebase Records Found:</span>
+                                <span className="font-mono font-semibold text-destructive">
+                                    {clearRangeInfo.existingCount} day document{clearRangeInfo.existingCount === 1 ? '' : 's'}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
                     <AlertDialogFooter>
                         <AlertDialogCancel disabled={isClearingLogs}>Cancel</AlertDialogCancel>
                         <AlertDialogAction
-                            onClick={handleClearLogs}
+                            onClick={(e) => {
+                                e.preventDefault();
+                                handleClearLogs();
+                            }}
                             disabled={isClearingLogs}
                             className="bg-destructive hover:bg-destructive/90"
                         >
-                            {isClearingLogs ? 'Deleting...' : 'Clear Logs'}
+                            {isClearingLogs
+                                ? 'Deleting...'
+                                : `Delete ${clearScope === 'day' ? 'Day' : clearScope === 'weekly' ? 'Week' : clearScope === 'monthly' ? 'Month' : 'Year'}`}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
@@ -609,67 +935,141 @@ export default function AttendancePage() {
 }
 
 
-function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceMetricsForEmployee, onClearLogs, onEditRecord, onAddRemarks }: any) {
+function formatEmployeeName(name?: string): string {
+    const normalized = normalizeEmployeeName(name);
+    if (!normalized) return '';
+    return normalized
+        .toLowerCase()
+        .replace(/(^|[\s,.\-/])([a-z\u00e0-\u00ff])/g, (_, sep, ch) => sep + ch.toUpperCase());
+}
+
+function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig, onClearLogs, onEditRecord, onAddRemarks }: any) {
+    const [isTestDialogOpen, setIsTestDialogOpen] = React.useState(false);
     const [filterDate, setFilterDate] = React.useState<Date>(new Date());
     const [statusFilter, setStatusFilter] = React.useState('all');
+    const [shiftFilter, setShiftFilter] = React.useState<'all' | 'day' | 'night'>('all');
+    const [searchQuery, setSearchQuery] = React.useState('');
 
     const dailyData = React.useMemo(() => {
-        const dateKey = format(filterDate, 'yyyy-MM-dd');
-        const prevDateKey = format(subDays(filterDate, 1), 'yyyy-MM-dd');
-
-        const dailyRecords = attendanceRecords[dateKey] || {};
-        const prevRecords = attendanceRecords[prevDateKey] || {};
-
-        return employees
-            .sort((a: any, b: any) => a.name.localeCompare(b.name))
+        return [...employees]
+            .sort((a: any, b: any) => compareEmployeeNames(a?.name, b?.name))
             .map((emp: any) => {
-                // Get Metrics for TODAY (Present)
-                const presentAllMetrics = getAttendanceMetricsForEmployee(emp, dailyRecords[emp.id], dateKey);
+                // Shift-day resolution (same rule as the QR terminal): a
+                // 20:00–05:00 night shift is filed under the date it started, so
+                // "Present Day" reads that document instead of a calendar date
+                // where the employee has no scans yet.
+                const presentDateKey = resolveShiftDayKey(
+                    new Date(),
+                    emp.shift || emp.schedule || '',
+                    filterDate
+                );
+                const shiftDayDate = (() => {
+                    const [y, m, d] = presentDateKey.split('-').map(Number);
+                    return new Date(y, (m || 1) - 1, d || 1);
+                })();
+                const previousDateKey = format(subDays(shiftDayDate, 1), 'yyyy-MM-dd');
 
-                // Get Metrics for YESTERDAY (Previous)
-                const prevAllMetrics = getAttendanceMetricsForEmployee(emp, prevRecords[emp.id], prevDateKey);
+                const dailyRecords = attendanceRecords[presentDateKey] || {};
+                const prevRecords = attendanceRecords[previousDateKey] || {};
+
+                // Get Metrics for the employee's PRESENT shift day
+                const presentAllMetrics = getAttendanceMetricsForEmployee(emp, dailyRecords[emp.id], presentDateKey);
+
+                // Get Metrics for the PREVIOUS shift day
+                const prevAllMetrics = getAttendanceMetricsForEmployee(emp, prevRecords[emp.id], previousDateKey);
 
                 // Determine which shift data to show based on Employee's Shift
-                // If Night Shift, we show Night Shift data. If Day Shift, we show Day Shift data.
-                const isNightValues = emp.shift === 'Night Shift';
+                // If sessions are present, use the full daily multi-session aggregated metrics
+                // so subsequent overtime sessions (e.g. 08:00 - 12:00) are fully visible in in/out & OT badges!
+                const empShiftWindow = employeeShiftWindow(
+                    emp,
+                    shiftTemplates,
+                    salaryConfig
+                );
+                const isNightValues = empShiftWindow.isNight;
 
-                const presentMetric = isNightValues ? presentAllMetrics.night : presentAllMetrics.day;
-                const previousMetric = isNightValues ? prevAllMetrics.night : prevAllMetrics.day;
+                const rawPresentMetric = (presentAllMetrics.sessionCount > 1 || !presentAllMetrics[isNightValues ? 'night' : 'day']?.clockIn)
+                    ? {
+                        clockIn: presentAllMetrics.clockIn,
+                        clockOut: presentAllMetrics.clockOut,
+                        break: presentAllMetrics.break,
+                        totalWork: presentAllMetrics.totalWork,
+                        overtime: presentAllMetrics.overtime,
+                        overtimeMinutes: presentAllMetrics.overtimeMinutes,
+                        late: presentAllMetrics.late,
+                        earlyLeaving: presentAllMetrics.earlyLeaving,
+                      }
+                    : (isNightValues ? presentAllMetrics.night : presentAllMetrics.day);
+
+                const rawPreviousMetric = (prevAllMetrics.sessionCount > 1 || !prevAllMetrics[isNightValues ? 'night' : 'day']?.clockIn)
+                    ? {
+                        clockIn: prevAllMetrics.clockIn,
+                        clockOut: prevAllMetrics.clockOut,
+                        break: prevAllMetrics.break,
+                        totalWork: prevAllMetrics.totalWork,
+                        overtime: prevAllMetrics.overtime,
+                        overtimeMinutes: prevAllMetrics.overtimeMinutes,
+                        late: prevAllMetrics.late,
+                        earlyLeaving: prevAllMetrics.earlyLeaving,
+                      }
+                    : (isNightValues ? prevAllMetrics.night : prevAllMetrics.day);
+
+                const presentMetric = enrichDailyRecordMetric(rawPresentMetric, empShiftWindow, salaryConfig);
+                const previousMetric = enrichDailyRecordMetric(rawPreviousMetric, empShiftWindow, salaryConfig);
 
                 // Status is based on Present Day
                 const status = presentAllMetrics.status;
+
+                // Same precedence the terminal and report use.
+                const shiftWindow = shiftWindowLabel(empShiftWindow);
 
                 return {
                     employee: emp,
                     present: presentMetric,
                     previous: previousMetric,
                     status,
-                    shiftType: emp.shift || 'Day Shift'
+                    shiftType: emp.shift || 'Day Shift',
+                    shiftWindow,
+                    presentDateKey
                 };
             })
             .filter((rec: any) => {
-                if (statusFilter === 'all') return true;
-                return rec.status.toLowerCase() === statusFilter;
+                const normalizedQuery = normalizeEmployeeName(searchQuery).toLowerCase();
+                if (normalizedQuery && !normalizeEmployeeName(rec.employee?.name).toLowerCase().includes(normalizedQuery)) {
+                    return false;
+                }
+                if (statusFilter !== 'all' && rec.status.toLowerCase() !== statusFilter) return false;
+                if (shiftFilter === 'all') return true;
+                const isNight = String(rec.shiftType).toLowerCase().includes('night');
+                return shiftFilter === 'night' ? isNight : !isNight;
             });
 
-    }, [filterDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, statusFilter]);
+    }, [filterDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, statusFilter, shiftFilter, searchQuery, shiftTemplates, salaryConfig]);
 
-    const handleExport = () => {
+    const handleExport = async () => {
+        const jspdfModule: any = await import('jspdf');
+        // The ESM build defaults to the constructor; the CJS build exposes it as `jsPDF`.
+        const jsPDF = jspdfModule.jsPDF ?? jspdfModule.default?.jsPDF ?? jspdfModule.default;
+        await import('jspdf-autotable');
         const doc = new jsPDF('l');
         doc.text(`Daily Attendance - ${format(filterDate, 'yyyy-MM-dd')}`, 14, 15);
         (doc as any).autoTable({
             startY: 20,
             head: [[
                 'Employee',
-                'Prev In', 'Prev Out', 'Brk', 'Tot', 'OT', 'Late', 'Late',
-                'Pres In', 'Pres Out', 'Brk', 'Tot', 'OT', 'Late', 'Late',
+                'Shift Window',
+                'Shift Day',
+                'Prev In', 'Prev Out', 'Brk', 'Tot', 'OT', 'Late', 'Early',
+                'Pres In', 'Pres Out', 'Brk', 'Tot', 'OT', 'Late', 'Early',
                 'Status'
             ]],
             body: dailyData.map((d: any) => {
                 const prev = d.previous || {};
                 const pres = d.present || {};
                 return [
-                    d.employee.name,
+                    formatEmployeeName(d.employee.name),
+                    d.shiftWindow || '-',
+                    d.presentDateKey || '-',
                     prev.clockIn || '-', prev.clockOut || '-', prev.break, prev.totalWork || '-', prev.overtime || '-', prev.late || '-', prev.earlyLeaving || '-',
                     pres.clockIn || '-', pres.clockOut || '-', pres.break, pres.totalWork || '-', pres.overtime || '-', pres.late || '-', pres.earlyLeaving || '-',
                     d.status
@@ -686,14 +1086,24 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
                         <CardTitle>Daily Attendance Record</CardTitle>
-                        <CardDescription>View Previous Day and Present Day attendance logs.</CardDescription>
+                        <CardDescription>Each employee is read on their own shift day, so a 20:00–05:00 night shift stays on the date it started.</CardDescription>
                     </div>
-                    <div className="flex items-center flex-wrap gap-2">
+                    <div className="flex items-center flex-nowrap gap-2 shrink-0">
+                        <div className="relative w-64 sm:w-72 lg:w-80">
+                            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                            <Input
+                                type="search"
+                                placeholder="Search employee..."
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                className="w-full pl-8 h-9 text-xs"
+                            />
+                        </div>
                         <Popover>
                             <PopoverTrigger asChild>
-                                <Button variant={"outline"} className={cn("w-full sm:w-auto justify-start text-left font-normal", !filterDate && "text-muted-foreground")}>
-                                    <CalendarIcon className="mr-2 h-4 w-4" />
-                                    {filterDate ? format(filterDate, "PPP") : <span>Pick a date</span>}
+                                <Button variant={"outline"} className={cn("h-9 justify-start text-left font-normal text-xs whitespace-nowrap", !filterDate && "text-muted-foreground")}>
+                                    <CalendarIcon className="mr-2 h-3.5 w-3.5" />
+                                    {filterDate ? format(filterDate, "MMM d, yyyy") : <span>Pick a date</span>}
                                 </Button>
                             </PopoverTrigger>
                             <PopoverContent className="w-auto p-0" align="start">
@@ -701,8 +1111,8 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                             </PopoverContent>
                         </Popover>
                         <Select value={statusFilter} onValueChange={setStatusFilter}>
-                            <SelectTrigger className="w-full sm:w-[180px]">
-                                <SelectValue placeholder="Filter Status" />
+                            <SelectTrigger className="w-[120px] sm:w-[130px] h-9 text-xs">
+                                <SelectValue placeholder="All Status" />
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">All Status</SelectItem>
@@ -710,17 +1120,37 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                                 <SelectItem value="absent">Absent</SelectItem>
                             </SelectContent>
                         </Select>
+                        <Select value={shiftFilter} onValueChange={(value) => setShiftFilter(value as 'all' | 'day' | 'night')}>
+                            <SelectTrigger className="w-[110px] sm:w-[120px] h-9 text-xs">
+                                <SelectValue placeholder="All Shifts" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Shifts</SelectItem>
+                                <SelectItem value="day">Day Shift</SelectItem>
+                                <SelectItem value="night">Night Shift</SelectItem>
+                            </SelectContent>
+                        </Select>
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <Button variant="outline" onClick={handleExport}><Download className="mr-2 h-4 w-4" /> Export</Button>
+                                <Button
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-9 w-9 shrink-0 text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 border-amber-300/70"
+                                    onClick={() => setIsTestDialogOpen(true)}
+                                    aria-label="Shift & OT Testing Lab"
+                                >
+                                    <FlaskConical className="h-4 w-4" />
+                                </Button>
                             </TooltipTrigger>
                             <TooltipContent>
-                                <p>Export current view as PDF</p>
+                                <p>Shift & Overtime Testing Lab (Test 20:00-05:00 Night Shift & 08:00-12:00 OT)</p>
                             </TooltipContent>
                         </Tooltip>
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <Button variant="destructive" onClick={() => onClearLogs(filterDate)}><Trash2 className="mr-2 h-4 w-4" /> Clear Logs</Button>
+                                <Button variant="destructive" size="icon" className="h-9 w-9 shrink-0" onClick={() => onClearLogs(filterDate)} aria-label="Clear Logs">
+                                    <Trash2 className="h-4 w-4" />
+                                </Button>
                             </TooltipTrigger>
                             <TooltipContent>
                                 <p>Permanently delete all attendance records for the selected date</p>
@@ -729,54 +1159,56 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                     </div>
                 </div>
             </CardHeader>
-            <CardContent>
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead rowSpan={2} className="text-[12px] border-r">Employee</TableHead>
-                            <TableHead colSpan={7} className="text-center text-[12px] border-r bg-muted/40 text-foreground/80">Previous Day Attendance (Auto-Detected) ⏪</TableHead>
-                            <TableHead colSpan={7} className="text-center text-[12px] border-r bg-info/10 text-info">Present Day Attendance (Active Session) ⏩</TableHead>
-                            <TableHead rowSpan={2} className="text-[12px]">Actions</TableHead>
+            <CardContent className="pt-0">
+                <div className="relative max-h-[calc(100vh-220px)] w-full overflow-auto rounded-md border border-border/60 [scrollbar-width:thin]">
+                    <table className="w-full min-w-full caption-bottom border-collapse text-[10px]">
+                    <TableHeader className="sticky top-0 z-20 bg-background shadow-[0_1px_0_0_hsl(var(--border))]">
+                        <TableRow className="hover:bg-transparent">
+                            <TableHead rowSpan={2} className="h-7 py-1 text-[10px] border-r bg-muted">Employee</TableHead>
+                            <TableHead rowSpan={2} className="h-7 py-1 text-[10px] border-r bg-muted">Shift Window</TableHead>
+                            <TableHead colSpan={7} className="h-7 py-1 text-center text-[10px] border-r bg-muted text-foreground/85">Previous Day Attendance (Auto-Detected) ⏪</TableHead>
+                            <TableHead colSpan={7} className="h-7 py-1 text-center text-[10px] border-r bg-sky-50 text-info dark:bg-sky-950">Present Day Attendance (Active Session) ⏩</TableHead>
+                            <TableHead rowSpan={2} className="h-7 py-1 text-[10px] bg-muted">Actions</TableHead>
                         </TableRow>
-                        <TableRow>
+                        <TableRow className="hover:bg-transparent">
                             {/* Previous Day Columns */}
-                            <TableHead className="text-[10px] bg-muted/30">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">In</TooltipTrigger>
                                     <TooltipContent>Clock In Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-muted/30">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Out</TooltipTrigger>
                                     <TooltipContent>Clock Out Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-muted/30">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Brk</TooltipTrigger>
                                     <TooltipContent>Total Break Duration</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-muted/30">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Tot</TooltipTrigger>
                                     <TooltipContent>Total Net Work Hours</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-muted/30">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">OT</TooltipTrigger>
                                     <TooltipContent>Overtime Hours (Calculated)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-muted/30">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Late</TooltipTrigger>
                                     <TooltipContent>Late Arrival (Minutes)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-muted/30 border-r">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-muted border-r">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Early</TooltipTrigger>
                                     <TooltipContent>Early Departure (Minutes)</TooltipContent>
@@ -784,43 +1216,43 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                             </TableHead>
 
                             {/* Present Day Columns */}
-                            <TableHead className="text-[10px] bg-info/[0.04]">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">In</TooltipTrigger>
                                     <TooltipContent>Clock In Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-info/[0.04]">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Out</TooltipTrigger>
                                     <TooltipContent>Clock Out Time</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-info/[0.04]">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Brk</TooltipTrigger>
                                     <TooltipContent>Total Break Duration</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-info/[0.04]">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Tot</TooltipTrigger>
                                     <TooltipContent>Total Net Work Hours</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-info/[0.04]">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">OT</TooltipTrigger>
                                     <TooltipContent>Overtime Hours (Calculated)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-info/[0.04]">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Late</TooltipTrigger>
                                     <TooltipContent>Late Arrival (Minutes)</TooltipContent>
                                 </Tooltip>
                             </TableHead>
-                            <TableHead className="text-[10px] bg-info/[0.04] border-r">
+                            <TableHead className="h-6 py-0.5 text-[10px] bg-sky-50/95 dark:bg-sky-950/95 border-r">
                                 <Tooltip>
                                     <TooltipTrigger className="cursor-help">Early</TooltipTrigger>
                                     <TooltipContent>Early Departure (Minutes)</TooltipContent>
@@ -829,56 +1261,121 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                         </TableRow>
                     </TableHeader>
                     <TableBody>
-                        {dailyData.map((d: any) => {
+                        {dailyData.length === 0 ? (
+                            <TableRow>
+                                <TableCell colSpan={17} className="h-24 text-center text-muted-foreground">
+                                    {searchQuery.trim()
+                                        ? "No employees found matching your search."
+                                        : "No attendance records found."}
+                                </TableCell>
+                            </TableRow>
+                        ) : dailyData.map((d: any) => {
                             const prev = d.previous || {};
                             const pres = d.present || {};
                             const shiftName = d.shiftType;
 
+                            const formattedName = formatEmployeeName(d.employee.name);
+                            const initials = formattedName
+                                .split(/[\s,]+/)
+                                .filter(Boolean)
+                                .slice(0, 2)
+                                .map((part: string) => part[0])
+                                .join('')
+                                .toUpperCase() || '?';
+
                             return (
                                 <TableRow key={d.employee.id}>
-                                    <TableCell className="text-[12px] border-r">
-                                        <div className="font-medium text-[13px] text-foreground">{d.employee.name}</div>
-                                        <div className="mt-1.5 flex items-center gap-2">
-                                            <Badge variant="outline" className={cn(
-                                                "text-[10px] items-center gap-1.5 px-2 py-0.5 rounded-md border shadow-sm font-normal",
-                                                shiftName === 'Day Shift' ? "bg-primary text-white border-primary" :
-                                                    shiftName === 'Night Shift' ? "bg-accent text-white border-accent" :
-                                                        "bg-muted/40 text-muted-foreground border-border/60"
-                                            )}>
-                                                {shiftName === 'Day Shift' ? <Sun className="h-3 w-3" /> :
-                                                    shiftName === 'Night Shift' ? <Moon className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-                                                {shiftName}
-                                            </Badge>
-                                            <Badge variant={d.status === 'Present' ? 'secondary' : 'outline'} className={cn(
-                                                "text-[10px] items-center px-2 py-0.5 rounded-md border shadow-sm font-normal",
-                                                d.status === 'Present' ? 'bg-success/10 text-success border-success/20' : 'bg-destructive text-white border-destructive'
-                                            )}>
-                                                {d.status}
-                                            </Badge>
+                                    <TableCell className="py-1.5 text-[10px] border-r">
+                                        <div className="flex items-center gap-2">
+                                            <Avatar className="h-7 w-7 shrink-0 border border-border/60">
+                                                <AvatarImage src={d.employee.profilePicture || d.employee.avatar} alt={formattedName} className="object-cover" />
+                                                <AvatarFallback className="text-[10px] font-semibold bg-primary/10 text-primary">
+                                                    {initials}
+                                                </AvatarFallback>
+                                            </Avatar>
+                                            <div className="min-w-0">
+                                                <div className="font-semibold text-[10px] leading-tight text-foreground">{formattedName}</div>
+                                                <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                                    <Badge variant="outline" className={cn(
+                                                        "text-[8px] h-3.5 items-center gap-0.5 px-1 py-0 rounded font-medium leading-none tracking-tight",
+                                                        shiftName === 'Day Shift' ? "bg-primary text-white border-primary" :
+                                                            shiftName === 'Night Shift' ? "bg-accent text-white border-accent" :
+                                                                "bg-muted/40 text-muted-foreground border-border/60"
+                                                    )}>
+                                                        {shiftName === 'Day Shift' ? <Sun className="h-2 w-2" /> :
+                                                            shiftName === 'Night Shift' ? <Moon className="h-2 w-2" /> : <Clock className="h-2 w-2" />}
+                                                        {shiftName}
+                                                    </Badge>
+                                                    <Badge variant={d.status === 'Present' ? 'secondary' : 'outline'} className={cn(
+                                                        "text-[8px] h-3.5 items-center px-1 py-0 rounded font-medium leading-none tracking-tight",
+                                                        d.status === 'Present' ? 'bg-success/10 text-success border-success/20' : 'bg-destructive text-white border-destructive'
+                                                    )}>
+                                                        {d.status}
+                                                    </Badge>
+                                                    {d.presentDateKey !== format(filterDate, 'yyyy-MM-dd') && (
+                                                        <span className="text-[9px] font-mono text-muted-foreground">
+                                                            Shift day {format(new Date(`${d.presentDateKey}T00:00:00`), 'MMM d')}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
                                         </div>
                                     </TableCell>
 
+                                    <TableCell className="py-1.5 text-[10px] border-r text-muted-foreground">
+                                        {(() => {
+                                            const [shiftIn, shiftOut] = String(d.shiftWindow || '').split(/[–-]/).map((s) => s.trim());
+                                            if (shiftIn && shiftOut) {
+                                                return (
+                                                    <div className="flex flex-col gap-0.5 whitespace-nowrap">
+                                                        <div className="flex items-center gap-1">
+                                                            <LogIn className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                                            <span className="w-5 text-[9px] font-sans font-semibold uppercase text-muted-foreground">In</span>
+                                                            <span className="font-mono text-[10px] font-semibold text-foreground">{shiftIn}</span>
+                                                        </div>
+                                                        <div className="flex items-center gap-1">
+                                                            <LogOut className="h-3 w-3 shrink-0 text-sky-600 dark:text-sky-400" />
+                                                            <span className="w-5 text-[9px] font-sans font-semibold uppercase text-muted-foreground">Out</span>
+                                                            <span className="font-mono text-[10px] font-semibold text-foreground">{shiftOut}</span>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }
+                                            return <span className="font-mono text-[10px] font-semibold text-foreground">{d.shiftWindow || '—'}</span>;
+                                        })()}
+                                    </TableCell>
+
                                     {/* Previous Day Data */}
-                                    <TableCell className="text-[12px] bg-muted/20">{prev.clockIn || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-muted/20">{prev.clockOut || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-muted/20">{prev.break || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-muted/20 font-medium">{prev.totalWork !== '—' ? prev.totalWork : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-muted/20">{prev.overtime !== '—' ? prev.overtime : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-muted/20 text-red-600">{prev.late !== '—' ? prev.late : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-muted/20 border-r text-warning">{prev.earlyLeaving !== '—' ? prev.earlyLeaving : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-muted/20">{prev.clockIn || '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-muted/20">{prev.clockOut || '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-muted/20">{prev.break || '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-semibold text-foreground bg-muted/20">{prev.totalWork !== '—' ? prev.totalWork : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-muted/20">{prev.overtime !== '—' ? prev.overtime : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-semibold bg-muted/20 text-red-600">{prev.late !== '—' ? prev.late : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-semibold bg-muted/20 border-r text-warning">{prev.earlyLeaving !== '—' ? prev.earlyLeaving : '—'}</TableCell>
 
                                     {/* Present Day Data */}
-                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.clockIn || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.clockOut || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.break || '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-info/[0.02] font-medium">{pres.totalWork !== '—' ? pres.totalWork : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-info/[0.02]">{pres.overtime !== '—' ? pres.overtime : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-info/[0.02] text-red-600">{pres.late !== '—' ? pres.late : '—'}</TableCell>
-                                    <TableCell className="text-[12px] bg-info/[0.02] border-r text-warning">{pres.earlyLeaving !== '—' ? pres.earlyLeaving : '—'}</TableCell>
-                                    <TableCell className="text-[12px]">
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-info/[0.02]">{pres.clockIn || '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-info/[0.02]">{pres.clockOut || '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-medium text-foreground bg-info/[0.02]">{pres.break || '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-semibold text-foreground bg-info/[0.02]">{pres.totalWork !== '—' ? pres.totalWork : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] bg-info/[0.02]">
+                                        {pres.overtime && pres.overtime !== '—' ? (
+                                            <Badge
+                                                variant="outline"
+                                                title="Overtime beyond the required daily hours"
+                                                className="border-amber-300/70 bg-amber-50 text-[10px] font-bold text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300"
+                                            >
+                                                +{pres.overtime} OT
+                                            </Badge>
+                                        ) : '—'}
+                                    </TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-semibold bg-info/[0.02] text-red-600">{pres.late !== '—' ? pres.late : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px] font-semibold bg-info/[0.02] border-r text-warning">{pres.earlyLeaving !== '—' ? pres.earlyLeaving : '—'}</TableCell>
+                                    <TableCell className="py-1.5 text-[10px]">
                                         <DropdownMenu>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="ghost" size="icon">
+                                                <Button variant="ghost" size="icon" className="h-7 w-7">
                                                     <MoreHorizontal className="h-4 w-4" />
                                                 </Button>
                                             </DropdownMenuTrigger>
@@ -896,8 +1393,16 @@ function DailyAttendanceRecordTab({ attendanceRecords, employees, getAttendanceM
                             )
                         })}
                     </TableBody>
-                </Table>
+                    </table>
+                </div>
             </CardContent>
+            <ShiftTestDialog
+                open={isTestDialogOpen}
+                onOpenChange={setIsTestDialogOpen}
+                employees={employees}
+                shiftTemplates={shiftTemplates || []}
+                salaryConfig={salaryConfig}
+            />
         </Card>
     );
 }

@@ -52,23 +52,32 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
     const payslipSettings = useMemo(() => payslipSettingsData?.[0] || {}, [payslipSettingsData]);
     
     const allPayslips = useMemo(() => {
+        const employeeList = employees || [];
         return (payrollHistory || []).flatMap(run => 
-            run.payslips.map((p: any) => ({
-                ...p,
-                runId: run.id,
-                runPeriod: run.period,
-                runDate: run.runDate,
-                runStatus: run.status,
-            }))
+            run.payslips.map((p: any) => {
+                const matchedEmployee = p.empNo
+                    ? null
+                    : employeeList.find((e: any) => e.id === p.numericId || e.employeeId === p.employeeId);
+                return {
+                    ...p,
+                    empNo: p.empNo || matchedEmployee?.empNo || '',
+                    runId: run.id,
+                    runPeriod: run.period,
+                    runDate: run.runDate,
+                    runStatus: run.status,
+                };
+            })
         );
-    }, [payrollHistory]);
+    }, [payrollHistory, employees]);
 
     const filteredPayslips = useMemo(() => {
+        const term = searchTerm.toLowerCase();
         const filtered = allPayslips.filter(p => {
             const searchMatch = searchTerm ? 
-                (p.employeeName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (p.employeeId || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (p.runPeriod || '').toLowerCase().includes(searchTerm.toLowerCase())
+                (p.employeeName || '').toLowerCase().includes(term) ||
+                (p.empNo || '').toLowerCase().includes(term) ||
+                (p.employeeEmail || '').toLowerCase().includes(term) ||
+                (p.runPeriod || '').toLowerCase().includes(term)
                 : true;
             
             let periodMatch = true;
@@ -85,13 +94,17 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
             return searchMatch && periodMatch;
         });
 
-        // Sort by Employee ID
-        return filtered.sort((a, b) => (a.employeeId || '').localeCompare(b.employeeId || '', undefined, { numeric: true }));
+        // Sort by Emp. No.
+        return filtered.sort((a, b) =>
+            (a.empNo || a.employeeId || '').localeCompare(b.empNo || b.employeeId || '', undefined, { numeric: true })
+        );
 
     }, [allPayslips, searchTerm, filterPeriod]);
     
     const handleViewPayslip = (payslip: any) => {
-        const employeeDetails = employees.find(e => e.id === payslip.numericId);
+        const employeeDetails = (employees || []).find(
+            e => e.id === payslip.numericId || e.employeeId === payslip.employeeId
+        );
         setSelectedEmployee(employeeDetails || null);
         setSelectedPayslip(payslip);
         setIsPayslipModalOpen(true);
@@ -176,7 +189,7 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
                         <div className="relative flex-1 w-full">
                             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                             <Input
-                                placeholder="Search by employee, ID, or period..."
+                                placeholder="Search by employee, Emp. No., or period..."
                                 className="pl-8"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -188,8 +201,8 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">All Periods</SelectItem>
-                                <SelectItem value="first">1st Cutoff</SelectItem>
-                                <SelectItem value="second">2nd Cutoff</SelectItem>
+                                <SelectItem value="first">1st Cutoff (26th - 10th)</SelectItem>
+                                <SelectItem value="second">2nd Cutoff (11th - 25th)</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
@@ -212,7 +225,9 @@ export function PayrollPayslipTab({ payrollHistory, employees }: { payrollHistor
                                     <TableRow key={`${p.runId}-${p.employeeId}-${index}`}>
                                         <TableCell>
                                             <div className="font-medium">{p.employeeName}</div>
-                                            <div className="text-sm text-muted-foreground">{p.employeeId}</div>
+                                            <div className="text-sm text-muted-foreground">
+                                                Emp. No. {(p.empNo || '').trim() || '—'}
+                                            </div>
                                         </TableCell>
                                         <TableCell>{p.runPeriod}</TableCell>
                                         <TableCell>{format(new Date(p.runDate), 'yyyy-MM-dd')}</TableCell>

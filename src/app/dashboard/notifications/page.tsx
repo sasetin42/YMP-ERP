@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useNotification } from '@/context/NotificationContext';
@@ -20,7 +21,8 @@ import {
 } from "@/components/ui/alert-dialog";
 
 export default function NotificationsPage() {
-    const { notifications, markAsRead, markAllAsRead, clearAll, deleteNotification, unreadCount } = useNotification();
+    const router = useRouter();
+    const { notifications, markAsRead, markAllAsRead, clearAll, deleteNotification, unreadCount, enablePushNotifications, isPushEnabled } = useNotification();
     const [isClearAlertOpen, setIsClearAlertOpen] = useState(false);
 
     const handleClearLogs = async () => {
@@ -63,7 +65,18 @@ export default function NotificationsPage() {
                                 Complete real-time history of your account and system notifications.
                             </CardDescription>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            {!isPushEnabled && (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => enablePushNotifications()}
+                                    className="h-8 text-xs font-medium border-primary/40 text-primary hover:bg-primary/10"
+                                >
+                                    <Bell className="mr-1.5 h-3.5 w-3.5" />
+                                    Enable Push (FCM)
+                                </Button>
+                            )}
                             <Button 
                                 variant="outline" 
                                 size="sm" 
@@ -96,7 +109,12 @@ export default function NotificationsPage() {
                                             "group flex items-start gap-4 p-4 transition-colors hover:bg-muted/40 cursor-pointer relative",
                                             !notification.read && "bg-primary/[0.03] dark:bg-primary/[0.06]"
                                         )}
-                                        onClick={() => markAsRead(notification.id)}
+                                        onClick={() => {
+                                            markAsRead(notification.id);
+                                            if (notification.link) {
+                                                router.push(notification.link);
+                                            }
+                                        }}
                                     >
                                         <Avatar className="h-10 w-10 shrink-0 border border-border/50 shadow-xs">
                                             <AvatarImage src={notification.profilePicture} alt={notification.user} />

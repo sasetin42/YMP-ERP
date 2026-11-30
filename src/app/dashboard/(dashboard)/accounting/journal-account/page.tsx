@@ -41,6 +41,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Toaster } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Calendar } from '@/components/ui/calendar';
 import { format, parseISO, isToday } from 'date-fns';
 import { isTransactionInDateRange } from '@/lib/time-utils';
@@ -354,41 +355,64 @@ export default function JournalAccountPage() {
                             <CardTitle>Journal Entries</CardTitle>
                             <CardDescription>Record and manage all your business transactions.</CardDescription>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button variant="outline" className={cn("w-[260px] justify-start text-left font-normal", !dateRange?.from && "text-muted-foreground")}>
-                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                        {dateRange?.from ? (
-                                            dateRange.to ? (
-                                                <>
-                                                    {format(dateRange.from, "LLL dd, y")} - {format(dateRange.to, "LLL dd, y")}
-                                                </>
+                        <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center">
+                            <div className="hidden items-center gap-2 md:flex">
+                                <Popover>
+                                    <PopoverTrigger asChild>
+                                        <Button variant="outline" className={cn("w-[260px] justify-start text-left font-normal", !dateRange?.from && "text-muted-foreground")}>
+                                            <CalendarIcon className="mr-2 h-4 w-4" />
+                                            {dateRange?.from ? (
+                                                dateRange.to ? (
+                                                    <>
+                                                        {format(dateRange.from, "LLL dd, y")} - {format(dateRange.to, "LLL dd, y")}
+                                                    </>
+                                                ) : (
+                                                    format(dateRange.from, "LLL dd, y")
+                                                )
                                             ) : (
-                                                format(dateRange.from, "LLL dd, y")
-                                            )
-                                        ) : (
-                                            <span>Filter by Date Range</span>
-                                        )}
+                                                <span>Filter by Date Range</span>
+                                            )}
+                                        </Button>
+                                    </PopoverTrigger>
+                                    <PopoverContent className="w-auto p-0" align="end">
+                                        <Calendar
+                                            initialFocus
+                                            mode="range"
+                                            defaultMonth={dateRange?.from}
+                                            selected={dateRange}
+                                            onSelect={setDateRange}
+                                            numberOfMonths={2}
+                                        />
+                                    </PopoverContent>
+                                </Popover>
+                                {dateRange?.from && (
+                                    <Button variant="ghost" onClick={() => setDateRange(undefined)} className="h-9 px-2">
+                                        Clear Filter
                                     </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0" align="end">
-                                    <Calendar
-                                        initialFocus
-                                        mode="range"
-                                        defaultMonth={dateRange?.from}
-                                        selected={dateRange}
-                                        onSelect={setDateRange}
-                                        numberOfMonths={2}
-                                    />
-                                </PopoverContent>
-                            </Popover>
-                            {dateRange?.from && (
-                                <Button variant="ghost" onClick={() => setDateRange(undefined)} className="h-9 px-2">
-                                    Clear Filter
-                                </Button>
-                            )}
-                            <Button onClick={() => handleOpenForm('add')}>
+                                )}
+                            </div>
+                            <div className="md:hidden">
+                                <FilterSheet
+                                    activeCount={dateRange?.from ? 1 : 0}
+                                    onClear={() => setDateRange(undefined)}
+                                    title="Journal filters"
+                                    description="Filter journal entries by their transaction date."
+                                >
+                                    <div className="space-y-2">
+                                        <span className="text-xs font-medium text-muted-foreground">Date range</span>
+                                        <div className="overflow-hidden rounded-xl border border-border/70 bg-card">
+                                            <Calendar
+                                                mode="range"
+                                                defaultMonth={dateRange?.from}
+                                                selected={dateRange}
+                                                onSelect={setDateRange}
+                                                numberOfMonths={1}
+                                            />
+                                        </div>
+                                    </div>
+                                </FilterSheet>
+                            </div>
+                            <Button onClick={() => handleOpenForm('add')} className="w-full md:w-auto">
                                 <PlusCircle className="mr-2 h-4 w-4" /> Create Entry
                             </Button>
                         </div>

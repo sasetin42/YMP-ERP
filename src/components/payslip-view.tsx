@@ -139,7 +139,9 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                         ) : (
                             <>
                                 <p className="text-muted-foreground">{payslip?.employeeEmail}</p>
-                                <p className="text-muted-foreground">Employee ID: {payslip?.employeeId}</p>
+                                <p className="text-muted-foreground">
+                                    Emp. No.: {(payslip?.empNo || employee?.empNo || '').trim() || '—'}
+                                </p>
                             </>
                         )}
                     </div>
@@ -221,6 +223,7 @@ export const PayslipView = React.forwardRef<HTMLDivElement, PayslipViewProps>(
                                     <div className="flex justify-between"><span>PhilHealth:</span> <span>- ₱{payslip?.philhealthContribution.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
                                     <div className="flex justify-between"><span>Pag-IBIG:</span> <span>- ₱{payslip?.pagibigContribution.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
                                     <div className="flex justify-between"><span>Tardiness/Undertime:</span> <span>- ₱{(payslip?.lateDeductions + payslip?.earlyLeavingDeductions).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                                    <div className="flex justify-between"><span>Absences ({payslip?.daysAbsent || 0}d):</span> <span>- ₱{(payslip?.absenceDeductions || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                                     {payslip?.otherDeductions.map((d: any, i: number) => (
                                         <div key={`deduction-${i}`} className="flex justify-between"><span>{d.name}:</span> <span>- ₱{d.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
                                     ))}

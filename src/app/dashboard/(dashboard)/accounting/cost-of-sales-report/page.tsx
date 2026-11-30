@@ -9,14 +9,14 @@ import { Button } from '@/components/ui/button';
 import { Download, ChevronsRight, ArrowDown, ArrowUp, Loader2 } from 'lucide-react';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { PieChart, Pie, Cell, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency as utilFormatCurrency } from '@/lib/utils';
 import { useCollection } from '@/lib/firestore';
 import type { Account } from '@/lib/chartOfAccountsData';
 import type { JournalEntry } from '@/lib/journalData';
 import { startOfMonth, endOfMonth, startOfYear, parseISO, isWithinInterval, subMonths, getMonth, getYear, format } from 'date-fns';
 import { SYSTEM_ACCOUNTS } from '@/lib/constants';
 
-const formatCurrency = (value: number) => `₱${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const formatCurrency = (value: number) => utilFormatCurrency(value);
 
 const calculatePeriodBalances = (accounts: Account[], journalEntries: JournalEntry[], periodStart: Date, periodEnd: Date) => {
     const balances = new Map<string, { change: number, endBalance: number }>();

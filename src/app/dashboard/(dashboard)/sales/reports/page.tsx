@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Badge } from '@/components/ui/badge';
 import type { Invoice } from '@/lib/data';
 import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
+import { formatCurrency, formatAmount } from '@/lib/utils';
 import Link from 'next/link';
 
 const getStatusBadgeVariant = (status: string) => {
@@ -209,10 +210,10 @@ export default function SalesReportPage() {
     };
 
     const kpiCards = [
-        { title: "Total Sales", value: `₱${reportData.totalSales.toLocaleString('en-US', {minimumFractionDigits: 0})}`, change: "+12% from last month", icon: DollarSign, description: "Total revenue from all completed sales orders." },
-        { title: "Total Orders", value: reportData.totalOrders, change: "+8% from last month", icon: ShoppingCart, description: "Total number of sales orders created." },
-        { title: "Average Order", value: `₱${reportData.averageOrder.toLocaleString('en-US', {minimumFractionDigits: 0})}`, change: "+5% from last month", icon: BarChart, description: "The average value of each sales order." },
-        { title: "Gross Profit", value: `₱${reportData.grossProfit.toLocaleString('en-US', {minimumFractionDigits: 0})}`, change: "34.5% margin", icon: PieChart, description: "Estimated gross profit based on a 34.5% margin." },
+        { title: "Total Sales", value: formatCurrency(reportData.totalSales), change: "+12% from last month", icon: DollarSign, description: "Total revenue from all completed sales orders." },
+        { title: "Total Orders", value: formatAmount(reportData.totalOrders, { decimals: 0 }), change: "+8% from last month", icon: ShoppingCart, description: "Total number of sales orders created." },
+        { title: "Average Order", value: formatCurrency(reportData.averageOrder), change: "+5% from last month", icon: BarChart, description: "The average value of each sales order." },
+        { title: "Gross Profit", value: formatCurrency(reportData.grossProfit), change: "34.5% margin", icon: PieChart, description: "Estimated gross profit based on a 34.5% margin." },
     ];
 
     const totalYearlySales = useMemo(() => monthlySalesData.reduce((acc, month) => acc + month.sales, 0), [monthlySalesData]);
@@ -284,7 +285,7 @@ export default function SalesReportPage() {
                                             <CartesianGrid vertical={false} />
                                             <XAxis dataKey="month" tickLine={false} axisLine={false} />
                                             <YAxis tickLine={false} axisLine={false} tickFormatter={(value) => `${Number(value) / 1000}k`} />
-                                            <RechartsTooltip content={<ChartTooltipContent formatter={(value) => `₱${Number(value).toLocaleString()}`} />} />
+                                            <RechartsTooltip content={<ChartTooltipContent formatter={(value) => formatCurrency(Number(value))} />} />
                                             <Area type="monotone" dataKey="sales" stroke="hsl(var(--primary))" fill="hsl(var(--primary))" fillOpacity={0.1} strokeWidth={2} />
                                         </AreaChart>
                                     </ChartContainer>
@@ -293,7 +294,7 @@ export default function SalesReportPage() {
                                     <div className="flex w-full items-start gap-2 text-sm">
                                         <div className="grid gap-2">
                                         <div className="flex items-center gap-2 font-medium leading-none">
-                                            Total Sales this year: ₱{totalYearlySales.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                            Total Sales this year: {formatCurrency(totalYearlySales)}
                                         </div>
                                         </div>
                                     </div>
@@ -332,9 +333,9 @@ export default function SalesReportPage() {
                                             <TableRow key={product.code}>
                                                 <TableCell>{product.code}</TableCell>
                                                 <TableCell className="font-medium">{product.name}</TableCell>
-                                                <TableCell className="text-right">{product.totalQuantity.toLocaleString()}</TableCell>
-                                                <TableCell className="text-right font-semibold">₱{product.totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
-                                                <TableCell className="text-right">₱{product.averagePrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
+                                                <TableCell className="text-right">{formatAmount(product.totalQuantity, { decimals: 0 })}</TableCell>
+                                                <TableCell className="text-right font-semibold">{formatCurrency(product.totalRevenue)}</TableCell>
+                                                <TableCell className="text-right">{formatCurrency(product.averagePrice)}</TableCell>
                                             </TableRow>
                                         ))}
                                     </TableBody>
@@ -365,18 +366,18 @@ export default function SalesReportPage() {
                                             <TableRow key={customer.id}>
                                                 <TableCell>{customer.code}</TableCell>
                                                 <TableCell className="font-medium">{customer.name}</TableCell>
-                                                <TableCell className="text-right">{customer.totalOrders.toLocaleString()}</TableCell>
+                                                <TableCell className="text-right">{formatAmount(customer.totalOrders, { decimals: 0 })}</TableCell>
                                                 <TableCell className="text-right font-semibold">
                                                     <Button variant="link" className="p-0 h-auto" asChild>
                                                         <Link href="/dashboard/sales/collections">
-                                                            ₱{customer.totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                                            {formatCurrency(customer.totalRevenue)}
                                                         </Link>
                                                     </Button>
                                                 </TableCell>
                                                 <TableCell className="text-right">
                                                      <Button variant="link" className="p-0 h-auto" asChild>
                                                         <Link href="/dashboard/sales/collections">
-                                                            ₱{customer.averageOrderValue.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                                            {formatCurrency(customer.averageOrderValue)}
                                                         </Link>
                                                     </Button>
                                                 </TableCell>
@@ -428,7 +429,7 @@ export default function SalesReportPage() {
                                         <TableCell>{invoice.id}</TableCell>
                                         <TableCell>{format(parseISO(invoice.date), 'PPP')}</TableCell>
                                         <TableCell>{format(parseISO(invoice.dueDate), 'PPP')}</TableCell>
-                                        <TableCell>₱{getInvoiceGrandTotal(invoice).toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
+                                        <TableCell>{formatCurrency(getInvoiceGrandTotal(invoice))}</TableCell>
                                         <TableCell>
                                             <Badge className={getStatusBadgeVariant(invoice.status)}>{invoice.status}</Badge>
                                         </TableCell>

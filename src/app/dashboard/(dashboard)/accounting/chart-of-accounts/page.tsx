@@ -41,7 +41,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { Toaster } from '@/components/ui/toaster';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -372,7 +372,7 @@ export default function ChartOfAccountsPage() {
             if (result.success) {
                 toast({
                     title: "Recalculation Complete",
-                    description: `${account.name}'s balance has been updated to ₱${result.newBalance.toLocaleString()}.`,
+                    description: `${account.name}'s balance has been updated to ${formatCurrency(result.newBalance)}.`,
                 });
             } else {
                 throw new Error(result.message);
@@ -846,9 +846,9 @@ export default function ChartOfAccountsPage() {
                                                 <span className="font-semibold">{d.accountName}</span>
                                             </div>
                                             <div className="text-right font-mono">
-                                                <span className="text-muted-foreground">Current: ₱{d.currentBalance.toLocaleString()}</span>
+                                                <span className="text-muted-foreground">Current: {formatCurrency(d.currentBalance)}</span>
                                                 <span className="mx-1">→</span>
-                                                <span className="text-primary font-bold">Ledger: ₱{d.calculatedBalance.toLocaleString()}</span>
+                                                <span className="text-primary font-bold">Ledger: {formatCurrency(d.calculatedBalance)}</span>
                                             </div>
                                         </div>
                                     ))}

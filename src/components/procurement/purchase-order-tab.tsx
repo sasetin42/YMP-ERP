@@ -50,6 +50,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { format } from 'date-fns';
+import { formatCurrency } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import type { PurchaseOrder } from '@/lib/data';
 import type { Client } from '../customer-tab';
@@ -352,7 +353,7 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
                                     <TableCell>{po.vendorName}</TableCell>
                                     <TableCell>{format(new Date(po.orderDate), 'MMM dd, yyyy')}</TableCell>
                                     <TableCell>{format(new Date(po.expectedDelivery), 'MMM dd, yyyy')}</TableCell>
-                                    <TableCell className="text-right">₱{po.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                                    <TableCell className="text-right">{formatCurrency(po.totalAmount)}</TableCell>
                                     <TableCell>
                                         <Badge className={getStatusBadgeVariant(po.status)}>
                                             {po.status}
@@ -459,7 +460,7 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
                                                 <SelectItem value="Zero-Rated">Zero-Rated</SelectItem>
                                             </SelectContent>
                                         </Select>
-                                        <Input aria-label="Line total" value={`₱${(item.quantity * item.unitPrice).toLocaleString('en-US', { minimumFractionDigits: 2 })}`} readOnly className="text-right bg-muted" />
+                                        <Input aria-label="Line total" value={formatCurrency(item.quantity * item.unitPrice)} readOnly className="text-right bg-muted" />
                                         <Button variant="ghost" size="icon" className="justify-self-start sm:justify-self-auto" onClick={() => removeItem(item.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                                     </div>
                                 ))}
@@ -472,10 +473,10 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
                                 <Textarea id="notes" value={formData.notes || ''} onChange={e => handleFormChange('notes', e.target.value)} />
                             </div>
                             <div className="space-y-2 text-sm border p-4 rounded-lg">
-                                <div className="flex justify-between items-center"><span className="text-muted-foreground">Vatable Sales:</span> <span>₱{vatableSales.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                                <div className="flex justify-between items-center"><span className="text-muted-foreground">VAT-Exempt Sales:</span> <span>₱{vatExemptSales.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                                <div className="flex justify-between items-center"><span className="text-muted-foreground">Zero-Rated Sales:</span> <span>₱{zeroRatedSales.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                                <div className="flex justify-between items-center font-semibold border-t pt-2 mt-2"><span >Total Sales:</span> <span>₱{totalSales.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                                <div className="flex justify-between items-center"><span className="text-muted-foreground">Vatable Sales:</span> <span>{formatCurrency(vatableSales)}</span></div>
+                                <div className="flex justify-between items-center"><span className="text-muted-foreground">VAT-Exempt Sales:</span> <span>{formatCurrency(vatExemptSales)}</span></div>
+                                <div className="flex justify-between items-center"><span className="text-muted-foreground">Zero-Rated Sales:</span> <span>{formatCurrency(zeroRatedSales)}</span></div>
+                                <div className="flex justify-between items-center font-semibold border-t pt-2 mt-2"><span >Total Sales:</span> <span>{formatCurrency(totalSales)}</span></div>
                                 <div className="flex justify-between items-center">
                                     <div className="flex items-center gap-2">
                                         <Label htmlFor="discount-type" className="text-muted-foreground">Discount:</Label>
@@ -489,8 +490,8 @@ export function PurchaseOrderTab({ vendors }: PurchaseOrderTabProps) {
                                     </div>
                                     <Input type="number" value={formData.discountValue || 0} onChange={e => handleFormChange('discountValue', Number(e.target.value))} className="h-7 w-24 text-right" />
                                 </div>
-                                <div className="flex justify-between items-center"><span className="text-muted-foreground">VAT (12%):</span> <span>₱{totalVat.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
-                                <div className="flex justify-between items-center font-bold text-lg border-t pt-2 mt-2"><span >Amount Due:</span> <span>₱{grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>
+                                <div className="flex justify-between items-center"><span className="text-muted-foreground">VAT (12%):</span> <span>{formatCurrency(totalVat)}</span></div>
+                                <div className="flex justify-between items-center font-bold text-lg border-t pt-2 mt-2"><span >Amount Due:</span> <span>{formatCurrency(grandTotal)}</span></div>
                             </div>
                         </div>
                     </div>

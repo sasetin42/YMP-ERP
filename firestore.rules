@@ -88,6 +88,13 @@ service cloud.firestore {
         || can('qr:scan:clockout');
     }
 
+    match /leaveRequests/{requestId} {
+      allow read: if signedIn();
+      allow create: if isAdmin() || can('leave:write:self') || can('leaves:manage');
+      allow update: if isAdmin() || can('leaves:manage');
+      allow delete: if isAdmin() || can('leaves:manage');
+    }
+
     // Overtime: every employee may file their own request; only Admin, HR and
     // Supervisors decide on it. Payroll credits approved minutes only.
     match /overtimeRequests/{requestId} {
@@ -103,12 +110,6 @@ service cloud.firestore {
         || can('leaves:manage')
         || can('attendance:manage');
     }
-    match /leaveRequests/{requestId} {
-      allow read: if signedIn();
-      allow create: if isAdmin() || can('leave:write:self') || can('leaves:manage');
-      allow update: if isAdmin() || can('leaves:manage');
-      allow delete: if isAdmin() || can('leaves:manage');
-    }
 
     match /payrollHistory/{runId} {
       allow read: if signedIn();
@@ -120,10 +121,27 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Saved attendance-report views. Shared org-wide so every HR device sees the
+    // same period + shift scope + employee selections.
+    match /reportPresets/{presetId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin()
+        || can('reports:read')
+        || can('reports:attendance')
+        || can('attendance:manage')
+        || can('payroll:manage');
+    }
+
     // ------------------------------------------------------------------- audit
     match /securityLogs/{logId} {
       allow create: if signedIn();
-      allow read: if isAdmin() || can('system:security') || can('system:audit');
+      // Attendance roles need the scan audit to settle punch disputes; the
+      // collection also holds login events, so read stays out of reach of staff.
+      allow read: if isAdmin()
+        || can('system:security')
+        || can('system:audit')
+        || can('reports:attendance')
+        || can('attendance:manage');
       allow update, delete: if isAdmin();
     }
 
@@ -147,7 +165,7 @@ service cloud.firestore {
         'announcements', 'documents', 'calendarEvents', 'leaveTypes',
         'payslipSettings', 'systemSettings', 'holidays', 'departments',
         'designations', 'shifts', 'allowances', 'deductions', 'loans',
-        'payrollSettings', 'checkVouchers', 'officialReceipts', 'accountingSettings',
+        'payrollSettings', 'salaryConfig', 'checkVouchers', 'officialReceipts', 'accountingSettings',
         'purchaseSettings', 'purchaseOrderTemplateSettings', 'sssContributions',
         'philhealthContributions', 'pagibigContributions', 'withholdingTaxBrackets'
       ];
@@ -171,7 +189,7 @@ service cloud.firestore {
         || (name == 'leaveTypes' && (can('hrm:settings') || can('hrm:shifts:manage')))
         || (name == 'holidays' && (can('hrm:holidays:manage') || can('hrm:settings')))
         || (name in ['departments', 'designations', 'shifts'] && (can('hrm:settings') || can('hrm:shifts:manage')))
-        || (name in ['allowances', 'deductions', 'loans', 'payslipSettings', 'payrollSettings', 'systemSettings', 'sssContributions', 'philhealthContributions', 'pagibigContributions', 'withholdingTaxBrackets'] && (can('system:settings') || can('payroll:manage')));
+        || (name in ['allowances', 'deductions', 'loans', 'payslipSettings', 'payrollSettings', 'salaryConfig', 'systemSettings', 'sssContributions', 'philhealthContributions', 'pagibigContributions', 'withholdingTaxBrackets'] && (can('system:settings') || can('payroll:manage')));
     }
 
     // Explicit deny for anything not covered above.

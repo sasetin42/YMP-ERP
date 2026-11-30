@@ -24,6 +24,13 @@ if (process.env.NEXT_PUBLIC_FIREBASE_USE_EMULATOR === 'true' && typeof window !=
 // TYPE DEFINITIONS
 // ============================================================================
 
+export interface EmailAttachment {
+    filename: string;
+    /** Base64-encoded content, no data-URI prefix. */
+    content: string;
+    contentType?: string;
+}
+
 export interface SendEmailInput {
     to: string;
     subject: string;
@@ -31,6 +38,8 @@ export interface SendEmailInput {
     documentId?: string;
     templateKey?: string;
     templateData?: Record<string, unknown>;
+    /** Forwarded by the sendEmail callable once functions are redeployed. */
+    attachments?: EmailAttachment[];
 }
 
 export interface SendEmailOutput {

@@ -58,8 +58,41 @@ async function resolveEmailTemplate(templateKey, templateData) {
 // ============================================================================
 // 1. SEND EMAIL
 // ============================================================================
+const MAX_EMAIL_ATTACHMENTS = 5;
+const MAX_EMAIL_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Accepts base64 attachments from the client and caps count/size so a single
+ * callable invocation cannot post an unbounded payload to the mail provider.
+ */
+function sanitizeEmailAttachments(value) {
+    if (!Array.isArray(value) || value.length === 0) return undefined;
+
+    const safe = [];
+    let totalBytes = 0;
+
+    for (const item of value.slice(0, MAX_EMAIL_ATTACHMENTS)) {
+        const filename = typeof item?.filename === "string" ? item.filename.trim() : "";
+        const content = typeof item?.content === "string" ? item.content : "";
+        if (!filename || !content) continue;
+
+        const bytes = Math.ceil((content.length * 3) / 4);
+        if (totalBytes + bytes > MAX_EMAIL_ATTACHMENT_BYTES) break;
+        totalBytes += bytes;
+
+        safe.push({
+            filename: filename.replace(/[^\w.\- ]/g, "_").slice(0, 120),
+            content,
+            encoding: "base64",
+            contentType: typeof item?.contentType === "string" ? item.contentType : "application/pdf",
+        });
+    }
+
+    return safe.length ? safe : undefined;
+}
+
 exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
-    const { to, subject, body, documentId, templateKey, templateData } = request.data || {};
+    const { to, subject, body, documentId, templateKey, templateData, attachments } = request.data || {};
 
     if (!to) {
         throw new HttpsError("invalid-argument", "A recipient is required");
@@ -99,6 +132,7 @@ exports.sendEmail = onCall({ ...AUTH_OPTIONS }, async (request) => {
             text: finalBody,
             templateKey,
             templateData,
+            attachments: sanitizeEmailAttachments(attachments),
         });
 
         // A manual reminder starts the same cooldown as the scheduled job, so a

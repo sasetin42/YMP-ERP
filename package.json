@@ -11,13 +11,16 @@
     "genkit:watch": "genkit start -- tsx --watch src/ai/dev.ts",
     "build": "next build",
     "build:safe": "node scripts/safe-build.mjs",
+    "build:check": "node scripts/check-bundle-size.mjs",
+    "bundle:report": "node scripts/check-bundle-size.mjs --report",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke:production": "node scripts/smoke-production-login.mjs",
-    "deploy": "firebase deploy --non-interactive"
+    "deploy": "firebase deploy --non-interactive",
+    "test:rules": "node scripts/test-rules.mjs"
   },
   "engines": {
     "node": "22"
@@ -81,6 +84,8 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.0",
+    "@testing-library/react": "^16.3.3",
     "@types/exceljs": "^0.5.3",
     "@types/node": "^20",
     "@types/papaparse": "^5.3.14",
@@ -90,6 +95,7 @@
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.4",
     "genkit-cli": "^1.0.0",
+    "jsdom": "^31.0.1",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
     "typescript": "^5",

@@ -34,7 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, PlusCircle, Trash2, Search, Printer, FileText, Calendar, WalletCards, Upload, Building2, Download, Users, UserCheck, Loader2, CheckCircle, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, FileUp, FileDown, Edit2, Eye, UserMinus, UserPlus, Rows3, LayoutList } from "lucide-react";
+import { MoreHorizontal, PlusCircle, Trash2, Search, Clock, Printer, FileText, Calendar, WalletCards, Upload, Building2, Download, Users, UserCheck, Loader2, CheckCircle, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, FileUp, FileDown, Edit2, Eye, UserMinus, UserPlus, Rows3, LayoutList } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -45,9 +45,12 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
-import { useCollection, updateDocument, deleteDocument, writeBatchOperation } from '@/lib/firestore';
+import { useCollection, updateDocument, deleteDocument, writeBatchOperation, deleteField } from '@/lib/firestore';
+import { Label } from '@/components/ui/label';
+import { TimePicker24h } from '@/components/ui/time-picker-24h';
 import { useAuthPermission } from '@/hooks/useAuthPermission';
 import { useEmployeeForm, type EmployeeFormData, type Employee } from '@/hooks/useEmployeeForm';
 import { useAuth } from '@/hooks/useAuth';
@@ -100,12 +103,21 @@ export default function EmployeesPage() {
     const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
     const [isBulkDialogOpen, setIsBulkDialogOpen] = useState(false);
     const [newBulkShift, setNewBulkShift] = useState('');
+    const [bulkWindowStart, setBulkWindowStart] = useState('');
+    const [bulkWindowEnd, setBulkWindowEnd] = useState('');
+    const [bulkClearWindow, setBulkClearWindow] = useState(false);
 
     const { toast } = useToast();
 
     const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
     const [dialogMode, setDialogMode] = useState<'add' | 'edit' | 'view' | 'deactivate' | null>(null);
     const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
+    const [customScheduleEmployee, setCustomScheduleEmployee] = useState<Employee | null>(null);
+    const [customScheduleShift, setCustomScheduleShift] = useState('');
+    const [customScheduleStart, setCustomScheduleStart] = useState('');
+    const [customScheduleEnd, setCustomScheduleEnd] = useState('');
+    const [customScheduleClear, setCustomScheduleClear] = useState(false);
+    const [isSavingCustomSchedule, setIsSavingCustomSchedule] = useState(false);
 
     const systemSettings = useMemo(() => systemSettingsData?.find(s => s.id === 'main') || {}, [systemSettingsData]);
 
@@ -141,15 +153,7 @@ export default function EmployeesPage() {
             const departmentMatch = filterDepartment === 'all' || emp.departmentId === filterDepartment;
             return searchMatch && statusMatch && shiftMatch && departmentMatch;
         }).sort((a, b) => {
-            const numA = parseInt((a.empNo || '').replace(/[^0-9]/g, ''), 10);
-            const numB = parseInt((b.empNo || '').replace(/[^0-9]/g, ''), 10);
-            const hasNumA = Number.isFinite(numA);
-            const hasNumB = Number.isFinite(numB);
-
-            if (hasNumA && hasNumB) return numA - numB;
-            if (hasNumA) return -1;
-            if (hasNumB) return 1;
-            return (a.name || '').localeCompare(b.name || '');
+            return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
         });
     }, [employees, searchTerm, filterStatus, filterShift, filterDepartment]);
 
@@ -192,36 +196,106 @@ export default function EmployeesPage() {
     const isSomeFilteredSelected = selectedEmployeeIds.length > 0 && !isAllFilteredSelected;
 
     const handleBulkSaveChanges = () => {
-        if (selectedEmployeeIds.length === 0 || !newBulkShift) return;
+        if (selectedEmployeeIds.length === 0) return;
+
+        const applyShift = !!newBulkShift;
+        const applyWindow = !bulkClearWindow && !!bulkWindowStart && !!bulkWindowEnd;
+        if (!applyShift && !applyWindow && !bulkClearWindow) return;
 
         const { id: toastId, update } = toast({
-            title: <div className="flex items-center gap-2"><Loader2 className="h-5 w-5 animate-spin" /><span>Updating Shifts...</span></div>,
-            description: `Applying new shift to ${selectedEmployeeIds.length} employees.`
+            title: <div className="flex items-center gap-2"><Loader2 className="h-5 w-5 animate-spin" /><span>Updating Employees...</span></div>,
+            description: `Applying changes to ${selectedEmployeeIds.length} employees.`
         });
 
         const updatePromises = selectedEmployeeIds.map(id => {
             const currentEmployee = employees.find(emp => emp.id === id);
-            if (currentEmployee) {
-                return updateDocument('employees', id, { previousShift: currentEmployee.shift, shift: newBulkShift });
+            if (!currentEmployee) return Promise.resolve();
+
+            const changes: Record<string, any> = {};
+            if (applyShift) {
+                changes.previousShift = currentEmployee.shift;
+                changes.shift = newBulkShift;
             }
-            return Promise.resolve();
+            if (applyWindow) {
+                changes.shiftStartTime = bulkWindowStart;
+                changes.shiftEndTime = bulkWindowEnd;
+            }
+            if (bulkClearWindow) {
+                changes.shiftStartTime = deleteField();
+                changes.shiftEndTime = deleteField();
+            }
+
+            return updateDocument('employees', id, changes);
         });
 
         Promise.all(updatePromises).then(() => {
             setTimeout(() => {
+                const parts = [];
+                if (applyShift) parts.push(`shift → ${newBulkShift}`);
+                if (applyWindow) parts.push(`window → ${bulkWindowStart}–${bulkWindowEnd}`);
+                if (bulkClearWindow) parts.push('custom windows cleared');
                 update({
                     id: toastId,
-                    title: <div className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-green-600" /><span>Shifts Updated</span></div>,
-                    description: `Shift updated for ${selectedEmployeeIds.length} employees.`
+                    title: <div className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-green-600" /><span>Employees Updated</span></div>,
+                    description: `${parts.join(', ')} for ${selectedEmployeeIds.length} employee(s).`
                 });
                 setIsBulkDialogOpen(false);
                 setSelectedEmployeeIds([]);
                 setNewBulkShift('');
+                setBulkWindowStart('');
+                setBulkWindowEnd('');
+                setBulkClearWindow(false);
             }, 1000)
-        }).catch(error => {
-            update({ id: toastId, title: 'Error', description: 'Failed to update shifts.', variant: 'destructive' });
+        }).catch(() => {
+            update({ id: toastId, title: 'Error', description: 'Failed to update employees.', variant: 'destructive' });
         });
     }
+
+    const handleOpenCustomSchedule = (emp: Employee) => {
+        setCustomScheduleEmployee(emp);
+        setCustomScheduleShift(emp.shift || '');
+        setCustomScheduleStart(emp.shiftStartTime || (emp as any).shiftWindow?.start || '');
+        setCustomScheduleEnd(emp.shiftEndTime || (emp as any).shiftWindow?.end || '');
+        setCustomScheduleClear(false);
+    };
+
+    const handleSaveCustomSchedule = async () => {
+        if (!customScheduleEmployee) return;
+        setIsSavingCustomSchedule(true);
+        try {
+            const changes: any = {};
+            if (customScheduleShift) {
+                changes.shift = customScheduleShift;
+            }
+            if (customScheduleClear) {
+                changes.shiftStartTime = deleteField();
+                changes.shiftEndTime = deleteField();
+            } else if (customScheduleStart && customScheduleEnd) {
+                changes.shiftStartTime = customScheduleStart;
+                changes.shiftEndTime = customScheduleEnd;
+            } else if (!customScheduleStart && !customScheduleEnd) {
+                // If user emptied both fields, treat as clear
+                changes.shiftStartTime = deleteField();
+                changes.shiftEndTime = deleteField();
+            }
+
+            await updateDocument('employees', customScheduleEmployee.id, changes);
+            toast({
+                title: "Schedule Shift Updated",
+                description: `Custom shift schedule saved for ${customScheduleEmployee.name}.`,
+            });
+            setCustomScheduleEmployee(null);
+        } catch (err) {
+            console.error(err);
+            toast({
+                variant: "destructive",
+                title: "Update Failed",
+                description: "Could not save custom shift schedule.",
+            });
+        } finally {
+            setIsSavingCustomSchedule(false);
+        }
+    };
 
     const handleShiftChange = useCallback(async (employeeId: string, newShift: string) => {
         const employee = employees.find(emp => emp.id === employeeId);
@@ -460,30 +534,58 @@ export default function EmployeesPage() {
         return { active, inactive, onLeave, present, absent };
     }, [employees, dailyAttendance]);
 
+    const activeFilterCount = [filterStatus, filterShift, filterDepartment]
+        .filter((value) => value !== 'all').length;
+
+    const resetFilters = () => {
+        setFilterStatus('all');
+        setFilterShift('all');
+        setFilterDepartment('all');
+    };
+
+    const renderFilters = (showLabels = false) => (
+        <>
+            <div className={showLabels ? 'space-y-2' : 'w-full md:w-[180px]'}>
+                {showLabels && <span className='text-xs font-medium text-muted-foreground'>Status</span>}
+                <Select value={filterStatus} onValueChange={setFilterStatus}>
+                    <SelectTrigger className="w-full rounded-full text-sm"><SelectValue placeholder="Filter by status" /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">All Statuses</SelectItem>
+                        <SelectItem value="Active">Active</SelectItem>
+                        <SelectItem value="Inactive">Inactive</SelectItem>
+                        <SelectItem value="On Leave">On Leave</SelectItem>
+                    </SelectContent>
+                </Select>
+            </div>
+            <div className={showLabels ? 'space-y-2' : 'w-full md:w-[180px]'}>
+                {showLabels && <span className='text-xs font-medium text-muted-foreground'>Work shift</span>}
+                <Select value={filterShift} onValueChange={setFilterShift}>
+                    <SelectTrigger className="w-full rounded-full text-sm"><SelectValue placeholder="Filter by shift" /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">All Shifts</SelectItem>
+                        {(shifts || []).map(s => <SelectItem key={s.id} value={s.name}>{s.name}</SelectItem>)}
+                    </SelectContent>
+                </Select>
+            </div>
+            <div className={showLabels ? 'space-y-2' : 'w-full md:w-[180px]'}>
+                {showLabels && <span className='text-xs font-medium text-muted-foreground'>Section</span>}
+                <Select value={filterDepartment} onValueChange={setFilterDepartment}>
+                    <SelectTrigger className="w-full rounded-full text-sm"><SelectValue placeholder="Filter by section" /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">All Sections</SelectItem>
+                        {(departments || []).map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
+                    </SelectContent>
+                </Select>
+            </div>
+        </>
+    );
+
     return (
         <>
             <div className="space-y-6">
                 <Card className="bg-gradient-to-br from-card to-card/60">
                     <CardHeader className="space-y-4">
-                        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                            <div>
-                                <CardTitle className="text-2xl">Employee Database</CardTitle>
-                                <CardDescription>Manage employee records with Emp. No. as the unique reference.</CardDescription>
-                            </div>
-                            {canManageEmployees && (
-                                <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:flex md:w-auto">
-                                    <Button asChild size="sm" className='h-8 w-full rounded-full bg-primary px-3 text-xs text-white shadow-sm transition-shadow hover:bg-primary/90 hover:shadow-md md:w-auto'>
-                                        <Link href="/dashboard/alphalist">
-                                            <FileText className="mr-1.5 h-3.5 w-3.5" /> Alphalist Report
-                                        </Link>
-                                    </Button>
-                                    <Button onClick={() => handleOpenDialog('add')} size="sm" className='h-8 w-full rounded-full bg-success px-3 text-xs text-white shadow-sm transition-shadow hover:bg-success/90 hover:shadow-md md:w-auto'>
-                                        <PlusCircle className="mr-1.5 h-3.5 w-3.5" /> Add Employee
-                                    </Button>
-                                </div>
-                            )}
-                        </div>
-                        <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-5 pt-4">
+                        <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-5">
                             <StatCard title="Active" value={<>{kpiData.active}</>} icon={UserPlus} color="text-success" />
                             <StatCard title="Inactive" value={<>{kpiData.inactive}</>} icon={UserMinus} color="text-destructive" />
                             <StatCard title="Present" value={<>{kpiData.present}</>} icon={UserCheck} color="text-info" />
@@ -500,64 +602,49 @@ export default function EmployeesPage() {
                                     onChange={e => setSearchTerm(e.target.value)}
                                 />
                             </div>
-                            <Select value={filterStatus} onValueChange={setFilterStatus}>
-                                <SelectTrigger className="w-full md:w-[180px] rounded-full text-sm"><SelectValue placeholder="Filter by status" /></SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">All Statuses</SelectItem>
-                                    <SelectItem value="Active">Active</SelectItem>
-                                    <SelectItem value="Inactive">Inactive</SelectItem>
-                                    <SelectItem value="On Leave">On Leave</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <Select value={filterShift} onValueChange={setFilterShift}>
-                                <SelectTrigger className="w-full md:w-[180px] rounded-full text-sm"><SelectValue placeholder="Filter by shift" /></SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">All Shifts</SelectItem>
-                                    {(shifts || []).map(s => <SelectItem key={s.id} value={s.name}>{s.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
-                            <Select value={filterDepartment} onValueChange={setFilterDepartment}>
-                                <SelectTrigger className="w-full md:w-[180px] rounded-full text-sm"><SelectValue placeholder="Filter by section" /></SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">All Sections</SelectItem>
-                                    {(departments || []).map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
+                            <div className="hidden items-center gap-2 md:flex">
+                                {renderFilters()}
+                            </div>
+                            {canManageEmployees && (
+                                <div className="hidden items-center gap-2 md:flex">
+                                    <Button asChild size="sm" className='h-9 rounded-full bg-primary px-3.5 text-xs text-white shadow-sm transition-shadow hover:bg-primary/90 hover:shadow-md'>
+                                        <Link href="/dashboard/alphalist">
+                                            <FileText className="mr-1.5 h-3.5 w-3.5" /> Alphalist Report
+                                        </Link>
+                                    </Button>
+                                    <Button onClick={() => handleOpenDialog('add')} size="sm" className='h-9 rounded-full bg-success px-3.5 text-xs text-white shadow-sm transition-shadow hover:bg-success/90 hover:shadow-md'>
+                                        <PlusCircle className="mr-1.5 h-3.5 w-3.5" /> Add Employee
+                                    </Button>
+                                </div>
+                            )}
+                            <div className="flex items-center gap-2 md:hidden">
+                                <div className="min-w-0 flex-1">
+                                    <FilterSheet
+                                        activeCount={activeFilterCount}
+                                        onClear={resetFilters}
+                                        title="Employee filters"
+                                        description="Filter the employee database by status, shift, or section."
+                                    >
+                                        {renderFilters(true)}
+                                    </FilterSheet>
+                                </div>
+                                {selectedEmployeeIds.length > 0 && (
+                                    <Button variant="outline" onClick={() => setIsBulkDialogOpen(true)} className="shrink-0 rounded-full px-3 text-sm">
+                                        <Edit2 className="mr-2 h-4 w-4" />
+                                        Bulk Update ({selectedEmployeeIds.length})
+                                    </Button>
+                                )}
+                            </div>
                             {selectedEmployeeIds.length > 0 && (
-                                <Button variant="outline" onClick={() => setIsBulkDialogOpen(true)} className="rounded-full text-sm">
+                                <Button variant="outline" onClick={() => setIsBulkDialogOpen(true)} className="hidden rounded-full text-sm md:inline-flex">
                                     <Edit2 className="mr-2 h-4 w-4" />
-                                    Change Shift ({selectedEmployeeIds.length})
+                                    Bulk Update ({selectedEmployeeIds.length})
                                 </Button>
                             )}
                         </div>
                     </CardHeader>
                     <CardContent className="p-3 sm:p-4">
                         <div className="overflow-hidden rounded-xl border border-border/60 bg-card">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-2">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Table view</p>
-                            <div className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/80 p-0.5" role="group" aria-label="Employee table density">
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant={tableView === 'compact' ? 'secondary' : 'ghost'}
-                                    onClick={() => setTableView('compact')}
-                                    className="h-6 gap-1 rounded-full px-2 text-[10px]"
-                                    aria-pressed={tableView === 'compact'}
-                                >
-                                    <Rows3 className="h-3 w-3" /> Compact
-                                </Button>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant={tableView === 'detailed' ? 'secondary' : 'ghost'}
-                                    onClick={() => setTableView('detailed')}
-                                    className="h-6 gap-1 rounded-full px-2 text-[10px]"
-                                    aria-pressed={tableView === 'detailed'}
-                                >
-                                    <LayoutList className="h-3 w-3" /> Detailed
-                                </Button>
-                            </div>
-                        </div>
                         <Table className={cn('transition-all', tableView === 'compact' ? 'min-w-[720px]' : 'min-w-[980px]')}>
                             <TableHeader>
                                 <TableRow>
@@ -570,14 +657,14 @@ export default function EmployeesPage() {
                                             />
                                         </TableHead>
                                     )}
-                                    <TableHead className="w-[92px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Emp. No.</TableHead>
-                                    <TableHead className="min-w-[220px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employee</TableHead>
+                                    <TableHead className="min-w-[240px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employee</TableHead>
                                     <TableHead className="min-w-[170px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Position</TableHead>
                                     {tableView === 'detailed' && (
                                         <TableHead className="min-w-[145px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Employment</TableHead>
                                     )}
                                     <TableHead className="min-w-[130px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Work Shift</TableHead>
-                                    <TableHead className="min-w-[110px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Status</TableHead>
+                                    <TableHead className="w-[100px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Status</TableHead>
+                                    <TableHead className="w-[110px] uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Alphalist</TableHead>
                                     <TableHead className="w-[56px] pr-4 text-right uppercase text-[10px] text-primary/80 font-semibold tracking-[0.12em]">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
@@ -596,31 +683,28 @@ export default function EmployeesPage() {
                                                 </TableCell>
                                             )}
                                             <TableCell>
-                                                <span
-                                                    className={cn(
-                                                        "inline-flex min-w-[64px] items-center justify-center rounded-md border px-2 py-1 font-mono text-[11px] font-semibold tracking-tight",
-                                                        employee.empNo
-                                                            ? "border-primary/15 bg-primary/[0.04] text-primary"
-                                                            : "border-dashed border-border text-muted-foreground"
-                                                    )}
-                                                    title={employee.empNo ? `Emp. No. ${formatEmpNo(employee.empNo)}` : 'No Emp. No. assigned'}
-                                                >
-                                                    {formatEmpNo(employee.empNo)}
-                                                </span>
-                                            </TableCell>
-                                            <TableCell>
                                                 <div className="flex items-center gap-2.5">
                                                     <Avatar className="h-9 w-9 rounded-xl ring-1 ring-border/60">
                                                         <AvatarImage src={employee.profilePicture} alt={employee.name || ''} data-ai-hint="person face" />
                                                         <AvatarFallback className="rounded-xl bg-primary/10 text-[10px] font-semibold text-primary">{(employee.name || '').split(' ').map(n => n[0]).join('')}</AvatarFallback>
                                                     </Avatar>
                                                     <div className="min-w-0">
-                                                        <Link
-                                                            href={getEmployeePermalink(employee)}
-                                                            className="block max-w-[220px] truncate text-[13px] font-semibold leading-5 hover:text-primary hover:underline transition-colors cursor-pointer"
-                                                        >
-                                                            {employee.name}
-                                                        </Link>
+                                                        <div className="flex items-center gap-1.5">
+                                                            {employee.empNo ? (
+                                                                <span
+                                                                    className="inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none bg-slate-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900"
+                                                                    title={`Emp. No. ${formatEmpNo(employee.empNo)}`}
+                                                                >
+                                                                    {formatEmpNo(employee.empNo)}
+                                                                </span>
+                                                            ) : null}
+                                                            <Link
+                                                                href={getEmployeePermalink(employee)}
+                                                                className="truncate text-[13px] font-semibold leading-5 hover:text-primary hover:underline transition-colors cursor-pointer"
+                                                            >
+                                                                {employee.name}
+                                                            </Link>
+                                                        </div>
                                                         {tableView === 'detailed' && (
                                                             <div className="flex min-w-0 items-center gap-1 text-[10.5px] leading-4 text-muted-foreground" title={employee.email || undefined}>
                                                                 <Mail className="h-3 w-3 shrink-0" />
@@ -678,18 +762,24 @@ export default function EmployeesPage() {
                                                 </Select>
                                             </TableCell>
                                             <TableCell>
-                                                <div className="flex flex-col items-start gap-1">
-                                                    <Badge variant="outline" className={cn('gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium', employee.status === 'Active' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : employee.status === 'On Leave' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-red-200 bg-red-50 text-red-700')}>
-                                                        <span className={cn('h-1.5 w-1.5 rounded-full', employee.status === 'Active' ? 'bg-emerald-500' : employee.status === 'On Leave' ? 'bg-amber-500' : 'bg-red-500')} />
-                                                        {employee.status}
-                                                    </Badge>
-                                                    {tableView === 'detailed' && (
-                                                        <Badge variant="outline" className={cn('gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium', alphalistStatus === 'Completed' ? 'border-green-200 bg-green-50 text-green-700' : 'border-amber-200 bg-amber-50 text-amber-700')} title={`Alphalist: ${alphalistStatus}`}>
-                                                            <span className={cn('h-1 w-1 rounded-full', alphalistStatus === 'Completed' ? 'bg-green-500' : 'bg-amber-500')} />
-                                                            Alphalist: {alphalistStatus}
-                                                        </Badge>
+                                                <Badge variant="outline" className={cn('gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium', employee.status === 'Active' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : employee.status === 'On Leave' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-red-200 bg-red-50 text-red-700')}>
+                                                    <span className={cn('h-1.5 w-1.5 rounded-full', employee.status === 'Active' ? 'bg-emerald-500' : employee.status === 'On Leave' ? 'bg-amber-500' : 'bg-red-500')} />
+                                                    {employee.status}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Badge
+                                                    variant="outline"
+                                                    className={cn(
+                                                        'gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium',
+                                                        alphalistStatus === 'Completed'
+                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                            : 'border-amber-200 bg-amber-50 text-amber-800'
                                                     )}
-                                                </div>
+                                                >
+                                                    <span className={cn('h-1.5 w-1.5 rounded-full', alphalistStatus === 'Completed' ? 'bg-emerald-500' : 'bg-amber-500')} />
+                                                    {alphalistStatus === 'Completed' ? 'Complete' : 'Incomplete'}
+                                                </Badge>
                                             </TableCell>
                                             <TableCell className="pr-4 text-right">
                                                 <DropdownMenu>
@@ -801,21 +891,176 @@ export default function EmployeesPage() {
                 </AlertDialogContent>
             </AlertDialog>
 
+            <Dialog open={customScheduleEmployee !== null} onOpenChange={(open) => !open && setCustomScheduleEmployee(null)}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Clock className="h-5 w-5 text-primary" />
+                            Custom Schedule Shift
+                        </DialogTitle>
+                        <DialogDescription>
+                            Configure a personalized shift window for <strong className="text-foreground">{customScheduleEmployee?.name}</strong>.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 py-2">
+                        <div className="space-y-2">
+                            <Label htmlFor="custom-emp-shift">Work Shift</Label>
+                            <Select value={customScheduleShift} onValueChange={setCustomScheduleShift}>
+                                <SelectTrigger id="custom-emp-shift">
+                                    <SelectValue placeholder="Select shift" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {(shifts || []).map(s => (
+                                        <SelectItem key={s.id} value={s.name}>{s.name}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                                <Label>Custom Shift Window</Label>
+                                <span className="text-xs text-muted-foreground">24-hour format</span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                    <span className="text-xs font-medium text-muted-foreground">Start Time</span>
+                                    <TimePicker24h
+                                        ariaLabelPrefix="Custom shift start"
+                                        value={customScheduleStart}
+                                        onChange={(val) => {
+                                            setCustomScheduleStart(val);
+                                            if (val) setCustomScheduleClear(false);
+                                        }}
+                                        disabled={customScheduleClear}
+                                        className="w-full"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <span className="text-xs font-medium text-muted-foreground">End Time</span>
+                                    <TimePicker24h
+                                        ariaLabelPrefix="Custom shift end"
+                                        value={customScheduleEnd}
+                                        onChange={(val) => {
+                                            setCustomScheduleEnd(val);
+                                            if (val) setCustomScheduleClear(false);
+                                        }}
+                                        disabled={customScheduleClear}
+                                        className="w-full"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="pt-1">
+                            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                                <Checkbox
+                                    checked={customScheduleClear}
+                                    onCheckedChange={(checked) => {
+                                        const on = checked === true;
+                                        setCustomScheduleClear(on);
+                                        if (on) {
+                                            setCustomScheduleStart('');
+                                            setCustomScheduleEnd('');
+                                        }
+                                    }}
+                                />
+                                Reset to company default (clear custom window)
+                            </label>
+                        </div>
+
+                        <p className="text-[11px] text-muted-foreground bg-muted/40 p-2.5 rounded-lg border border-border/60">
+                            Custom shift windows override company defaults in Attendance computation, Live QR feeds, and Payroll reports.
+                        </p>
+                    </div>
+                    <DialogFooter className="gap-2 sm:gap-0">
+                        <Button variant="outline" onClick={() => setCustomScheduleEmployee(null)}>
+                            Cancel
+                        </Button>
+                        <Button onClick={handleSaveCustomSchedule} disabled={isSavingCustomSchedule}>
+                            {isSavingCustomSchedule ? (
+                                <>
+                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...
+                                </>
+                            ) : (
+                                "Save Schedule"
+                            )}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
             <Dialog open={isBulkDialogOpen} onOpenChange={setIsBulkDialogOpen}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle>Bulk Change Shift</DialogTitle>
+                        <DialogTitle>Bulk Update</DialogTitle>
                         <DialogDescription>
-                            Assign a new shift to all {selectedEmployeeIds.length} selected employees.
+                            Apply the same shift and/or custom shift window to all {selectedEmployeeIds.length} selected employees.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="p-4 space-y-2">
-                        <Select value={newBulkShift} onValueChange={setNewBulkShift}>
-                            <SelectTrigger id="bulk-shift"><SelectValue placeholder="Select a new shift" /></SelectTrigger>
-                            <SelectContent>
-                                {(shifts || []).map(s => <SelectItem key={s.id} value={s.name}>{s.name}</SelectItem>)}
-                            </SelectContent>
-                        </Select>
+                    <div className="space-y-4 py-2">
+                        <div className="space-y-2">
+                            <Label htmlFor="bulk-shift">
+                                Shift
+                                <span className="ml-1 text-xs font-normal text-muted-foreground">(optional)</span>
+                            </Label>
+                            <Select value={newBulkShift} onValueChange={setNewBulkShift}>
+                                <SelectTrigger id="bulk-shift"><SelectValue placeholder="Keep the current shift" /></SelectTrigger>
+                                <SelectContent>
+                                    {(shifts || []).map(s => <SelectItem key={s.id} value={s.name}>{s.name}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label>
+                                Custom Shift Window
+                                <span className="ml-1 text-xs font-normal text-muted-foreground">(optional)</span>
+                            </Label>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                    <span className="text-xs font-medium text-muted-foreground">Start Time</span>
+                                    <TimePicker24h
+                                        ariaLabelPrefix="Bulk shift start"
+                                        value={bulkWindowStart}
+                                        onChange={(val) => { setBulkWindowStart(val); if (val) setBulkClearWindow(false); }}
+                                        disabled={bulkClearWindow}
+                                        className="w-full"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <span className="text-xs font-medium text-muted-foreground">End Time</span>
+                                    <TimePicker24h
+                                        ariaLabelPrefix="Bulk shift end"
+                                        value={bulkWindowEnd}
+                                        onChange={(val) => { setBulkWindowEnd(val); if (val) setBulkClearWindow(false); }}
+                                        disabled={bulkClearWindow}
+                                        className="w-full"
+                                    />
+                                </div>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                                Overrides each selected employee&apos;s shift template and the company default hours. Both times are required to apply.
+                            </p>
+                            <label className="flex items-center gap-2 text-sm">
+                                <Checkbox
+                                    checked={bulkClearWindow}
+                                    onCheckedChange={(checked) => {
+                                        const on = checked === true;
+                                        setBulkClearWindow(on);
+                                        if (on) {
+                                            setBulkWindowStart('');
+                                            setBulkWindowEnd('');
+                                        }
+                                    }}
+                                />
+                                Clear custom windows (fall back to the assigned shift)
+                            </label>
+                        </div>
+
+                        <p className="text-[11px] text-muted-foreground">
+                            {selectedEmployeeIds.length} employee(s) selected. Blank fields are left untouched.
+                        </p>
                     </div>
                     <DialogFooter>
                         <Button onClick={handleBulkSaveChanges}>

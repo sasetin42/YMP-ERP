@@ -642,8 +642,10 @@ export default function HrmSettingsPage() {
                                 <CardTitle>Work Schedules</CardTitle>
                                 <CardDescription>
                                     Define the standard working hours for day and night shifts across the company.
+                                    These windows are the defaults used by the QR Attendance terminal, attendance reports and payroll;
+                                    a custom shift template overrides them for an individual employee.
                                     <span className="block text-xs text-muted-foreground mt-1">
-                                        ⏰ Times are in 24-hour military format (HH:mm)
+                                        ⏰ Times are in 24-hour military format (HH:mm) · cross-midnight windows such as 20:00–05:00 are supported
                                     </span>
                                 </CardDescription>
                             </CardHeader>
@@ -685,6 +687,23 @@ export default function HrmSettingsPage() {
                                             />
                                         </div>
                                     </div>
+                                </div>
+                                <div className="space-y-2 border-t pt-4">
+                                    <Label htmlFor="required-daily-hours">Required Daily Hours</Label>
+                                    <Input
+                                        id="required-daily-hours"
+                                        type="number"
+                                        min={1}
+                                        max={24}
+                                        step={0.5}
+                                        value={salaryConfig.workHoursPerDay}
+                                        onChange={(e) => handleWorkHoursChange(e.target.value)}
+                                        className="max-w-[160px]"
+                                    />
+                                    <p className="text-xs text-muted-foreground">
+                                        Hours an employee must render to complete a day (default 8). Everything past this is overtime;
+                                        shorter days are never marked late or undertime.
+                                    </p>
                                 </div>
                             </CardContent>
                             <CardFooter>
@@ -1160,9 +1179,9 @@ export default function HrmSettingsPage() {
                                         max="28"
                                         value={salaryConfig.semiMonthlyCutoff || 0}
                                         onChange={(e) => handleCutoffChange(e.target.value)}
-                                        placeholder="e.g., 15"
+                                        placeholder="e.g., 10 / 25"
                                     />
-                                    <p className="text-sm text-muted-foreground">The day the first semi-monthly period ends (e.g., 15). The second period will run from the next day to the end of the month.</p>
+                                    <p className="text-sm text-muted-foreground">First Cutoff runs from 26th (previous month) to 10th. Second Cutoff runs from 11th to 25th.</p>
                                 </div>
                             </div>
                             <div className="flex items-center space-x-4 rounded-md border p-4">

@@ -196,6 +196,106 @@ export const isTransactionBeforeDate = (
     }
 };
 
+export interface ShiftDayWindow {
+    start?: string | null;
+    end?: string | null;
+    isNight?: boolean;
+}
+
+/** "HH:mm" → minutes since midnight, or null when the value is unusable. */
+const clockMinutes = (value?: string | null): number | null => {
+    if (!value) return null;
+    const match = value.match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes) || hours > 23 || minutes > 59) {
+        return null;
+    }
+    return hours * 60 + minutes;
+};
+
+const previousDateKey = (now: Date): string => {
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    return getLocalDateString(yesterday);
+};
+
+/**
+ * Shift day derived from the employee's own window.
+ *
+ * Only a window that crosses midnight can belong to the previous calendar
+ * date. While the clock is still before the window closes (`end + grace`) — or
+ * before the company cutover that ends the overnight attendance day — the
+ * record belongs to the shift that started the evening before. Once tonight's
+ * window opens, the new shift day begins.
+ */
+export const getWindowShiftDayKey = (
+    now: Date,
+    window: ShiftDayWindow,
+    graceMinutes: number = 0,
+    cutoverMinutes: number = 14 * 60
+): string => {
+    const start = clockMinutes(window.start);
+    const end = clockMinutes(window.end);
+    if (start === null || end === null) return getLocalDateString(now);
+
+    const crossesMidnight = start > end || (start === end && !!window.isNight);
+    if (!crossesMidnight) return getLocalDateString(now);
+
+    const minutes = now.getHours() * 60 + now.getMinutes();
+
+    // The evening part of the window is always a new shift day.
+    if (minutes >= start) return getLocalDateString(now);
+
+    const grace = Math.max(0, Number(graceMinutes) || 0);
+    if (minutes <= end + grace) return previousDateKey(now);
+    if (minutes < cutoverMinutes) return previousDateKey(now);
+
+    return getLocalDateString(now);
+};
+
+/**
+ * The live shift day for one employee.
+ *
+ * When the caller knows the employee's real window (`employeeShiftWindow`),
+ * that window decides the day, so a custom 22:00–06:00 schedule — or a shift
+ * template that crosses midnight under any name — files its 05:00 clock-out on
+ * the start date. Callers that only have a shift name keep the name/14:00
+ * cutoff rule as a fallback.
+ */
+export const resolveShiftDay = (
+    now: Date,
+    shiftName: string,
+    window?: ShiftDayWindow | null,
+    graceMinutes: number = 0
+): string => {
+    if (window?.start && window?.end) {
+        return getWindowShiftDayKey(now, window, graceMinutes);
+    }
+    return getLogicalDate(now, shiftName);
+};
+
+/**
+ * Resolves the attendance document an employee's current shift belongs to.
+ *
+ * A shift is one attendance day, filed under the date it started: clocking out
+ * at 05:00 on the 10th still writes to the 9th. Viewing that shift "today"
+ * therefore has to read the previous calendar document. Browsing a historical
+ * date always uses the date the user picked.
+ */
+export const resolveShiftDayKey = (
+    now: Date,
+    shiftName: string,
+    selectedDate: Date = now,
+    window?: ShiftDayWindow | null,
+    graceMinutes: number = 0
+): string => {
+    const selectedKey = getLocalDateString(selectedDate);
+    if (selectedKey !== getLocalDateString(now)) return selectedKey;
+    return resolveShiftDay(now, shiftName, window, graceMinutes);
+};
+
 export const getLogicalDate = (now: Date, shiftName: string): string => {
     const isNightShift = shiftName.toLowerCase().includes('night');
 

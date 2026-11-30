@@ -7,6 +7,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -221,39 +222,68 @@ function LedgerSummaryContent() {
                     </div>
                 </CardHeader>
                 <CardContent className="p-0">
-                    
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Account Name</TableHead>
-                                <TableHead>Name</TableHead>
-                                <TableHead>Transaction Type</TableHead>
-                                <TableHead>Transaction Date</TableHead>
-                                <TableHead className="text-right">Debit</TableHead>
-                                <TableHead className="text-right">Credit</TableHead>
-                                <TableHead className="text-right">Balance</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {filteredLedger.length > 0 ? filteredLedger.map((row, index) => (
-                                <TableRow key={index}>
-                                    <TableCell>{row.accountName}</TableCell>
-                                    <TableCell>{row.name}</TableCell>
-                                    <TableCell>{row.transactionType}</TableCell>
-                                    <TableCell>{row.transactionDate}</TableCell>
-                                    <TableCell className="text-right">₱{row.debit > 0 ? row.debit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}</TableCell>
-                                    <TableCell className="text-right">₱{row.credit > 0 ? row.credit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}</TableCell>
-                                    <TableCell className="text-right font-medium">₱{row.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                    <div className="mx-6 mb-6 overflow-hidden rounded-lg border border-border/70">
+                        <Table>
+                            <TableHeader className="bg-muted/50">
+                                <TableRow className="hover:bg-transparent">
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Account Name</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Name</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Transaction Type</TableHead>
+                                    <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Transaction Date</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Debit</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Credit</TableHead>
+                                    <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Balance</TableHead>
                                 </TableRow>
-                            )) : (
-                                <TableRow>
-                                    <TableCell colSpan={7} className="text-center h-24">
-                                        No transactions found for the selected criteria.
-                                    </TableCell>
-                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {filteredLedger.length > 0 ? filteredLedger.map((row, index) => (
+                                    <TableRow key={index} className="transition-colors hover:bg-muted/35">
+                                        <TableCell className="py-2.5 text-[12px] font-medium text-foreground">{row.accountName}</TableCell>
+                                        <TableCell className="py-2.5 text-[12px] text-foreground/90">{row.name}</TableCell>
+                                        <TableCell className="py-2.5 text-[12px]">
+                                            <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                                                {row.transactionType}
+                                            </span>
+                                        </TableCell>
+                                        <TableCell className="py-2.5 font-mono text-[12px] tabular-nums text-muted-foreground">{row.transactionDate}</TableCell>
+                                        <TableCell className={cn("py-2.5 text-right font-mono text-[12px] tabular-nums", row.debit > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
+                                            ₱{row.debit > 0 ? row.debit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}
+                                        </TableCell>
+                                        <TableCell className={cn("py-2.5 text-right font-mono text-[12px] tabular-nums", row.credit > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
+                                            ₱{row.credit > 0 ? row.credit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-foreground">
+                                            ₱{row.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </TableCell>
+                                    </TableRow>
+                                )) : (
+                                    <TableRow>
+                                        <TableCell colSpan={7} className="h-24 text-center text-[12px] text-muted-foreground">
+                                            No transactions found for the selected criteria.
+                                        </TableCell>
+                                    </TableRow>
+                                )}
+                            </TableBody>
+                            {filteredLedger.length > 0 && (
+                                <TableFooter>
+                                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                                        <TableCell colSpan={4} className="py-2.5 text-[12px] font-semibold text-foreground">
+                                            Totals ({filteredLedger.length} {filteredLedger.length === 1 ? 'entry' : 'entries'})
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-foreground">
+                                            ₱{filteredLedger.reduce((sum, r) => sum + (r.debit || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-foreground">
+                                            ₱{filteredLedger.reduce((sum, r) => sum + (r.credit || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </TableCell>
+                                        <TableCell className="py-2.5 text-right font-mono text-[12px] font-bold tabular-nums text-primary">
+                                            ₱{filteredLedger[filteredLedger.length - 1].balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </TableCell>
+                                    </TableRow>
+                                </TableFooter>
                             )}
-                        </TableBody>
-                    </Table>
+                        </Table>
+                    </div>
                 </CardContent>
             </Card>
         </div>

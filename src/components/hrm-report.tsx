@@ -20,7 +20,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/
 import { Bar, BarChart, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { Badge } from '@/components/ui/badge';
 import { Building2, Users, CalendarOff, Banknote, ClipboardList, FileText } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { Button } from './ui/button';
 import { useCollection } from '@/lib/firestore';
 
@@ -150,7 +150,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
         body: filteredData.filteredPayroll.map(run => [
             run.id,
             run.period,
-            `₱${run.totalPayout.toLocaleString('en-US', {minimumFractionDigits: 2})}`
+            formatCurrency(run.totalPayout)
         ]),
         theme: 'striped',
         headStyles: { fillColor: [37, 99, 235] },
@@ -214,7 +214,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
                     <Banknote className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                    <div className="text-2xl font-bold">₱{totalPayrollDisbursed.toLocaleString()}</div>
+                    <div className="text-2xl font-bold">{formatCurrency(totalPayrollDisbursed)}</div>
                      <p className="text-xs text-muted-foreground">Disbursed this period</p>
                 </CardContent>
             </Card>
@@ -364,7 +364,7 @@ export function HrmReport({ dateRange }: HrmReportProps) {
                                     <div className="font-medium">{run.id}</div>
                                     <div className="text-xs text-muted-foreground">{run.period}</div>
                                 </TableCell>
-                                <TableCell className="text-right font-semibold">₱{run.totalPayout.toLocaleString()}</TableCell>
+                                <TableCell className="text-right font-semibold">{formatCurrency(run.totalPayout)}</TableCell>
                               </TableRow>
                             ))}
                              {filteredData.filteredPayroll.length === 0 && (

@@ -44,15 +44,6 @@ export default function LoginPage() {
           </Alert>
         )}
 
-        <div className="rounded-lg border border-border/70 bg-muted/40 p-3 text-[12px] leading-relaxed text-muted-foreground">
-          <p className="font-semibold text-foreground">Employee sign-in</p>
-          <p>
-            Sign in with your company email address. New employee accounts start with the default password{' '}
-            <span className="font-mono font-semibold text-foreground">123456</span>. Change it from{' '}
-            <span className="font-medium text-foreground">My Account &rarr; Account &amp; Security</span> after your first sign-in.
-          </p>
-        </div>
-
         <div className="space-y-2">
           <Label htmlFor="email">Email address</Label>
           <div className="relative">

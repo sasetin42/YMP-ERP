@@ -9,11 +9,12 @@ import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import QRCode from 'react-qr-code';
-import { Trash2, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, Building2, Calendar, Clock, User, FileText, HandCoins, ChevronDown, Download, ExternalLink } from 'lucide-react';
+import { Trash2, Edit, UserX, Briefcase, Info, TrendingUp, TrendingDown, DollarSign, University, Link as LinkIcon, Mail, Phone, Home, Heart, Flag, Building2, Calendar, Clock, User, FileText, HandCoins, ChevronDown, Download, ExternalLink, QrCode, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { getEmployeePermalink } from '@/lib/employeePermalink';
+import { getEmployeeQrValue } from '@/lib/employee-qr';
 import { format } from 'date-fns';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import type { Employee } from '@/hooks/useEmployeeForm';
 import { Progress } from './ui/progress';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
@@ -39,6 +40,7 @@ const InfoField = ({ label, value, icon: Icon, className }: { label:string, valu
 
 export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDelete }: EmployeeViewProps) {
     const qrCodeRef = useRef<HTMLDivElement>(null);
+    const qrValue = getEmployeeQrValue(employee);
 
     const handleDownloadQr = () => {
         if (qrCodeRef.current === null) {
@@ -60,16 +62,16 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
     return (
         <>
         <DialogHeader>
-            <div className="flex items-start justify-between gap-4">
-                 <div className="flex items-center gap-4">
-                    <div className="relative">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+                 <div className="flex min-w-0 items-center gap-4">
+                    <div className="relative shrink-0">
                         <Avatar className="h-24 w-24 border-4 border-white shadow-lg hover:scale-105 transition-transform duration-300">
                             <AvatarImage src={employee.profilePicture} alt={employee.name} data-ai-hint="person face" />
                             <AvatarFallback className="text-3xl">{(employee.name || '').split(' ').map(n=>n[0]).join('')}</AvatarFallback>
                         </Avatar>
                     </div>
-                    <div>
-                        <DialogTitle className="text-3xl font-bold">{employee.name}</DialogTitle>
+                    <div className="min-w-0">
+                        <DialogTitle className="truncate text-2xl font-bold sm:text-3xl">{employee.name}</DialogTitle>
                         <DialogDescription className="text-base text-muted-foreground">
                             {employee.designation} | Emp. No. {employee.empNo || '—'}
                         </DialogDescription>
@@ -86,12 +88,62 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                         </div>
                     </div>
                 </div>
-                 <div className="flex flex-col items-center gap-2">
-                    <div ref={qrCodeRef} className="p-2 border rounded-lg bg-white shadow-md">
-                        <QRCode value={employee.empNo || employee.employeeId || ''} size={80} />
+                 <div className="flex w-full flex-col items-center gap-2 sm:w-auto sm:shrink-0">
+                    <div
+                        ref={qrCodeRef}
+                        className="relative w-[190px] max-w-full overflow-hidden rounded-2xl bg-[#071426] text-white shadow-[0_18px_45px_-18px_rgba(2,6,23,0.85)] ring-1 ring-slate-900/10"
+                    >
+                        <div className="pointer-events-none absolute -left-10 -top-12 h-32 w-32 rounded-full bg-cyan-400/20 blur-2xl" />
+                        <div className="pointer-events-none absolute -bottom-14 -right-10 h-36 w-36 rounded-full bg-emerald-400/15 blur-2xl" />
+                        <div className="relative p-3">
+                            <div className="flex items-center gap-2">
+                                <div className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-cyan-300 to-emerald-400 text-[9px] font-black tracking-tight text-[#04101f]">
+                                    YMP
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-[7px] font-semibold uppercase tracking-[0.22em] text-cyan-200/65">Employee access</p>
+                                    <p className="truncate text-[10px] font-semibold text-white/90">Attendance badge</p>
+                                </div>
+                                <span className="ml-auto flex h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]" />
+                            </div>
+
+                            <div className="mt-3 rounded-xl bg-white p-2.5 shadow-inner">
+                                {qrValue ? (
+                                    <QRCode
+                                        value={qrValue}
+                                        size={132}
+                                        level="M"
+                                        bgColor="#ffffff"
+                                        fgColor="#071426"
+                                        className="h-auto w-full"
+                                    />
+                                ) : (
+                                    <div className="grid aspect-square place-items-center rounded-lg bg-slate-100 text-slate-400">
+                                        <QrCode className="h-12 w-12" />
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="mt-3 min-w-0">
+                                <p className="truncate text-[11px] font-semibold leading-tight text-white">{employee.name}</p>
+                                <p className="mt-0.5 truncate text-[8px] uppercase tracking-[0.16em] text-white/45">
+                                    {employee.designation || 'Employee'}
+                                </p>
+                            </div>
+
+                            <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                                <span className="truncate font-mono text-[9px] font-semibold text-cyan-200">
+                                    {qrValue || 'NO EMPLOYEE ID'}
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1 text-[7px] font-semibold uppercase tracking-[0.12em] text-white/45">
+                                    <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" />
+                                    Scan at terminal
+                                </span>
+                            </div>
+                        </div>
                     </div>
-                    <Button variant="outline" size="sm" className="w-full" onClick={handleDownloadQr}>
-                        <Download className="mr-2 h-4 w-4" /> Download QR
+                    <Button variant="outline" size="sm" className="w-[190px] max-w-full" onClick={handleDownloadQr} disabled={!qrValue}>
+                        <Download className="mr-2 h-4 w-4" /> Download badge
                     </Button>
                 </div>
             </div>
@@ -199,17 +251,17 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                                     <div key={loan.id} className="space-y-3 text-sm p-4 border rounded-lg shadow-sm">
                                         <p className="font-semibold text-base text-foreground/80">{loan.name}</p>
                                         <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-                                            <p><span className="text-muted-foreground">Principal:</span> ₱{loan.principalAmount.toLocaleString()}</p>
+                                            <p><span className="text-muted-foreground">Principal:</span> {formatCurrency(loan.principalAmount)}</p>
                                             <p><span className="text-muted-foreground">Term:</span> {loan.loanTerm} mos.</p>
-                                            <p><span className="text-muted-foreground">Amortization (per cutoff):</span> ₱{amortizationPerCutoff.toLocaleString('en-US', {minimumFractionDigits: 2})}</p>
+                                            <p><span className="text-muted-foreground">Amortization (per cutoff):</span> {formatCurrency(amortizationPerCutoff)}</p>
                                             <p><span className="text-muted-foreground">Start:</span> {format(new Date(loan.startDate), 'MMM yyyy')}</p>
-                                            <p><span className="font-semibold text-primary">Paid:</span> <span className="font-semibold text-primary">₱{loan.paidAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></p>
-                                            <p className="font-bold"><span className="text-muted-foreground">Balance:</span> <span className="text-red-600">₱{balance.toLocaleString('en-US', {minimumFractionDigits: 2})}</span></p>
+                                            <p><span className="font-semibold text-primary">Paid:</span> <span className="font-semibold text-primary">{formatCurrency(loan.paidAmount)}</span></p>
+                                            <p className="font-bold"><span className="text-muted-foreground">Balance:</span> <span className="text-red-600">{formatCurrency(balance)}</span></p>
                                         </div>
                                         <div className="pt-2">
                                             <Progress value={percentagePaid} />
                                             <div className="flex justify-between mt-1 text-xs text-muted-foreground">
-                                                <span>Balance: ₱{balance.toLocaleString()}</span>
+                                                <span>Balance: {formatCurrency(balance)}</span>
                                                 <span className="font-medium text-green-700">{percentagePaid.toFixed(1)}% Paid</span>
                                             </div>
                                         </div>
@@ -225,7 +277,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                             <h4 className="font-semibold text-muted-foreground flex items-center gap-1.5 border-b pb-2"><TrendingUp className="h-4 w-4 text-primary" /> Allowances</h4>
                             {(employee.assignedAllowances && employee.assignedAllowances.length > 0) ? (
                                 <ul className="list-disc list-inside text-xs space-y-1">
-                                    {employee.assignedAllowances.map((item: any) => <li key={item.id}>{item.name}: ₱{item.amount.toLocaleString()}</li>)}
+                                    {employee.assignedAllowances.map((item: any) => <li key={item.id}>{item.name}: {formatCurrency(item.amount)}</li>)}
                                 </ul>
                             ) : (<p className="text-xs text-muted-foreground pl-5">• None</p>)}
                         </div>
@@ -233,7 +285,7 @@ export function EmployeeView({ employee, leaveTypes, onEdit, onDeactivate, onDel
                             <h4 className="font-semibold text-muted-foreground flex items-center gap-1.5 border-b pb-2"><TrendingDown className="h-4 w-4 text-primary" /> Deductions</h4>
                             {(employee.assignedDeductions && employee.assignedDeductions.length > 0) ? (
                                 <ul className="list-disc list-inside text-xs space-y-1">
-                                    {employee.assignedDeductions.map((item: any) => <li key={item.id}>{item.name}: ₱{item.amount.toLocaleString()}</li>)}
+                                    {employee.assignedDeductions.map((item: any) => <li key={item.id}>{item.name}: {formatCurrency(item.amount)}</li>)}
                                 </ul>
                             ) : (<p className="text-xs text-muted-foreground pl-5">• None</p>)}
                         </div>

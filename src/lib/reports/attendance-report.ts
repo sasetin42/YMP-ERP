@@ -8,6 +8,7 @@
 import { format } from 'date-fns';
 import { setDocument } from '@/lib/firestore';
 import { sendEmail } from '@/lib/cloudFunctions';
+import { DEFAULT_WORK_HOURS_PER_DAY, formatMinutes, recordWorkedMinutes } from '@/lib/attendance-logic';
 
 export interface AttendanceRosterEntry {
   employeeId: string;
@@ -18,6 +19,10 @@ export interface AttendanceRosterEntry {
   timeIn: string | null;
   timeOut: string | null;
   isLate: boolean;
+  /** Net rendered minutes across every session of the day. */
+  workedMinutes: number;
+  /** Minutes rendered beyond the required daily hours. */
+  overtimeMinutes: number;
 }
 
 export interface DepartmentBreakdown {
@@ -49,6 +54,16 @@ const secondsOf = (value?: string | null) => {
 export function resolveShiftTimes(record: any): { timeIn: string | null; timeOut: string | null } {
   let timeIn: string | null = null;
   let timeOut: string | null = null;
+
+  // Every session of the day counts: show the first clock-in and the latest out.
+  if (Array.isArray(record?.sessions) && record.sessions.length) {
+    const sessions = record.sessions.filter((session: any) => session?.clockIn);
+    const lastCompleted = [...sessions].reverse().find((session: any) => session?.clockOut);
+    return {
+      timeIn: sessions[0]?.clockIn || null,
+      timeOut: lastCompleted?.clockOut || null,
+    };
+  }
 
   if (record?.dayShift) {
     timeIn = record.dayShift.clockIn || null;
@@ -82,6 +97,7 @@ export function buildAttendanceReport(
   employees: any[],
   attendanceRecords: Record<string, any>,
   dateKey: string,
+  salaryConfig?: any,
 ): { summary: AttendanceReportSummary; csv: string; rows: AttendanceRosterEntry[] } {
   const dayRecords = attendanceRecords?.[dateKey] || {};
 
@@ -90,17 +106,25 @@ export function buildAttendanceReport(
     .map((emp) => {
       const record = dayRecords[emp.id];
       const { timeIn, timeOut } = resolveShiftTimes(record);
-      const isLate = !!timeIn && secondsOf(timeIn) > 8 * 3600 + 15 * 60; // 08:15 grace
+      const shift = emp.shift || 'Day Shift';
+      // Flexible 8-hour policy: lateness is never charged; only overtime is.
+      const isLate = false;
+      const workedMinutes = recordWorkedMinutes(record, shift, salaryConfig);
+      const requiredWorkMinutes =
+        (salaryConfig?.workHoursPerDay || DEFAULT_WORK_HOURS_PER_DAY) * 60;
+      const overtimeMinutes = Math.max(0, workedMinutes - requiredWorkMinutes);
 
       return {
         employeeId: emp.id,
         empNo: emp.empNo || emp.employeeId || emp.id,
         name: emp.name || 'Unnamed employee',
         department: (emp.department || 'Unassigned').trim() || 'Unassigned',
-        shift: emp.shift || 'Day Shift',
+        shift,
         timeIn,
         timeOut,
         isLate,
+        workedMinutes,
+        overtimeMinutes,
       };
     });
 
@@ -150,7 +174,7 @@ export function buildAttendanceReport(
     ]),
     ['All departments', String(totalEmployees), String(present), String(late), String(summary.absent)],
     [],
-    ['Employee', 'Employee No', 'Department', 'Shift', 'Time In', 'Time Out', 'Hours', 'Status', 'Late'],
+    ['Employee', 'Employee No', 'Department', 'Shift', 'Time In', 'Time Out', 'Hours', 'Overtime', 'Status', 'Late'],
   ];
 
   departments.forEach((dept) => {
@@ -165,7 +189,8 @@ export function buildAttendanceReport(
           row.shift,
           row.timeIn || '—',
           row.timeOut || '—',
-          hoursBetween(row.timeIn, row.timeOut),
+          row.workedMinutes > 0 ? formatMinutes(row.workedMinutes) : hoursBetween(row.timeIn, row.timeOut),
+          row.overtimeMinutes > 0 ? formatMinutes(row.overtimeMinutes) : '—',
           row.timeOut ? 'Clocked out' : row.timeIn ? 'Clocked in' : 'Absent',
           row.isLate ? 'Yes' : 'No',
         ]);
@@ -187,6 +212,7 @@ export async function generateAttendanceReport(options: {
   dateKey?: string;
   recipients?: string;
   source?: 'scheduled' | 'manual';
+  salaryConfig?: any;
 }): Promise<{ dateKey: string; summary: AttendanceReportSummary; emailStatus: string }> {
   const dateKey = options.dateKey || format(new Date(), 'yyyy-MM-dd');
 
@@ -195,7 +221,12 @@ export async function generateAttendanceReport(options: {
     return acc;
   }, {});
 
-  const { summary, csv } = buildAttendanceReport(options.employees || [], records, dateKey);
+  const { summary, csv } = buildAttendanceReport(
+    options.employees || [],
+    records,
+    dateKey,
+    options.salaryConfig,
+  );
 
   const recipients = String(options.recipients || '')
     .split(/[,;\s]+/)

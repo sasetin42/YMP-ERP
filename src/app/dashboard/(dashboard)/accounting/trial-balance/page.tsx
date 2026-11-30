@@ -53,7 +53,8 @@ import { useAuthSession } from '@/hooks/useAuthSession';
 import { format, startOfMonth, endOfMonth, isWithinInterval, parseISO, subYears, addYears } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { isTransactionInDateRange, isTransactionBeforeDate, getActiveFiscalYear } from '@/lib/time-utils';
-import ExcelJS from 'exceljs';
+// exceljs pulls in ~1 MB of workbook code; import it only when the user
+// actually asks for an export.
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { useToast } from '@/hooks/use-toast';
 
@@ -575,6 +576,7 @@ export default function TrialBalancePage() {
 
   // Export to ExcelJS Workbook
   const handleExportToExcel = async () => {
+    const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Trial Balance');
 

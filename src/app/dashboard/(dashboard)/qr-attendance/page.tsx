@@ -9,18 +9,52 @@ import { useToast } from "@/hooks/use-toast";
 import { useCollection, useQueryCollection, setDocument } from '@/lib/firestore';
 import { format } from 'date-fns';
 import { QrScanner } from '@/components/qr-scanner';
+import { LogicOwlScannerCard } from '@/components/logicowl-barcode-scanner';
+import { LOGICOWL_SELF_TEST_CODE, useLogicOwlScanner } from '@/hooks/use-logicowl-scanner';
+import {
+    MAX_SCAN_TRACE,
+    SCAN_HISTORY_STORAGE_KEY,
+    SCAN_TRACE_DAY_KEY,
+    SCAN_TRACE_STORAGE_KEY,
+    parseStoredScanTrace,
+    serializeScanTrace,
+    type ScanTraceEntry,
+} from '@/lib/scanner-trace';
+import { DailyCheckInGenerator } from '@/components/qr-attendance/daily-checkin-generator';
+import { IdBadgeStudio } from '@/components/qr-attendance/id-badge-studio';
+import { NumpadEntry } from '@/components/qr-attendance/numpad-entry';
 import { KioskClock } from '@/components/kiosk-clock';
 import { KioskScreensaver } from '@/components/kiosk-screensaver';
+import { OfflineWarmPages } from '@/components/offline-warm-pages';
 import { audioFeedback } from '@/lib/audio-feedback';
 import { errorEmitter } from '@/lib/firebase/error-emitter';
 import { FirestorePermissionError } from '@/lib/firebase/errors';
 import { auth, getDb } from '@/lib/firebase/config';
 import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
-import { doc, onSnapshot, where, documentId } from 'firebase/firestore';
-import { validateShiftTime } from '@/lib/attendance-logic';
-import { getLogicalDate } from '@/lib/time-utils';
+import { addDoc, collection, doc, onSnapshot, serverTimestamp, where, documentId } from 'firebase/firestore';
+import {
+    calculateSessionsMetrics,
+    formatMinutes,
+    employeeShiftWindow,
+    shiftWindowLabel,
+    sessionsFromRecord,
+} from '@/lib/attendance-logic';
+import { resolveShiftDayKey } from '@/lib/time-utils';
+import { runScanPipeline } from '@/lib/scan-pipeline';
+import { resolveAntiSpamSetting, type ScanGuardState } from '@/lib/scan-guard';
+import { createPunchWriter } from '@/lib/scan-wiring';
+import { getTerminalId } from '@/lib/clock-skew';
+import { buildScanAuditRow } from '@/lib/scan-audit';
+import { TerminalHealthStrip } from '@/components/qr-attendance/terminal-health-strip';
+import {
+    buildTerminalRoster,
+    filterTerminalRoster,
+    summarizeTerminalRoster,
+    type TerminalEmployee,
+    type TerminalShiftFilter,
+} from '@/lib/terminal-roster';
 import { Button } from '@/components/ui/button';
-import { Maximize2, Minimize2, Users, UserCheck, UserX, Clock, TrendingUp, Shield } from 'lucide-react';
+import { Maximize2, Minimize2, Users, UserCheck, UserX, Clock, TrendingUp, Shield, ShieldCheck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
     Dialog,
@@ -37,10 +71,11 @@ import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { DigitalClock } from '@/components/digital-clock';
 
 import { subDays, startOfDay, endOfDay, isWithinInterval, parseISO, differenceInMinutes, isSameDay } from 'date-fns';
-import { FileDown, Plus, Settings, Volume2, VolumeX, Camera, ChevronDown, Save, Zap, ZapOff } from 'lucide-react';
+import { FileDown, Plus, Settings, Volume2, VolumeX, Camera, ChevronDown, Save, Zap, ZapOff, ScanBarcode, QrCode, CalendarCheck, Hash } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TerminalOverlay } from '@/components/terminal-overlay';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { useNetworkStatus } from '@/hooks/use-network-status';
@@ -68,6 +103,9 @@ interface ScanData {
     success: boolean;
     type?: 'in' | 'out';
     isLate?: boolean;
+    policyReason?: 'already-complete' | 'min-session-guard';
+    recordedTimeIn?: string;
+    recordedTimeOut?: string;
 }
 
 interface ShiftTemplate {
@@ -111,11 +149,75 @@ interface DailyAttendanceDoc {
     [employeeId: string]: EmployeeAttendanceDetails | any;
 }
 
+type TerminalTab = 'scanner' | 'daily' | 'badge' | 'numpad';
+
+const TERMINAL_TABS: { id: TerminalTab; label: string; icon: React.ElementType }[] = [
+    { id: 'scanner', label: 'Scanner kiosk', icon: ScanBarcode },
+    { id: 'daily', label: 'Daily code', icon: CalendarCheck },
+    { id: 'badge', label: 'ID badges', icon: QrCode },
+    { id: 'numpad', label: 'Numpad', icon: Hash },
+];
+
+const SETTINGS_READY_TIMEOUT_MS = 3000;
+
+/**
+ * Waits for the first server `settings/qr-scanner` snapshot, bounded so an
+ * unreachable Firestore can never leave a scan hanging at the kiosk.
+ *
+ * Only the first scan waits: once it has given up, later scans go straight to
+ * the pipeline (with the policy still marked unknown, so nothing is refused on
+ * shift time), and a snapshot that arrives meanwhile resolves it for good.
+ */
+async function waitForSettings(
+    ready: Promise<void> | null,
+    hydrated: React.MutableRefObject<boolean>,
+    waited: React.MutableRefObject<boolean>
+): Promise<void> {
+    if (!ready || hydrated.current || waited.current) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+        ready,
+        new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, SETTINGS_READY_TIMEOUT_MS);
+        }),
+    ]);
+    if (timer) clearTimeout(timer);
+    waited.current = true;
+}
+
 export default function QrAttendancePage() {
 
     const { data: rawEmployees } = useCollection<Employee>('employees');
     
-    const [selectedDate, setSelectedDate] = React.useState<Date>(new Date());
+    const [selectedDate, setSelectedDate] = React.useState<Date>(() => new Date());
+    // The terminal follows the live calendar day until the operator picks a
+    // date. Without this a kiosk left running overnight keeps querying
+    // yesterday and the new day's punches never appear.
+    const [followToday, setFollowToday] = React.useState(true);
+    React.useEffect(() => {
+        if (!followToday) return;
+        const tick = () => {
+            const now = new Date();
+            setSelectedDate((prev) =>
+                format(prev, 'yyyy-MM-dd') === format(now, 'yyyy-MM-dd') ? prev : now
+            );
+        };
+        tick();
+        const timer = window.setInterval(tick, 30_000);
+        return () => window.clearInterval(timer);
+    }, [followToday]);
+    const handleSelectedDateChange = React.useCallback((date: Date) => {
+        setFollowToday(false);
+        setSelectedDate(date);
+    }, []);
+
+    // Terminal roster clock. A 20:00–05:00 night shift is one attendance day,
+    // so the roster has to re-resolve its shift days on its own.
+    const [rosterNow, setRosterNow] = React.useState<Date>(() => new Date());
+    React.useEffect(() => {
+        const timer = window.setInterval(() => setRosterNow(new Date()), 30_000);
+        return () => window.clearInterval(timer);
+    }, []);
 
     // Scoped query for daily attendance to improve performance
     const dailyAttendanceQuery = React.useMemo(() => {
@@ -130,7 +232,104 @@ export default function QrAttendancePage() {
 
     const { data: dailyAttendance } = useQueryCollection<DailyAttendanceDoc>('dailyAttendance', dailyAttendanceQuery);
     const { data: shiftTemplates } = useCollection<ShiftTemplate>('shifts');
+    // HRM Settings → Work Schedules: company day/night windows + required daily hours.
+    const { data: salaryConfigDocs } = useCollection<any>('salaryConfig');
+    const salaryConfig = React.useMemo(
+        () =>
+            (salaryConfigDocs || []).find((doc: any) => doc.id === 'main') ||
+            (salaryConfigDocs || [])[0] ||
+            null,
+        [salaryConfigDocs]
+    );
     const [localScanHistory, setLocalScanHistory] = React.useState<ScanData[]>([]);
+    const [scanTrace, setScanTrace] = React.useState<ScanTraceEntry[]>([]);
+
+    // Persistent on-screen scan trace: what the scanner delivered, who matched,
+    // and how far the attendance pipeline got with it.
+    const recordScanTrace = React.useCallback(
+        (entry: Omit<ScanTraceEntry, 'id' | 'at'> & { employeeId?: string | null }) => {
+            const { employeeId, ...trace } = entry;
+
+            setScanTrace(prev => [
+                {
+                    ...trace,
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    at: Date.now(),
+                },
+                ...prev,
+            ].slice(0, MAX_SCAN_TRACE));
+
+            // Append-only audit in Firestore. The on-screen trace is capped and
+            // wiped at midnight, so a punch dispute needs a durable row.
+            void addDoc(collection(getDb(), 'securityLogs'), {
+                ...buildScanAuditRow(
+                    { ...trace, employeeId },
+                    getTerminalId(),
+                    new Date().toISOString()
+                ),
+                timestamp: serverTimestamp(),
+            }).catch(() => {
+                // Never block a punch on auditing.
+            });
+        },
+        []
+    );
+
+    // Keep the trace and this device's last-scan history across reloads, but only
+    // for the current day: a kiosk left running overnight starts clean.
+    const traceHydratedRef = React.useRef(false);
+    const historyHydratedRef = React.useRef(false);
+
+    React.useEffect(() => {
+        const today = format(new Date(), 'yyyy-MM-dd');
+        let storedDay: string | null = null;
+        try {
+            storedDay = window.localStorage.getItem(SCAN_TRACE_DAY_KEY);
+        } catch {
+            storedDay = null;
+        }
+
+        // A new calendar day since this terminal last ran — drop yesterday's evidence.
+        if (storedDay && storedDay !== today) {
+            try {
+                window.localStorage.removeItem(SCAN_TRACE_STORAGE_KEY);
+                window.localStorage.removeItem(SCAN_HISTORY_STORAGE_KEY);
+                window.localStorage.setItem(SCAN_TRACE_DAY_KEY, today);
+            } catch {
+                // Storage unavailable — a fresh mount is already empty.
+            }
+        } else {
+            try {
+                const savedHistory = window.localStorage.getItem(SCAN_HISTORY_STORAGE_KEY);
+                if (savedHistory) {
+                    const parsed = JSON.parse(savedHistory);
+                    if (Array.isArray(parsed)) setLocalScanHistory(parsed);
+                }
+                const storedTrace = parseStoredScanTrace(
+                    window.localStorage.getItem(SCAN_TRACE_STORAGE_KEY)
+                );
+                if (storedTrace.entries.length) setScanTrace(storedTrace.entries);
+                window.localStorage.setItem(SCAN_TRACE_DAY_KEY, today);
+            } catch {
+                // Storage unavailable (private mode) — start with empty history.
+            }
+        }
+
+        traceHydratedRef.current = true;
+        historyHydratedRef.current = true;
+    }, []);
+
+    React.useEffect(() => {
+        if (!traceHydratedRef.current) return;
+        try {
+            window.localStorage.setItem(
+                SCAN_TRACE_STORAGE_KEY,
+                serializeScanTrace(format(new Date(), 'yyyy-MM-dd'), scanTrace)
+            );
+        } catch {
+            // Storage unavailable — the trace stays in memory for this session.
+        }
+    }, [scanTrace]);
 
     const { online: isOnline } = useNetworkStatus();
     const [queuedCount, setQueuedCount] = React.useState(0);
@@ -158,6 +357,31 @@ export default function QrAttendancePage() {
         // Overlay scans captured while offline so they are visible before syncing
         return applyQueuedScans(base as Record<string, any>, queuedScans) as Record<string, DailyAttendanceDoc>;
     }, [dailyAttendance, queuedScans]);
+
+    // Roster scope: All / Day / Night. The KPI strip and the feed follow it.
+    const [shiftFilter, setShiftFilter] = React.useState<TerminalShiftFilter>('all');
+
+    // Terminal surface. Scanning is the default; the other tabs all feed the
+    // same attendance pipeline.
+    const [activeTab, setActiveTab] = React.useState<TerminalTab>('scanner');
+
+    // ── Shift-day resolution ────────────────────────────────────────────────
+    // A 20:00–05:00 night shift is filed under the date it started. Viewing
+    // "today" therefore has to read the previous document for night-shift staff
+    // after midnight, otherwise their 05:00 clock-out looks like it was never
+    // recorded and the terminal reports them as absent.
+    const selectedDateKey = format(selectedDate, 'yyyy-MM-dd');
+    const rosterDateKeyFor = React.useCallback(
+        (emp: TerminalEmployee) =>
+            resolveShiftDayKey(
+                rosterNow,
+                emp.shift || emp.schedule || '',
+                selectedDate,
+                employeeShiftWindow(emp, shiftTemplates, salaryConfig),
+                salaryConfig?.gracePeriodInMinutes
+            ),
+        [rosterNow, selectedDate, shiftTemplates, salaryConfig]
+    );
 
     // Combine real-time feed with persisted local history and Firestore data
     const memoizedLiveFeed = React.useMemo(() => {
@@ -234,9 +458,12 @@ export default function QrAttendancePage() {
         }).slice(0, 100);
     }, [localScanHistory, attendanceRecords, employees, selectedDate]);
 
-    const lastScannedId = React.useRef<string | null>(null);
-    const lastScanTimestamp = React.useRef<number>(0);
-    const [securitySettings] = React.useState({ antiSpam: true });
+    // Scans this terminal has accepted, for the duplicate guard.
+    const guardRef = React.useRef<ScanGuardState>({
+        lastRecordedAt: 0,
+        lastScannedId: null,
+        lastScanTimestamp: 0,
+    });
     const { toast } = useToast();
     const [isFullScreen, setIsFullScreen] = React.useState(false);
     const [showPasswordDialog, setShowPasswordDialog] = React.useState(false);
@@ -244,6 +471,9 @@ export default function QrAttendancePage() {
     const [passwordError, setPasswordError] = React.useState('');
     const [showPassword, setShowPassword] = React.useState(false);
     const [lastScanResult, setLastScanResult] = React.useState<ScanData | null>(null);
+    const [lastTimedInEmployee, setLastTimedInEmployee] = React.useState<(ScanData & { timeIn?: string; timeOut?: string }) | null>(null);
+    const lastScanTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const timeInHistoryRef = React.useRef<Record<string, string>>({});
 
     // --- PREMIUM SENSORY FEEDBACK (Integrated Utility) ---
     const playAudio = React.useCallback((type: 'success' | 'error' | 'warning' | 'startup') => {
@@ -266,50 +496,96 @@ export default function QrAttendancePage() {
         voice: true,
         quality: '720p',
         antiSpam: true,
-        restrictTime: true
+        restrictTime: true,
+        lockCompletedDay: true,
+        earlyTimeoutMinutes: 0,
+        // LogicOwl 1D/2D gun (USB / Bluetooth HID keyboard wedge)
+        barcodeScanner: true
     });
     const isInitialLoad = React.useRef(true);
+
+    // The punch policy must come from the stored document, not from the startup
+    // defaults: `restrictTime` starts `true` while the saved value may be
+    // `false`. The first scan waits for the snapshot (see `waitForSettings`),
+    // and until that snapshot lands the pipeline is not allowed to refuse a
+    // punch on shift time. The ref mirrors the state so the scanner reads the
+    // resolved values without a stale render closure.
+    const settingsStateRef = React.useRef(settings);
+    const settingsHydratedRef = React.useRef(false);
+    const settingsWaitedRef = React.useRef(false);
+    const settingsReadyRef = React.useRef<Promise<void> | null>(null);
+    const resolveSettingsReadyRef = React.useRef<(() => void) | null>(null);
+    if (!settingsReadyRef.current) {
+        let resolveReady: () => void = () => {};
+        settingsReadyRef.current = new Promise<void>((resolve) => {
+            resolveReady = resolve;
+        });
+        resolveSettingsReadyRef.current = resolveReady;
+    }
+
+    const applySettings = React.useCallback((next: typeof settings, fromCache: boolean) => {
+        settingsStateRef.current = next;
+        setSettings(next);
+        // A cache snapshot can be empty or stale (the saved `restrictTime` may
+        // have changed since this browser last synced), so it must not settle
+        // the punch policy. Only the server answer does.
+        if (!fromCache && !settingsHydratedRef.current) {
+            settingsHydratedRef.current = true;
+            resolveSettingsReadyRef.current?.();
+        }
+    }, []);
 
     // Sync settings with Firestore
     useEffect(() => {
         const db = getDb();
         const settingsRef = doc(db, 'settings', 'qr-scanner');
 
-        const unsubscribe = onSnapshot(settingsRef, (snapshot) => {
+        const unsubscribe = onSnapshot(settingsRef, { includeMetadataChanges: true }, (snapshot) => {
+            const prev = settingsStateRef.current;
+            let next = prev;
+
             if (snapshot.exists()) {
                 const data = snapshot.data();
-                setSettings(prev => ({
+                // Only values of the expected type are applied. A legacy or
+                // partial document can therefore never switch the LogicOwl gun
+                // off by omitting (or malforming) its key: the gun is this
+                // terminal's default input, while the camera starts paused.
+                next = {
                     ...prev,
-                    ...data
-                }));
+                    voice: typeof data.voice === 'boolean' ? data.voice : prev.voice,
+                    // Duplicate protection defaults on: a legacy or partial
+                    // document that omits (or malforms) the key keeps the badge
+                    // cooldown, and only an explicit `false` turns it off.
+                    antiSpam: resolveAntiSpamSetting(data.antiSpam),
+                    restrictTime: typeof data.restrictTime === 'boolean' ? data.restrictTime : prev.restrictTime,
+                    lockCompletedDay: typeof data.lockCompletedDay === 'boolean' ? data.lockCompletedDay : prev.lockCompletedDay,
+                    earlyTimeoutMinutes: typeof data.earlyTimeoutMinutes === 'number' && data.earlyTimeoutMinutes >= 0 ? data.earlyTimeoutMinutes : prev.earlyTimeoutMinutes,
+                    barcodeScanner: typeof data.barcodeScanner === 'boolean' ? data.barcodeScanner : prev.barcodeScanner,
+                    quality: typeof data.quality === 'string' ? data.quality : prev.quality,
+                };
             }
+
             isInitialLoad.current = false;
+            // A missing document still counts as resolved once the server
+            // answers: the stored policy is simply absent, and the terminal
+            // must not wait forever for it.
+            applySettings(next, snapshot.metadata.fromCache);
         });
 
         return () => unsubscribe();
-    }, []);
+    }, [applySettings]);
 
     // --- PERSISTENCE FOR SCANS ----
-    // Load from localStorage on mount
+    // Hydration happens with the scan trace above, so both stores are dropped
+    // together when the calendar day changes; saving waits for that hydration.
     React.useEffect(() => {
-        const saved = localStorage.getItem('yamashita_attendance_history');
-        if (saved) {
-            try {
-                setLocalScanHistory(JSON.parse(saved));
-            } catch (e) {
-                console.error('Error loading scan history:', e);
-            }
-        }
-    }, []);
-
-    // Save to localStorage when localScanHistory changes
-    React.useEffect(() => {
-        // Increase limit to 100 scans for better persistence
-        localStorage.setItem('yamashita_attendance_history', JSON.stringify(localScanHistory.slice(0, 100)));
+        if (!historyHydratedRef.current) return;
+        localStorage.setItem(SCAN_HISTORY_STORAGE_KEY, JSON.stringify(localScanHistory.slice(0, 100)));
     }, [localScanHistory]);
 
     const updateSetting = React.useCallback(async (key: string, value: any) => {
-        const newSettings = { ...settings, [key]: value };
+        const newSettings = { ...settingsStateRef.current, [key]: value };
+        settingsStateRef.current = newSettings;
         setSettings(newSettings);
         
         // Autosave to Firestore
@@ -392,339 +668,189 @@ export default function QrAttendancePage() {
         });
     }, [speak, toast]);
 
-    const handleQrScan = React.useCallback(async (scannedText: string) => {
-        const now = new Date();
-        const nowTime = now.getTime();
-        const cleanedData = scannedText.trim();
-        const employee = employees.find(e => e.employeeId === cleanedData || e.id === cleanedData || e.empNo === cleanedData);
-
-        if (!employee) {
-            const failedScan: ScanData = {
-                success: false,
-                name: 'Unknown Employee',
-                designation: 'N/A',
-                shift: 'N/A',
-                message: 'Employee not found.',
-                time: format(now, 'HH:mm:ss'),
-                date: format(now, 'yyyy-MM-dd'),
-                employeeId: 'unknown',
-                type: 'in'
-            };
-            setLocalScanHistory(prev => [failedScan, ...prev]);
-            playAudio('error');
-            speak('Employee not found. Please use a valid QR code.');
-            return;
-        }
-
-        // Determine Shift FIRST to calculate correct Date Key
-        const empShift = employee.shift || employee.schedule || '';
-        const dateKey = getLogicalDate(now, empShift); // Use Logical Date (handles Night Shift cross-midnight)
-        const time = format(now, 'HH:mm');
-        const currentHour = now.getHours();
-
-        // Get current attendance status to check for existing clock-in
-        const todaysAttendance = attendanceRecords[dateKey]?.[employee.id];
-        const hasNightShiftClockIn = todaysAttendance?.nightShift?.clockIn && !todaysAttendance?.nightShift?.clockOut;
-
-        // SHIFT VALIDATION: Check if employee can clock in/out at current time (only if restriction is enabled)
-        const shiftTemplate = (shiftTemplates || []).find((s: ShiftTemplate) => s.name === empShift);
-        const shiftValidation = settings.restrictTime
-            ? validateShiftTime(empShift, now, hasNightShiftClockIn, shiftTemplate)
-            : { isValid: true, message: '' };
-
-        if (!shiftValidation.isValid) {
-            // Anti-spam check
-            if (securitySettings.antiSpam && lastScannedId.current === employee.id && (nowTime - lastScanTimestamp.current < 5000)) {
-                return;
+    // The terminal only wires the pipeline up; resolve, guard, punch and feed
+    // all live in scan-pipeline.ts so they are covered by tests.
+    const handleQrScan = React.useCallback(async (scannedText: string, options?: { employeeId?: string }) => {
+        const presentResult = (scan: ScanData) => {
+            if (lastScanTimerRef.current) {
+                clearTimeout(lastScanTimerRef.current);
+                lastScanTimerRef.current = null;
             }
-
-            lastScannedId.current = employee.id;
-            lastScanTimestamp.current = nowTime;
-
-            const failedScan: ScanData = {
-                success: false,
-                name: employee.name,
-                designation: employee.position || employee.designation || 'Staff',
-                shift: empShift,
-                message: shiftValidation.message,
-                time: format(now, 'HH:mm:ss'),
-                date: format(now, 'yyyy-MM-dd'),
-                employeeId: employee.id,
-                empNo: employee.empNo || '',
-                profilePicture: employee.profilePicture,
-                type: 'in'
-            };
-            setLocalScanHistory(prev => [failedScan, ...prev]);
-            playAudio('error');
-            speak(`${employee.name}, ${shiftValidation.message}`);
-            toast({
-                variant: "destructive",
-                title: "Invalid Shift Time",
-                description: shiftValidation.message
-            });
-            return;
-        }
-
-        // --- STANDARD LOGIC FOR CURRENT DAY ---
-
-        // Check if both shifts are complete (reuse todaysAttendance from above)
-        const dayShift = todaysAttendance?.dayShift;
-        const nightShift = todaysAttendance?.nightShift;
-        const dayComplete = dayShift?.clockIn && dayShift?.clockOut;
-        const nightComplete = nightShift?.clockIn && nightShift?.clockOut;
-
-        if (dayComplete && nightComplete) {
-            if (securitySettings.antiSpam && lastScannedId.current === employee.id && (nowTime - lastScanTimestamp.current < 5000)) {
-                return;
-            }
-            lastScannedId.current = employee.id;
-            lastScanTimestamp.current = nowTime;
-
-            const message = 'Already clocked in and out for both shifts today.';
-            const designation = employee.position || employee.designation || 'Staff';
-            const shift = employee.shift || employee.schedule || 'Regular Shift';
-            const scanData: ScanData = {
-                success: false,
-                name: employee.name,
-                designation,
-                shift,
-                message,
-                time: format(now, 'HH:mm:ss'),
-                date: format(now, 'yyyy-MM-dd'),
-                profilePicture: employee.profilePicture,
-                employeeId: employee.id,
-                empNo: employee.empNo || '',
-                type: 'in'
-            };
-            setLocalScanHistory(prev => [scanData, ...prev].slice(0, 100));
-            playAudio('error');
-            speak(`${employee.name}, you have already completed your attendance for both shifts today.`);
-            return;
-        }
-
-        if (securitySettings.antiSpam && lastScannedId.current === employee.id && (nowTime - lastScanTimestamp.current < 1000)) { // 1-second cooldown
-            toast({
-                variant: "destructive",
-                title: "Anti-Spam Triggered",
-                description: `${employee.name}'s QR was scanned recently. Please wait a moment.`,
-            });
-            playAudio('error');
-            return;
-        }
-
-        lastScannedId.current = employee.id;
-        lastScanTimestamp.current = nowTime;
-
-        let newStatus = '';
-        let voiceMessage = '';
-        let scanType: 'in' | 'out' = 'in';
-
-        // Determine shift based ONLY on employee profile (validation already passed)
-        let shiftKey = '';
-        let shiftDisplayName = '';
-
-        const normalizedShift = empShift.toLowerCase();
-
-        if (normalizedShift.includes('night')) {
-            shiftKey = 'nightShift';
-            shiftDisplayName = 'Night';
-        } else if (normalizedShift.includes('day')) {
-            shiftKey = 'dayShift';
-            shiftDisplayName = 'Day';
-        } else {
-            // This should not happen since validateShiftTime would have caught it
-            // But as a safety measure, reject the scan
-            toast({
-                variant: "destructive",
-                title: "Invalid Shift Configuration",
-                description: "Employee shift is not properly configured."
-            });
-            return;
-        }
-
-
-        const currentDayRecord = attendanceRecords[dateKey] ? { ...attendanceRecords[dateKey] } : { id: dateKey };
-        const currentEmployeeAttendance = (currentDayRecord[employee.id] as EmployeeAttendanceDetails) || {};
-
-        // Get the current shift record
-        const currentShiftRecord = currentEmployeeAttendance[shiftKey] || {};
-
-        // Determine if this is clock-in or clock-out based on shift record
-        if (!currentShiftRecord.clockIn) {
-            // First scan of this shift → Clock In
-            currentShiftRecord.clockIn = time;
-            currentEmployeeAttendance[shiftKey] = currentShiftRecord;
-            currentEmployeeAttendance.status = 'Present';
-            newStatus = `Clocked In (${shiftDisplayName} Shift)`;
-            voiceMessage = `${employee.name} clocked in successfully for ${shiftDisplayName.toLowerCase()} shift.`;
-            scanType = 'in';
-        } else if (!currentShiftRecord.clockOut) {
-            // Second scan of this shift → Clock Out
-
-            // Special handling for Night Shift cross-midnight clock-out
-            if (shiftKey === 'nightShift') {
-                const clockInHour = parseInt(currentShiftRecord.clockIn.split(':')[0]);
-                const clockOutHour = parseInt(time.split(':')[0]);
-
-                // Validate cross-midnight scenario:
-                // Clock-in: 18:00-23:59 (PM), Clock-out: 00:00-06:00 (AM next day)
-                if (clockInHour >= 18 && clockOutHour < 6) {
-                    // Valid cross-midnight clock-out
-                    currentShiftRecord.clockOut = time;
-                } else if (clockOutHour >= clockInHour) {
-                    // Normal same-day clock-out (both PM or both AM)
-                    currentShiftRecord.clockOut = time;
-                } else {
-                    // Invalid: trying to clock out before clock-in on same day
-                    toast({
-                        variant: "destructive",
-                        title: "Invalid Clock Out",
-                        description: "Clock out time cannot be earlier than clock in time."
-                    });
-                    playAudio('error');
-                    speak(`${employee.name}, invalid clock out time. Please contact your supervisor.`);
-                    return;
+            if (scan.success) {
+                const historyKey = `${scan.date}_${scan.employeeId}`;
+                if (scan.type === 'in') {
+                    timeInHistoryRef.current[historyKey] = scan.time;
                 }
-            } else {
-                // Day Shift - normal validation (clock-out must be after clock-in)
-                currentShiftRecord.clockOut = time;
-            }
-
-            currentEmployeeAttendance[shiftKey] = currentShiftRecord;
-            newStatus = `Clocked Out (${shiftDisplayName} Shift)`;
-            voiceMessage = `${employee.name} clocked out successfully from ${shiftDisplayName.toLowerCase()} shift.`;
-            scanType = 'out';
-        } else {
-            // Already clocked in and out for this shift
-            newStatus = '';
-            voiceMessage = `${employee.name}, you have already completed ${shiftDisplayName.toLowerCase()} shift attendance.`;
-
-            if (securitySettings.antiSpam && lastScannedId.current === employee.id && (nowTime - lastScanTimestamp.current < 5000)) {
-                return;
-            }
-            lastScannedId.current = employee.id;
-            lastScanTimestamp.current = nowTime;
-
-            const designation = employee.position || employee.designation || 'Staff';
-            const shift = employee.shift || employee.schedule || 'Regular Shift';
-            const scanData: ScanData = {
-                success: false,
-                name: employee.name,
-                designation,
-                shift: `${shiftDisplayName} Shift`,
-                message: `Already completed ${shiftDisplayName.toLowerCase()} shift attendance`,
-                time: format(now, 'HH:mm:ss'),
-                date: format(now, 'yyyy-MM-dd'),
-                profilePicture: employee.profilePicture,
-                employeeId: employee.id,
-                empNo: employee.empNo || '',
-                type: scanType
-            };
-            setLocalScanHistory(prev => [scanData, ...prev].slice(0, 100));
-            playAudio('error');
-            speak(voiceMessage);
-            return;
-        }
-
-        currentDayRecord[employee.id] = currentEmployeeAttendance;
-
-        const db = getDb();
-        const docRef = doc(db, 'dailyAttendance', dateKey);
-
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            // Offline: keep the scan on this device and reflect it in the UI immediately
-            const offlineScan = {
-                dateKey,
-                employeeId: employee.id,
-                employeeName: employee.name,
-                empNo: employee.empNo,
-                shiftKey: shiftKey as 'dayShift' | 'nightShift',
-                time,
-                type: scanType,
-                status: newStatus,
-            };
-            queueAttendanceScan(offlineScan);
-            setQueuedCount(getQueuedCount());
-            toast({
-                title: 'Saved offline',
-                description: `${employee.name} — attendance queued and will sync when the connection returns.`,
-            });
-        } else {
-            setDocument('dailyAttendance', dateKey, currentDayRecord).catch(async (serverError) => {
-                const offlineScan = {
-                    dateKey,
-                    employeeId: employee.id,
-                    employeeName: employee.name,
-                    empNo: employee.empNo,
-                    shiftKey: shiftKey as 'dayShift' | 'nightShift',
-                    time,
-                    type: scanType,
-                    status: newStatus,
-                };
-                queueAttendanceScan(offlineScan);
-                setQueuedCount(getQueuedCount());
-                const permissionError = new FirestorePermissionError({
-                    path: docRef.path,
-                    operation: 'write',
-                    requestResourceData: currentDayRecord,
+                setLastTimedInEmployee((prev) => {
+                    if (scan.type === 'in') {
+                        return { ...scan, timeIn: scan.time, timeOut: undefined };
+                    }
+                    const rec = attendanceRecords[scan.date]?.[scan.employeeId];
+                    const sessions = Array.isArray(rec?.sessions) ? rec.sessions : [];
+                    const lastSessionIn = sessions.length > 0 ? sessions[sessions.length - 1]?.clockIn : undefined;
+                    const isNightShift = String(scan.shift || '').toLowerCase().includes('night');
+                    const shiftClockIn = isNightShift
+                        ? (rec?.nightShift?.clockIn || rec?.dayShift?.clockIn)
+                        : (rec?.dayShift?.clockIn || rec?.nightShift?.clockIn);
+                    const rawTimeIn =
+                        timeInHistoryRef.current[historyKey] ||
+                        (prev?.employeeId === scan.employeeId && prev.timeIn ? prev.timeIn : undefined) ||
+                        lastSessionIn ||
+                        shiftClockIn;
+                    const resolvedTimeIn = rawTimeIn && /^\d{2}:\d{2}$/.test(rawTimeIn) ? `${rawTimeIn}:00` : rawTimeIn;
+                    return { ...scan, timeIn: resolvedTimeIn, timeOut: scan.time };
                 });
-                errorEmitter.emit('permission-error', permissionError);
-            });
-        }
-
-        if (newStatus) {
-            const designation = employee.position || employee.designation || 'Staff';
-            const shift = employee.shift || employee.schedule || 'Regular Shift';
-
-            // Calculate lateness
-            let isLate = false;
-            if (scanType === 'in' && shiftTemplate) {
-                const [startHour, startMin] = shiftTemplate.startTime.split(':').map(Number);
-                const shiftStart = new Date(now);
-                shiftStart.setHours(startHour, startMin, 0, 0);
-                
-                // For night shift starting late at night, if now is before 6am, shiftStart was likely yesterday
-                if (shiftDisplayName === 'Night' && now.getHours() < 6 && startHour >= 18) {
-                    shiftStart.setDate(shiftStart.getDate() - 1);
-                }
-                
-                // Late if > 15 mins after start
-                if (now.getTime() > (shiftStart.getTime() + 15 * 60 * 1000)) {
-                    isLate = true;
-                }
             }
+            // Kiosk mode shows the same result card. Suppressing it left the
+            // operator with only the audio cue, so a recorded punch could look
+            // as if no attendance details ever appeared.
+            setLastScanResult(scan);
+            lastScanTimerRef.current = setTimeout(() => {
+                setLastScanResult(null);
+                lastScanTimerRef.current = null;
+            }, 2500);
+        };
 
-            // Add to live feed
-            const scanData: ScanData = {
-                success: true,
-                name: employee.name,
-                designation,
-                shift: `${shiftDisplayName} Shift`,
-                message: newStatus,
-                time: format(now, 'HH:mm:ss'),
-                date: dateKey,
-                profilePicture: employee.profilePicture,
-                employeeId: employee.id,
-                empNo: employee.empNo || '',
-                type: scanType,
-                isLate
-            };
-            setLocalScanHistory(prev => [scanData, ...prev].slice(0, 100));
+        // A scan that lands before the first snapshot waits for it, so the
+        // stored `restrictTime: false` is honoured instead of the startup
+        // default. If the document never arrives the policy is unknown and the
+        // pipeline is not allowed to refuse the punch on shift time.
+        await waitForSettings(
+            settingsReadyRef.current,
+            settingsHydratedRef,
+            settingsWaitedRef
+        );
+        const policy = settingsStateRef.current;
+        const policyKnown = settingsHydratedRef.current;
 
-            // Set last scan for central overlay
-            setLastScanResult(scanData);
-            setTimeout(() => setLastScanResult(null), 2500);
-
-            toast({ title: 'Attendance Recorded', description: `${employee.name} has been ${newStatus.toLowerCase()}.` });
-            
-            if (isLate) {
-                playAudio('warning');
-            } else {
+        await runScanPipeline(scannedText, options, {
+            employees,
+            attendanceRecords,
+            antiSpam: policy.antiSpam,
+            restrictTime: policyKnown ? policy.restrictTime : false,
+            lockCompletedDay: policy.lockCompletedDay,
+            minSessionMinutes: policy.earlyTimeoutMinutes,
+            shiftTemplates,
+            salaryConfig,
+            now: new Date(),
+            isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+            terminalId: getTerminalId(),
+            selfTestCode: LOGICOWL_SELF_TEST_CODE,
+            guard: guardRef.current,
+            writePunch: createPunchWriter(getDb()),
+            queueScan: queueAttendanceScan,
+            onQueued: () => setQueuedCount(getQueuedCount()),
+            reportWriteFailure: (dateKey, payload) => {
+                errorEmitter.emit('permission-error', new FirestorePermissionError({
+                    path: `dailyAttendance/${dateKey}`,
+                    operation: 'write',
+                    requestResourceData: payload,
+                }));
+            },
+            trace: recordScanTrace,
+            toast,
+            playAudio,
+            speak,
+            showResult: presentResult,
+            pushHistory: (scan) => setLocalScanHistory(prev => [scan, ...prev].slice(0, 100)),
+            onInstantPreview: (scan, voiceMsg) => {
+                setLocalScanHistory(prev => [scan, ...prev].slice(0, 100));
+                presentResult(scan);
                 playAudio('success');
-            }
-            speak(voiceMessage);
+                speak(voiceMsg);
+            },
+            onRevertPreview: (employeeId, dateKey) => {
+                setLocalScanHistory(prev => prev.filter((item, idx) => !(idx === 0 && item.employeeId === employeeId && item.date === dateKey)));
+                setLastScanResult(null);
+            },
+        });
+    }, [employees, attendanceRecords, toast, speak, playAudio, shiftTemplates, salaryConfig, recordScanTrace]);
+
+    // Tab panels hand their payloads to the same pipeline the camera and gun use.
+    const handleRecordDailyPass = React.useCallback(
+        async (payload: string, employeeId: string) => {
+            await handleQrScan(payload, { employeeId });
+        },
+        [handleQrScan]
+    );
+
+    const handleTestBadgeScan = React.useCallback(
+        async (value: string) => {
+            await handleQrScan(value);
+        },
+        [handleQrScan]
+    );
+
+    const handleNumpadSubmit = React.useCallback(
+        async (value: string) => {
+            await handleQrScan(value);
+        },
+        [handleQrScan]
+    );
+
+    // ── LogicOwl 1D/2D barcode scanner (USB / Bluetooth HID) ────────────────
+    // The gun types the badged code into the terminal; it runs through the very
+    // same attendance pipeline as the camera, so shifts, lateness, offline
+    // queueing and the realtime feed all behave identically.
+    const logicOwl = useLogicOwlScanner({
+        enabled: settings.barcodeScanner,
+        onScan: handleQrScan,
+        minLength: 2,
+    });
+
+    // One tap before handing the terminal over: drop the on-screen trace, the
+    // stored trace and this device's last-scan history. Attendance records in
+    // Firestore are never touched.
+    const resetLogicOwl = logicOwl.reset;
+
+    const clearScanHistory = React.useCallback(() => {
+        setScanTrace([]);
+        setLocalScanHistory([]);
+        resetLogicOwl();
+        try {
+            window.localStorage.removeItem(SCAN_TRACE_STORAGE_KEY);
+            window.localStorage.removeItem('yamashita_attendance_history');
+        } catch {
+            // Storage unavailable (private mode) — the in-memory state is cleared.
         }
-    }, [employees, attendanceRecords, securitySettings.antiSpam, toast, speak, playAudio, settings.restrictTime, shiftTemplates]);
+        toast({
+            title: 'Terminal history cleared',
+            description: 'Scan trace and last-scan history removed from this terminal. Recorded attendance is untouched.'
+        });
+    }, [resetLogicOwl, toast]);
+
+    // Midnight rollover: a new calendar day wipes the previous day's trace and
+    // history automatically, whether or not the previous shift tapped Clear.
+    React.useEffect(() => {
+        const rollOver = () => {
+            const today = format(new Date(), 'yyyy-MM-dd');
+            let current: string | null = null;
+            try {
+                current = window.localStorage.getItem(SCAN_TRACE_DAY_KEY);
+            } catch {
+                return;
+            }
+            if (current === today) return;
+
+            setScanTrace([]);
+            setLocalScanHistory([]);
+            resetLogicOwl();
+            try {
+                window.localStorage.removeItem(SCAN_TRACE_STORAGE_KEY);
+                window.localStorage.removeItem(SCAN_HISTORY_STORAGE_KEY);
+                window.localStorage.setItem(SCAN_TRACE_DAY_KEY, today);
+            } catch {
+                // Storage unavailable — the in-memory state is already cleared.
+            }
+        };
+
+        const timer = window.setInterval(rollOver, 60_000);
+        document.addEventListener('visibilitychange', rollOver);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', rollOver);
+        };
+    }, [resetLogicOwl]);
 
 
 
@@ -735,10 +861,9 @@ export default function QrAttendancePage() {
         if (!pending.length) return;
         flushingRef.current = true;
         try {
-            const synced = await flushQueuedAttendance(
-                (dateKey, record) => setDocument('dailyAttendance', dateKey, record),
-                attendanceRecords as Record<string, any>
-            );
+            // Replay each queued scan through the punch transaction: it writes
+            // only that employee's key and skips a punch id already committed.
+            const synced = await flushQueuedAttendance(createPunchWriter(getDb()));
             setQueuedCount(getQueuedCount());
             if (synced > 0) {
                 toast({ title: 'Offline scans synced', description: `${synced} queued attendance scan${synced === 1 ? '' : 's'} uploaded.` });
@@ -746,7 +871,7 @@ export default function QrAttendancePage() {
         } finally {
             flushingRef.current = false;
         }
-    }, [attendanceRecords, toast]);
+    }, [toast]);
 
     React.useEffect(() => {
         flushOfflineScans();
@@ -755,34 +880,37 @@ export default function QrAttendancePage() {
     }, [flushOfflineScans]);
 
     const handleExport = React.useCallback(() => {
-        const dateKey = format(selectedDate, 'yyyy-MM-dd');
-        const records = attendanceRecords[dateKey] || {};
-        const employeeMap = new Map<string, Employee>((employees || []).map((e: Employee) => [e.id, e]));
-
-        const csvRows = [
-            ['Employee ID', 'Name', 'Department', 'Date', 'Clock In', 'Clock Out', 'Status', 'Late']
+        const csvRows: string[][] = [
+            ['Employee ID', 'Name', 'Department', 'Shift', 'Shift Window', 'Shift Date', 'Clock In', 'Clock Out', 'Hours', 'Overtime', 'Status']
         ];
 
-        Object.entries(records).forEach(([id, record]) => {
-            if (id === 'id') return;
-            const empDetails = record as EmployeeAttendanceDetails;
-            if (!empDetails.clockIn && !empDetails.clockOut && !empDetails.dayShift && !empDetails.nightShift) return;
-            const emp = employeeMap.get(id);
-            if (!emp) return;
+        (employees || []).forEach((emp: Employee) => {
+            // Every shift is exported on its own shift day, so a night shift that
+            // closes at 05:00 still lands on the date it started.
+            const shiftDateKey = rosterDateKeyFor(emp);
+            const record = attendanceRecords[shiftDateKey]?.[emp.id];
+            if (!record) return;
 
-            const clockInTime = record.clockIn ? parseISO(`${dateKey}T${record.clockIn}`) : null;
-            const standardTime = parseISO(`${dateKey}T08:00`);
-            const isLate = clockInTime && differenceInMinutes(clockInTime, standardTime) > 15 ? 'Yes' : 'No';
+            const shiftName = emp.shift || emp.schedule || 'Regular Shift';
+            const sessions = sessionsFromRecord(record, shiftName, salaryConfig);
+            if (!sessions.length && !record.clockIn && !record.clockOut) return;
+
+            const metrics = sessions.length
+                ? calculateSessionsMetrics(sessions, salaryConfig, shiftName)
+                : null;
 
             csvRows.push([
                 emp.employeeId || emp.id,
                 emp.name,
                 emp.department || 'N/A',
-                dateKey,
-                record.clockIn || '-',
-                record.clockOut || '-',
-                record.status || '-',
-                isLate
+                shiftName,
+                shiftWindowLabel(employeeShiftWindow(emp, shiftTemplates, salaryConfig)),
+                shiftDateKey,
+                sessions[0]?.clockIn || record.clockIn || '-',
+                metrics?.clockOut || record.clockOut || '-',
+                metrics ? formatMinutes(metrics.netWorkMinutes) : '-',
+                metrics && metrics.overtimeMinutes > 0 ? formatMinutes(metrics.overtimeMinutes) : '-',
+                record.status || 'Present',
             ]);
         });
 
@@ -790,13 +918,16 @@ export default function QrAttendancePage() {
         const encodedUri = encodeURI(csvContent);
         const link = document.createElement("a");
         link.setAttribute("href", encodedUri);
-        link.setAttribute("download", `attendance_report_${dateKey}.csv`);
+        link.setAttribute("download", `attendance_report_${selectedDateKey}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
 
-        toast({ title: "Report Exported", description: `Attendance report for ${dateKey} downloaded.` });
-    }, [attendanceRecords, employees, selectedDate, toast]);
+        toast({
+            title: "Report Exported",
+            description: `${Math.max(0, csvRows.length - 1)} attendance record(s) across all shifts downloaded.`
+        });
+    }, [attendanceRecords, employees, rosterDateKeyFor, salaryConfig, selectedDateKey, shiftTemplates, toast]);
 
     const handleManualEntrySubmit = async () => {
         if (!manualEntryData.employeeId) return;
@@ -815,187 +946,39 @@ export default function QrAttendancePage() {
 
 
 
-    // Calculate daily statistics
-    const dailyStats = React.useMemo(() => {
-        const dateKey = format(selectedDate, 'yyyy-MM-dd');
-        const todayRecords = attendanceRecords[dateKey] || {};
-        const totalEmployees = employees.length;
+    // Roster rows, each read on the employee's own shift day (a 20:00–05:00
+    // night shift stays on the date it started). The roster/KPI engine is pure
+    // so the cross-midnight behaviour is covered by tests.
+    const terminalRoster = React.useMemo(
+        () =>
+            buildTerminalRoster(
+                employees,
+                attendanceRecords,
+                rosterDateKeyFor,
+                salaryConfig,
+                shiftTemplates,
+                localScanHistory
+            ),
+        [employees, attendanceRecords, rosterDateKeyFor, salaryConfig, shiftTemplates, localScanHistory]
+    );
 
-        let presentCount = 0;
-        let lateCount = 0;
-        let totalScans = 0;
+    const dailyStats = React.useMemo(
+        () => summarizeTerminalRoster(terminalRoster, employees, shiftFilter),
+        [terminalRoster, employees, shiftFilter]
+    );
 
-        employees.forEach((emp: Employee) => {
-            const empAttendance = todayRecords[emp.id];
-            if (!empAttendance) return;
+    const employeeList = React.useMemo(
+        () => filterTerminalRoster(terminalRoster, shiftFilter),
+        [terminalRoster, shiftFilter]
+    );
 
-            let isEmpPresent = false;
-            let isEmpLate = false;
-
-            const checkShift = (shift: any, shiftName: string) => {
-                if (shift?.clockIn) {
-                    totalScans++;
-                    isEmpPresent = true;
-                    
-                    // Improved lateness logic
-                    const [hour, min] = shift.clockIn.split(':').map(Number);
-                    const shiftLower = shiftName.toLowerCase();
-                    if (shiftLower.includes('day')) {
-                        if (hour > 8 || (hour === 8 && min > 15)) isEmpLate = true;
-                    } else if (shiftLower.includes('night')) {
-                        // Night shift typically starts at 18:00
-                        if (hour > 18 || (hour === 18 && min > 15)) isEmpLate = true;
-                    }
-                }
-                if (shift?.clockOut) {
-                    totalScans++;
-                }
-            };
-
-            if (empAttendance.dayShift) checkShift(empAttendance.dayShift, 'Day');
-            if (empAttendance.nightShift) checkShift(empAttendance.nightShift, 'Night');
-            
-            // Legacy/Simple support
-            if (!empAttendance.dayShift && !empAttendance.nightShift) {
-                if (empAttendance.clockIn) {
-                    totalScans++;
-                    isEmpPresent = true;
-                    const [hour, min] = empAttendance.clockIn.split(':').map(Number);
-                    if (hour > 8 || (hour === 8 && min > 15)) isEmpLate = true;
-                }
-                if (empAttendance.clockOut) totalScans++;
-            }
-
-            if (isEmpPresent) presentCount++;
-            if (isEmpLate) lateCount++;
-        });
-
-        const presentPercentage = totalEmployees > 0 ? Math.round((presentCount / totalEmployees) * 100) : 0;
-        const onTimeRate = presentCount > 0 ? Math.round(((presentCount - lateCount) / presentCount) * 100) : 0;
-
-        return {
-            totalScans,
-            presentCount,
-            absentCount: totalEmployees - presentCount,
-            lateCount,
-            presentPercentage,
-            onTimeRate,
-            totalEmployees
-        };
-    }, [employees, attendanceRecords, selectedDate]);
-
-    // Calculate employee list for the feed
-    const employeeList = React.useMemo(() => {
-        const dateKey = format(selectedDate, 'yyyy-MM-dd');
-        const todayRecords = attendanceRecords[dateKey] || {};
-
-        const list = employees.map((emp: Employee) => {
-            const record = todayRecords[emp.id];
-            
-            let timeIn: string | null = null;
-            let timeOut: string | null = null;
-            let isLate = false;
-
-            // 1. Start with Firestore record
-            if (record) {
-                // Check all possible shift keys to find attendance
-                if (record.dayShift) {
-                    timeIn = record.dayShift.clockIn || null;
-                    timeOut = record.dayShift.clockOut || null;
-                }
-                
-                // If nightShift has data, it might be the active one or more recent
-                if (record.nightShift) {
-                    if (!timeIn || record.nightShift.clockIn) {
-                        timeIn = record.nightShift.clockIn || timeIn;
-                        timeOut = record.nightShift.clockOut || timeOut;
-                    }
-                }
-                
-                // Legacy / flat structure support
-                if (!timeIn && record.clockIn) {
-                    timeIn = record.clockIn;
-                    timeOut = record.clockOut;
-                }
-                
-                if (record.isLate) isLate = true;
-            }
-
-            // 2. Supplement with Local Scan History for instant UI feedback
-            const localScans = localScanHistory.filter(s => 
-                (s.employeeId === emp.id || s.employeeId === emp.employeeId) && 
-                s.date === dateKey && 
-                s.success
-            );
-
-            if (localScans.length > 0) {
-                const sortedLocal = [...localScans].sort((a, b) => b.time.localeCompare(a.time));
-                
-                sortedLocal.forEach(scan => {
-                    if (scan.type === 'in' && !timeIn) {
-                        timeIn = scan.time;
-                    } else if (scan.type === 'out' && !timeOut) {
-                        timeOut = scan.time;
-                    }
-                    if (scan.isLate) isLate = true;
-                });
-            }
-
-            // 3. Re-calculate isLate if not already determined
-            if (timeIn && !isLate) {
-                const shiftName = emp.shift || emp.schedule || '';
-                const shiftLower = shiftName.toLowerCase();
-                const [hour, min] = timeIn.split(':').map(Number);
-                
-                if (shiftLower.includes('night')) {
-                    const startHour = 18; 
-                    if (hour > startHour || (hour === startHour && min > 15)) isLate = true;
-                } else {
-                    const startHour = 8;
-                    if (hour > startHour || (hour === startHour && min > 15)) isLate = true;
-                }
-            }
-
-            return {
-                id: emp.id,
-                employeeId: emp.employeeId || emp.id,
-                empNo: emp.empNo || '',
-                name: emp.name,
-                designation: emp.position || emp.designation || 'Staff',
-                department: emp.department || 'General',
-                shift: emp.shift || emp.schedule || 'Regular Shift',
-                profilePicture: emp.profilePicture,
-                timeIn,
-                timeOut,
-                isLate
-            };
-        });
-
-        // Helper to parse time for sorting
-        const parseToMinutes = (timeStr: string | null) => {
-            if (!timeStr) return -1;
-            const parts = timeStr.split(':');
-            const h = parseInt(parts[0], 10) || 0;
-            const m = parseInt(parts[1], 10) || 0;
-            const s = parseInt(parts[2], 10) || 0;
-            return h * 3600 + m * 60 + s;
-        };
-
-        // ONLY display employees who have attendance (Time In or Time Out)
-        const attendedEmployees = list.filter(emp => emp.timeIn !== null || emp.timeOut !== null);
-
-        // Sort: most recent activity first
-        return attendedEmployees.sort((a, b) => {
-            const aTime = Math.max(parseToMinutes(a.timeIn), parseToMinutes(a.timeOut));
-            const bTime = Math.max(parseToMinutes(b.timeIn), parseToMinutes(b.timeOut));
-            return bTime - aTime;
-        });
-    }, [employees, attendanceRecords, selectedDate, localScanHistory]);
 
     // Enter kiosk mode. The in-app layout always switches, even when the
     // browser refuses the Fullscreen API (embedded webviews, iOS Safari), so
     // the expand button never silently does nothing.
     const enterFullScreen = React.useCallback(() => {
+        // Kiosk mode is a scanning surface; keep the tab panels out of it.
+        setActiveTab('scanner');
         setIsFullScreen(true);
         if (typeof document === 'undefined') return;
         if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -1208,9 +1191,13 @@ export default function QrAttendancePage() {
         markKioskActivity(true);
     }, [localScanHistory.length, lastScanResult, markKioskActivity]);
 
-    // Keyboard shortcuts with password protection
+    // Keyboard shortcuts with password protection. A barcode burst must win
+    // over single-key shortcuts, so the check is read through a stable ref.
+    const isScannerBurstActive = logicOwl.isCapturing;
     React.useEffect(() => {
         const handleKeyPress = (e: KeyboardEvent) => {
+            // A badge is mid-scan — never treat its characters as shortcuts.
+            if (isScannerBurstActive()) return;
             // F key to toggle (enter or request exit)
             if ((e.key === 'F11' || e.key === 'f') && !e.ctrlKey && !e.altKey) {
                 e.preventDefault();
@@ -1227,7 +1214,7 @@ export default function QrAttendancePage() {
 
         window.addEventListener('keydown', handleKeyPress);
         return () => window.removeEventListener('keydown', handleKeyPress);
-    }, [isFullScreen, handleExitRequest]);
+    }, [isFullScreen, handleExitRequest, isScannerBurstActive]);
 
     // Preload voices and handle voice loading
     React.useEffect(() => {
@@ -1259,6 +1246,7 @@ export default function QrAttendancePage() {
 
     return (
         <div className="relative flex h-[100dvh] min-h-[100dvh] flex-col overflow-x-hidden bg-background font-sans text-foreground selection:bg-primary/10">
+            <OfflineWarmPages />
             {(!isOnline || queuedCount > 0) && (
                 <div className={cn(
                     'flex items-center justify-center gap-2 border-b px-4 py-2 text-[12px] font-medium',
@@ -1300,140 +1288,7 @@ export default function QrAttendancePage() {
 
                     <div className="flex flex-wrap items-center gap-1.5">
                         <ThemeToggle />
-                        {/* Voice Recognition Indicator - Prominent */}
-                        <button
-                            onClick={() => updateSetting('voice', !settings.voice)}
-                            className={cn(
-                                "flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-all duration-300",
-                                settings.voice
-                                    ? "border-success/25 bg-success/10 text-success hover:bg-success/15"
-                                    : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted"
-                            )}
-                            title={settings.voice ? "Voice feedback ON — click to disable" : "Voice feedback OFF — click to enable"}
-                        >
-                            {settings.voice ? (
-                                <>
-                                    <motion.div
-                                        animate={{ scale: [1, 1.2, 1] }}
-                                        transition={{ duration: 1.5, repeat: Infinity }}
-                                        className="flex items-end gap-px h-3"
-                                    >
-                                        <span className="w-[2px] h-1 bg-emerald-500 rounded-full" />
-                                        <span className="w-[2px] h-2 bg-emerald-500 rounded-full" />
-                                        <span className="w-[2px] h-3 bg-emerald-500 rounded-full" />
-                                        <span className="w-[2px] h-2 bg-emerald-500 rounded-full" />
-                                        <span className="w-[2px] h-1 bg-emerald-500 rounded-full" />
-                                    </motion.div>
-                                    <Volume2 className="h-3.5 w-3.5 text-success" />
-                                    <span>Voice ON</span>
-                                </>
-                            ) : (
-                                <>
-                                    <VolumeX className="h-3.5 w-3.5 text-muted-foreground" />
-                                    <span>Voice OFF</span>
-                                </>
-                            )}
-                        </button>
-
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl">
-                                    <Settings className="h-4 w-4 text-muted-foreground" />
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-64 rounded-xl border-border/70 bg-popover p-1 shadow-xl">
-                                <DropdownMenuLabel className="px-2 py-1.5 text-[9px] uppercase tracking-widest text-muted-foreground">Settings</DropdownMenuLabel>
-                                <DropdownMenuSeparator className="bg-border/70" />
-                                <div className="p-2 space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div>
-                                            <Label className="text-xs font-semibold text-foreground">Voice Feedback</Label>
-                                            <p className="mt-0.5 text-[10px] text-muted-foreground">Announce attendance events</p>
-                                        </div>
-                                        <Switch checked={settings.voice} onCheckedChange={(v) => updateSetting('voice', v)} />
-                                    </div>
-                                    <div className="flex items-center justify-between">
-                                        <div>
-                                            <Label className="text-xs font-semibold text-foreground">Restrict Time</Label>
-                                            <p className="mt-0.5 text-[10px] text-muted-foreground">Enforce shift schedules</p>
-                                        </div>
-                                        <Switch checked={settings.restrictTime} onCheckedChange={(v) => updateSetting('restrictTime', v)} />
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between">
-                                            <Label className="text-xs font-semibold text-foreground">Screensaver after</Label>
-                                            <span className="text-[10px] text-muted-foreground">this terminal</span>
-                                        </div>
-                                        <div className="grid grid-cols-4 gap-1">
-                                            {[30, 60, 120, 300].map((seconds) => (
-                                                <button
-                                                    key={seconds}
-                                                    type="button"
-                                                    onClick={() => updateKioskIdleSeconds(seconds)}
-                                                    className={cn(
-                                                        'rounded-md border py-1 text-[10px] font-semibold transition-colors',
-                                                        kioskIdleSeconds === seconds
-                                                            ? 'border-primary bg-primary/10 text-primary'
-                                                            : 'border-border/70 text-muted-foreground hover:bg-muted'
-                                                    )}
-                                                >
-                                                    {seconds < 60 ? `${seconds}s` : `${seconds / 60}m`}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between">
-                                            <Label className="text-xs font-semibold text-foreground">Summary display</Label>
-                                            <span className="text-[10px] text-muted-foreground">this terminal</span>
-                                        </div>
-                                        <div className="grid grid-cols-4 gap-1">
-                                            {[0, 10, 20, 30].map((seconds) => (
-                                                <button
-                                                    key={seconds}
-                                                    type="button"
-                                                    onClick={() => updateKioskSummarySeconds(seconds)}
-                                                    className={cn(
-                                                        'rounded-md border py-1 text-[10px] font-semibold transition-colors',
-                                                        kioskSummarySeconds === seconds
-                                                            ? 'border-primary bg-primary/10 text-primary'
-                                                            : 'border-border/70 text-muted-foreground hover:bg-muted'
-                                                    )}
-                                                >
-                                                    {seconds === 0 ? 'Off' : `${seconds}s`}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between">
-                                            <Label className="text-xs font-semibold text-foreground">Full-screen split</Label>
-                                            <span className="text-[10px] text-muted-foreground">{kioskSplit}% scanner</span>
-                                        </div>
-                                        <div className="grid grid-cols-4 gap-1">
-                                            {[35, 40, 50, 60].map((percent) => (
-                                                <button
-                                                    key={percent}
-                                                    type="button"
-                                                    onClick={() => updateKioskSplit(percent)}
-                                                    className={cn(
-                                                        'rounded-md border py-1 text-[10px] font-semibold transition-colors',
-                                                        kioskSplit === percent
-                                                            ? 'border-primary bg-primary/10 text-primary'
-                                                            : 'border-border/70 text-muted-foreground hover:bg-muted'
-                                                    )}
-                                                >
-                                                    {percent}%
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    <Button size="sm" variant="outline" className="h-8 w-full rounded-lg text-[10px] font-semibold" onClick={testVoice}>
-                                        <Volume2 className="h-3 w-3 mr-1.5" /> Test Voice
-                                    </Button>
-                                </div>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
+                        
 
                         <Button
                             variant="ghost"
@@ -1445,6 +1300,111 @@ export default function QrAttendancePage() {
                         </Button>
 
                         <div className="mx-1 h-4 w-px bg-border/70" />
+
+                        <Popover>
+                            <PopoverTrigger asChild>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-9 gap-2 rounded-xl px-3 font-semibold"
+                                    title="Attendance security policy"
+                                >
+                                    <ShieldCheck className={cn(
+                                        "h-3.5 w-3.5",
+                                        settings.lockCompletedDay ? "text-emerald-500" : "text-muted-foreground"
+                                    )} />
+                                    <span className="text-xs">Policy</span>
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-80 rounded-2xl p-4 space-y-4">
+                                <div className="space-y-1">
+                                    <div className="flex items-center gap-2">
+                                        <ShieldCheck className="h-4 w-4 text-primary" />
+                                        <h4 className="text-sm font-semibold">Terminal Security Policy</h4>
+                                    </div>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        Controls duplicate Time In/Out protection and shift enforcement.
+                                    </p>
+                                </div>
+
+                                <div className="space-y-3">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="space-y-0.5">
+                                            <Label className="text-xs font-semibold">Daily Punch Lock (1x In/Out)</Label>
+                                            <p className="text-[10px] text-muted-foreground">
+                                                Block extra scans once Time In &amp; Time Out are both recorded.
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            checked={settings.lockCompletedDay}
+                                            onCheckedChange={(val) => updateSetting('lockCompletedDay', val)}
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs font-semibold">Early Time-Out Guard</Label>
+                                        <Select
+                                            value={String(settings.earlyTimeoutMinutes)}
+                                            onValueChange={(val) => updateSetting('earlyTimeoutMinutes', Number(val))}
+                                        >
+                                            <SelectTrigger className="h-8 text-xs">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="0">Instant — No delay (Recommended)</SelectItem>
+                                                <SelectItem value="3">3 minutes</SelectItem>
+                                                <SelectItem value="5">5 minutes</SelectItem>
+                                                <SelectItem value="10">10 minutes</SelectItem>
+                                                <SelectItem value="15">15 minutes</SelectItem>
+                                                <SelectItem value="30">30 minutes</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <p className="text-[10px] text-muted-foreground">
+                                            Optional wait time after Time In before allowing Time Out.
+                                        </p>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="space-y-0.5">
+                                            <Label className="text-xs font-semibold">Strict Shift Window</Label>
+                                            <p className="text-[10px] text-muted-foreground">
+                                                Enforce scheduled shift hours on Time In.
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            checked={settings.restrictTime}
+                                            onCheckedChange={(val) => updateSetting('restrictTime', val)}
+                                        />
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="space-y-0.5">
+                                            <Label className="text-xs font-semibold">Badge Anti-Spam (8s)</Label>
+                                            <p className="text-[10px] text-muted-foreground">
+                                                Ignore rapid repeat scans of the same badge.
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            checked={settings.antiSpam}
+                                            onCheckedChange={(val) => updateSetting('antiSpam', val)}
+                                        />
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="space-y-0.5">
+                                            <Label className="text-xs font-semibold">Voice Announcements</Label>
+                                            <p className="text-[10px] text-muted-foreground">
+                                                Speak status and policy alerts aloud.
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            checked={settings.voice}
+                                            onCheckedChange={(val) => updateSetting('voice', val)}
+                                        />
+                                    </div>
+                                </div>
+                            </PopoverContent>
+                        </Popover>
 
                         <Button
                             variant="outline"
@@ -1469,52 +1429,48 @@ export default function QrAttendancePage() {
                 </header>
             )}
 
+            {/* Terminal tabs. Scanning is the default surface; every panel feeds
+                the same attendance pipeline. */}
+            {!isFullScreen && (
+                <div className="relative z-10 flex flex-wrap items-center gap-1 border-b border-border/70 bg-card/70 px-3 py-2 backdrop-blur-md sm:px-6">
+                    {TERMINAL_TABS.map((tab) => {
+                        const Icon = tab.icon;
+                        return (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setActiveTab(tab.id)}
+                                aria-pressed={activeTab === tab.id}
+                                className={cn(
+                                    'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                                    activeTab === tab.id
+                                        ? 'bg-primary text-primary-foreground shadow-sm shadow-primary/20'
+                                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                                )}
+                            >
+                                <Icon className="h-3.5 w-3.5" />
+                                {tab.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
             {/* Main Content Area */}
             <main className={cn(
                 "relative flex flex-1 flex-col transition-all duration-700",
                 isFullScreen
                     ? "fixed inset-0 z-[90] gap-0 overflow-hidden bg-background p-0 dark:bg-[radial-gradient(circle_at_top,_#0b1220,_#050505_62%)]"
-                    : "z-10 gap-4 overflow-y-auto p-3 sm:p-4 lg:overflow-hidden"
+                    : activeTab === 'scanner'
+                        ? "z-10 gap-4 overflow-y-auto p-3 sm:p-4 lg:overflow-hidden"
+                        : "z-10 gap-4 overflow-y-auto p-3 sm:p-4"
             )}>
-                {isFullScreen && (
-                    <div className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-card/70 px-4 py-2.5 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.03] xl:px-6">
-                        <div className="flex min-w-0 items-center gap-3">
-                            <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/20">
-                                <Users className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold leading-none text-foreground">YMP Attendance</p>
-                                <p className="mt-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                                    <span className="relative flex h-1.5 w-1.5">
-                                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
-                                        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
-                                    </span>
-                                    QR terminal · live
-                                </p>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-2 xl:gap-3">
-                            <div className="hidden items-center gap-2 rounded-xl border border-border/70 bg-card/70 px-3 py-1.5 sm:flex dark:border-white/10 dark:bg-white/5">
-                                <UserCheck className="h-3.5 w-3.5 text-success" />
-                                <span className="text-[11px] font-semibold tabular-nums text-foreground/80">
-                                    {dailyStats.presentCount} checked in
-                                </span>
-                            </div>
-                            <ThemeToggle />
-                            <KioskClock />
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={handleExitRequest}
-                                className="h-8 gap-1.5 rounded-lg border-border/70 bg-card px-2.5 text-[11px] font-semibold text-foreground hover:bg-muted dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:bg-white/15"
-                            >
-                                <Minimize2 className="h-3.5 w-3.5" />
-                                Exit
-                            </Button>
-                        </div>
-                    </div>
-                )}
-                <KioskScreensaver
+                {activeTab === 'scanner' ? (
+                <>
+                {/* Answers "did that punch land?" from the scan audit, so a
+                    dispute no longer needs a manual Firestore query. */}
+                <TerminalHealthStrip className={isFullScreen ? 'mx-4 mt-3' : ''} />
+                                <KioskScreensaver
                     active={isFullScreen && isKioskIdle}
                     onDismiss={() => markKioskActivity(true)}
                     summarySeconds={kioskSummarySeconds}
@@ -1538,7 +1494,9 @@ export default function QrAttendancePage() {
                         "flex flex-col min-w-0",
                         isFullScreen ? "kiosk-split-left min-h-0 flex-1 gap-0 p-4 xl:p-6" : "w-full shrink-0 gap-3 lg:w-[480px]"
                     )}>
-                        {/* QR Scanner Section */}
+                        {/* Camera QR capture stays live at all times. The LogicOwl gun is an
+                            independent HID peripheral, so both badge types can be scanned at
+                            the same terminal — exactly like the HRIS QR attendance terminal. */}
                         <motion.div
                             layout
                             className={cn(
@@ -1551,8 +1509,9 @@ export default function QrAttendancePage() {
                         >
                             <QrScanner 
                                 onScan={handleQrScan}
-                                antiSpamActive={securitySettings.antiSpam}
+                                antiSpamActive={settings.antiSpam}
                                 isFullScreen={isFullScreen}
+                                lastTimedInEmployee={lastTimedInEmployee}
                             />
                             
 
@@ -1564,35 +1523,50 @@ export default function QrAttendancePage() {
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         exit={{ opacity: 0 }}
+                                        transition={{ duration: 0.18 }}
                                         className="absolute inset-0 z-[100] flex items-center justify-center p-6 bg-black/40 backdrop-blur-xl"
                                     >
                                         <motion.div
-                                            initial={{ scale: 0.8, y: 40, rotateX: 15 }}
-                                            animate={{ scale: 1, y: 0, rotateX: 0 }}
-                                            exit={{ scale: 1.1, opacity: 0, y: -40 }}
-                                            transition={{ type: "spring", damping: 20, stiffness: 300 }}
+                                            initial={{ scale: 0.94, opacity: 0, y: 14 }}
+                                            animate={{ scale: 1, opacity: 1, y: 0 }}
+                                            exit={{ scale: 0.97, opacity: 0, y: -10 }}
+                                            transition={{ type: "spring", damping: 30, stiffness: 420 }}
                                             className={cn(
-                                                "relative flex w-full max-w-lg flex-col items-center gap-6 overflow-hidden rounded-[2rem] border border-border/70 bg-card/95 p-6 text-foreground shadow-[0_32px_64px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-all duration-500 sm:rounded-[3rem] sm:p-10"
+                                                "relative flex w-full max-w-lg flex-col items-center gap-6 overflow-hidden rounded-[2rem] border border-border/70 bg-card/95 p-6 text-foreground shadow-[0_32px_64px_-16px_rgba(0,0,0,0.35)] backdrop-blur-2xl sm:rounded-[3rem] sm:p-10"
                                             )}
                                         >
                                             {/* Decorative Background Glow */}
                                             <div className={cn(
                                                 "absolute top-0 left-1/2 -translate-x-1/2 w-full h-1/2 blur-[80px] opacity-20 pointer-events-none",
-                                                !lastScanResult.success ? "bg-red-500" : (lastScanResult.isLate ? "bg-amber-500" : "bg-emerald-500")
+                                                lastScanResult.policyReason
+                                                    ? "bg-amber-500"
+                                                    : !lastScanResult.success
+                                                        ? "bg-red-500"
+                                                        : lastScanResult.isLate
+                                                            ? "bg-amber-500"
+                                                            : "bg-emerald-500"
                                             )} />
 
                                             {/* Status Header */}
                                             <div className="flex flex-col items-center gap-3 relative z-10">
                                                 <motion.div
-                                                    initial={{ scale: 0 }}
-                                                    animate={{ scale: 1 }}
-                                                    transition={{ delay: 0.1, type: "spring" }}
+                                                    initial={{ scale: 0.7, opacity: 0 }}
+                                                    animate={{ scale: 1, opacity: 1 }}
+                                                    transition={{ type: "spring", stiffness: 420, damping: 28 }}
                                                     className={cn(
                                                         "w-20 h-20 rounded-full flex items-center justify-center shadow-inner",
-                                                        !lastScanResult.success ? "bg-red-500/20 text-red-500" : (lastScanResult.isLate ? "bg-amber-500/20 text-amber-500" : "bg-emerald-500/20 text-emerald-500")
+                                                        lastScanResult.policyReason
+                                                            ? "bg-amber-500/20 text-amber-500"
+                                                            : !lastScanResult.success
+                                                                ? "bg-red-500/20 text-red-500"
+                                                                : lastScanResult.isLate
+                                                                    ? "bg-amber-500/20 text-amber-500"
+                                                                    : "bg-emerald-500/20 text-emerald-500"
                                                     )}
                                                 >
-                                                    {lastScanResult.success ? (
+                                                    {lastScanResult.policyReason ? (
+                                                        <ShieldCheck className="h-10 w-10" />
+                                                    ) : lastScanResult.success ? (
                                                         <UserCheck className="h-10 w-10" />
                                                     ) : (
                                                         <UserX className="h-10 w-10" />
@@ -1600,12 +1574,20 @@ export default function QrAttendancePage() {
                                                 </motion.div>
                                                 
                                                 <h2 className={cn(
-                                                    "text-4xl font-semibold tracking-tighter uppercase",
-                                                    !lastScanResult.success ? "text-red-500" : (lastScanResult.isLate ? "text-amber-500" : "text-emerald-500")
+                                                    "text-3xl sm:text-4xl font-semibold tracking-tighter uppercase text-center",
+                                                    lastScanResult.policyReason
+                                                        ? "text-amber-500"
+                                                        : !lastScanResult.success
+                                                            ? "text-red-500"
+                                                            : lastScanResult.isLate
+                                                                ? "text-amber-500"
+                                                                : "text-emerald-500"
                                                 )}>
-                                                    {!lastScanResult.success 
-                                                        ? "ACCESS DENIED" 
-                                                        : (lastScanResult.type === 'in' ? "WELCOME" : "GOODBYE")
+                                                    {lastScanResult.policyReason
+                                                        ? (lastScanResult.policyReason === 'already-complete' ? "COMPLETED TODAY" : "ALREADY TIMED IN")
+                                                        : !lastScanResult.success
+                                                            ? "ACCESS DENIED"
+                                                            : (lastScanResult.type === 'in' ? "WELCOME" : "GOODBYE")
                                                     }
                                                 </h2>
                                             </div>
@@ -1618,14 +1600,26 @@ export default function QrAttendancePage() {
                                                         transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
                                                         className={cn(
                                                             "absolute -inset-4 border-2 border-dashed rounded-full opacity-30",
-                                                            !lastScanResult.success ? "border-red-500" : (lastScanResult.isLate ? "border-amber-500" : "border-emerald-500")
+                                                            lastScanResult.policyReason
+                                                                ? "border-amber-500"
+                                                                : !lastScanResult.success
+                                                                    ? "border-red-500"
+                                                                    : lastScanResult.isLate
+                                                                        ? "border-amber-500"
+                                                                        : "border-emerald-500"
                                                         )} 
                                                     />
                                                     <Avatar className="relative h-40 w-40 border-[6px] border-border/70 shadow-2xl">
                                                         <AvatarImage src={lastScanResult.profilePicture} className="object-cover" />
                                                         <AvatarFallback className={cn(
                                                             "text-white text-5xl font-semibold transition-colors duration-300",
-                                                            !lastScanResult.success ? "bg-red-600" : (lastScanResult.isLate ? "bg-amber-600" : "bg-emerald-600")
+                                                            lastScanResult.policyReason
+                                                                ? "bg-amber-600"
+                                                                : !lastScanResult.success
+                                                                    ? "bg-red-600"
+                                                                    : lastScanResult.isLate
+                                                                        ? "bg-amber-600"
+                                                                        : "bg-emerald-600"
                                                         )}>
                                                             {lastScanResult.name[0]}
                                                         </AvatarFallback>
@@ -1637,7 +1631,13 @@ export default function QrAttendancePage() {
                                                         transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
                                                         className={cn(
                                                             "absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-current to-transparent z-20 opacity-50",
-                                                            !lastScanResult.success ? "text-red-500" : (lastScanResult.isLate ? "text-amber-500" : "text-emerald-500")
+                                                            lastScanResult.policyReason
+                                                                ? "text-amber-500"
+                                                                : !lastScanResult.success
+                                                                    ? "text-red-500"
+                                                                    : lastScanResult.isLate
+                                                                        ? "text-amber-500"
+                                                                        : "text-emerald-500"
                                                         )}
                                                     />
                                                 </div>
@@ -1654,6 +1654,31 @@ export default function QrAttendancePage() {
                                                     </div>
                                                 </div>
                                             </div>
+
+                                            {/* Security Policy Banner */}
+                                            {lastScanResult.policyReason && (
+                                                <motion.div
+                                                    initial={{ height: 0, opacity: 0 }}
+                                                    animate={{ height: 'auto', opacity: 1 }}
+                                                    className="w-full bg-amber-500/10 border border-amber-500/25 rounded-2xl p-4 flex items-center gap-4 relative z-10"
+                                                >
+                                                    <div className="p-2 bg-amber-500 rounded-lg shrink-0">
+                                                        <ShieldCheck className="h-5 w-5 text-white" />
+                                                    </div>
+                                                    <div className="flex-1">
+                                                        <h4 className="text-amber-500 font-semibold text-xs uppercase tracking-widest">
+                                                            {lastScanResult.policyReason === 'already-complete'
+                                                                ? 'Attendance Policy Lock'
+                                                                : 'Early Time-Out Guard'}
+                                                        </h4>
+                                                        <p className="text-[11px] leading-snug text-amber-600 dark:text-amber-300 mt-0.5">
+                                                            {lastScanResult.policyReason === 'already-complete'
+                                                                ? 'Time In and Time Out are already recorded for this shift day. Contact HR for manual adjustments.'
+                                                                : lastScanResult.message}
+                                                        </p>
+                                                    </div>
+                                                </motion.div>
+                                            )}
 
                                             {/* Late Warning - Professional Banner */}
                                             {lastScanResult.isLate && (
@@ -1675,16 +1700,33 @@ export default function QrAttendancePage() {
                                             )}
 
                                             {/* Details Grid */}
-                                            <div className="relative z-10 mt-2 grid w-full grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border/60 bg-border/40">
-                                                <div className="flex flex-col items-center gap-1 bg-card p-4">
-                                                    <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Action Time</span>
-                                                    <span className="text-xl font-mono font-semibold">{lastScanResult.time}</span>
+                                            {lastScanResult.policyReason ? (
+                                                <div className="relative z-10 mt-2 grid w-full grid-cols-3 gap-px overflow-hidden rounded-2xl border border-border/60 bg-border/40">
+                                                    <div className="flex flex-col items-center gap-1 bg-card p-3.5">
+                                                        <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Recorded In</span>
+                                                        <span className="text-lg font-mono font-semibold">{lastScanResult.recordedTimeIn || '—'}</span>
+                                                    </div>
+                                                    <div className="flex flex-col items-center gap-1 bg-card p-3.5">
+                                                        <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Recorded Out</span>
+                                                        <span className="text-lg font-mono font-semibold">{lastScanResult.recordedTimeOut || '—'}</span>
+                                                    </div>
+                                                    <div className="flex flex-col items-center gap-1 bg-card p-3.5">
+                                                        <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Assigned Shift</span>
+                                                        <span className="text-xs font-bold uppercase truncate max-w-full">{lastScanResult.shift}</span>
+                                                    </div>
                                                 </div>
-                                                <div className="flex flex-col items-center gap-1 bg-card p-4">
-                                                    <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Assigned Shift</span>
-                                                    <span className="text-sm font-bold uppercase truncate max-w-full">{lastScanResult.shift}</span>
+                                            ) : (
+                                                <div className="relative z-10 mt-2 grid w-full grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border/60 bg-border/40">
+                                                    <div className="flex flex-col items-center gap-1 bg-card p-4">
+                                                        <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Action Time</span>
+                                                        <span className="text-xl font-mono font-semibold">{lastScanResult.time}</span>
+                                                    </div>
+                                                    <div className="flex flex-col items-center gap-1 bg-card p-4">
+                                                        <span className="text-[9px] uppercase tracking-[0.2em] opacity-40 font-bold">Assigned Shift</span>
+                                                        <span className="text-sm font-bold uppercase truncate max-w-full">{lastScanResult.shift}</span>
+                                                    </div>
                                                 </div>
-                                            </div>
+                                            )}
 
                                             {/* Progress Timer Bar */}
                                             <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-muted/70">
@@ -1694,7 +1736,13 @@ export default function QrAttendancePage() {
                                                     transition={{ duration: 2.5, ease: "linear" }}
                                                     className={cn(
                                                         "h-full",
-                                                        !lastScanResult.success ? "bg-red-500" : (lastScanResult.isLate ? "bg-amber-500" : "bg-emerald-500")
+                                                        lastScanResult.policyReason
+                                                            ? "bg-amber-500"
+                                                            : !lastScanResult.success
+                                                                ? "bg-red-500"
+                                                                : lastScanResult.isLate
+                                                                    ? "bg-amber-500"
+                                                                    : "bg-emerald-500"
                                                     )}
                                                 />
                                             </div>
@@ -1704,8 +1752,26 @@ export default function QrAttendancePage() {
                             </AnimatePresence>
                         </motion.div>
 
+                        {/* LogicOwl barcode scanner status — live capture indicator */}
+                        {!isFullScreen && (
+                            <LogicOwlScannerCard
+                                enabled={settings.barcodeScanner}
+                                lastScan={logicOwl.lastScan}
+                                lastTrace={logicOwl.lastTrace}
+                                trace={scanTrace}
+                                onClearTrace={clearScanHistory}
+                                scanCount={logicOwl.scanCount}
+                                keystrokes={logicOwl.keystrokes}
+                                decodedPulse={logicOwl.decodedPulse}
+                                onSubmitCode={logicOwl.submitCode}
+                                selfTestCode={LOGICOWL_SELF_TEST_CODE}
+                                onToggle={(enabled) => updateSetting('barcodeScanner', enabled)}
+                            />
+                        )}
+
                         {/* Stats Row - Compact, Below Scanner */}
                         {!isFullScreen && (
+                            <>
                             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                                 {[
                                     { label: 'Present', value: dailyStats.presentCount, sub: `${dailyStats.presentPercentage}% complete`, icon: UserCheck, tone: 'success' as const, toneClass: 'border-success/20 bg-success/10 text-success' },
@@ -1725,6 +1791,26 @@ export default function QrAttendancePage() {
                                     </div>
                                 ))}
                             </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {([
+                                    { key: 'day' as const, label: 'Day shift' },
+                                    { key: 'night' as const, label: 'Night shift' },
+                                ]).map(({ key, label }) => (
+                                    <span
+                                        key={key}
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2 py-1 text-[10px] font-semibold text-muted-foreground"
+                                    >
+                                        {label}
+                                        <span className="font-mono tabular-nums text-foreground">
+                                            {dailyStats.coverage[key].present}/{dailyStats.coverage[key].total}
+                                        </span>
+                                    </span>
+                                ))}
+                                <span className="inline-flex items-center rounded-lg border border-dashed border-border/70 px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                                    Night shift closes on its start date
+                                </span>
+                            </div>
+                            </>
                         )}
                     </div>
 
@@ -1739,12 +1825,37 @@ export default function QrAttendancePage() {
                             employeeData={employeeList}
                             isFullScreen={isFullScreen}
                             selectedDate={selectedDate}
-                            setSelectedDate={setSelectedDate}
+                            setSelectedDate={handleSelectedDateChange}
                             stats={dailyStats}
                             onToggleFullScreen={handleExitRequest}
+                            settings={settings}
+                            updateSetting={updateSetting}
+                            kioskIdleSeconds={kioskIdleSeconds}
+                            updateKioskIdleSeconds={updateKioskIdleSeconds}
+                            kioskSummarySeconds={kioskSummarySeconds}
+                            updateKioskSummarySeconds={updateKioskSummarySeconds}
+                            kioskSplit={kioskSplit}
+                            updateKioskSplit={updateKioskSplit}
+                            testVoice={testVoice}
+                            shiftFilter={shiftFilter}
+                            onShiftFilterChange={setShiftFilter}
                         />
                     </div>
                 </div>
+                </>
+                ) : (
+                    <div className="flex-1 min-h-0 overflow-y-auto">
+                        {activeTab === 'daily' && (
+                            <DailyCheckInGenerator employees={employees} onRecordPass={handleRecordDailyPass} />
+                        )}
+                        {activeTab === 'badge' && (
+                            <IdBadgeStudio employees={employees} onTestScan={handleTestBadgeScan} />
+                        )}
+                        {activeTab === 'numpad' && (
+                            <NumpadEntry onSubmit={handleNumpadSubmit} />
+                        )}
+                    </div>
+                )}
             </main>
 
             {/* Manual Entry Dialog (Modern Light) */}

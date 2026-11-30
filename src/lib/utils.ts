@@ -35,3 +35,82 @@ export function toJSDate(value: any): Date | null {
   const date = new Date(value);
   return isNaN(date.getTime()) ? null : date;
 }
+
+export interface FormatAmountOptions {
+  decimals?: number;
+  fallback?: string;
+}
+
+/**
+ * Formats a numeric value with comma thousand separators and fixed decimal places.
+ * Default: 2 decimal places (e.g., 1234.5 -> "1,234.50").
+ */
+export function formatAmount(
+  value: number | string | null | undefined,
+  options: FormatAmountOptions = {}
+): string {
+  const { decimals = 2, fallback = '0.00' } = options;
+
+  if (value === null || value === undefined || value === '') {
+    return fallback;
+  }
+
+  const num = typeof value === 'number' ? value : Number(String(value).replace(/,/g, '').trim());
+
+  if (isNaN(num)) {
+    return fallback;
+  }
+
+  return num.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+export interface FormatCurrencyOptions {
+  decimals?: number;
+  symbol?: string;
+  fallback?: string;
+  accountingNegative?: boolean; // if true, -50 becomes "(₱50.00)" instead of "-₱50.00"
+}
+
+/**
+ * Formats a numeric value as currency with comma thousand separators, fixed 2 decimals, and symbol prefix.
+ * Default: "₱" currency symbol and 2 decimals (e.g. 1250 -> "₱1,250.00", -1250 -> "-₱1,250.00").
+ */
+export function formatCurrency(
+  value: number | string | null | undefined,
+  options: FormatCurrencyOptions = {}
+): string {
+  const {
+    decimals = 2,
+    symbol = '₱',
+    fallback = `${symbol}0.00`,
+    accountingNegative = false,
+  } = options;
+
+  if (value === null || value === undefined || value === '') {
+    return fallback;
+  }
+
+  const num = typeof value === 'number' ? value : Number(String(value).replace(/,/g, '').trim());
+
+  if (isNaN(num)) {
+    return fallback;
+  }
+
+  const isNegative = num < 0;
+  const absFormatted = Math.abs(num).toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+
+  if (isNegative) {
+    if (accountingNegative) {
+      return `(${symbol}${absFormatted})`;
+    }
+    return `-${symbol}${absFormatted}`;
+  }
+
+  return `${symbol}${absFormatted}`;
+}

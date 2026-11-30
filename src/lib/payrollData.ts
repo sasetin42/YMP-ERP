@@ -19,6 +19,7 @@ export interface Payslip {
     withholdingTax: number;
     lateDeductions: number;
     earlyLeavingDeductions: number;
+    absenceDeductions?: number;
     otherDeductions: { name: string; amount: number }[];
     totalOtherDeductions: number;
     loanPayments: { name: string; amount: number }[];
@@ -52,4 +53,8 @@ export interface PayrollRun {
     status: "Completed" | "Pending";
     payslips: Payslip[];
     cutoff?: '1st Cutoff' | '2nd Cutoff' | 'Monthly' | 'Custom';
+    journalEntryId?: string;
+    paymentJournalEntryId?: string;
+    accountingStatus?: 'Posted' | 'Paid';
+    paidAt?: string;
 }

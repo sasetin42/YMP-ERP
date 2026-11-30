@@ -1,6 +1,8 @@
 
 export const SYSTEM_ACCOUNTS = {
     CASH: '1110',
+    ADVANCES: '1125',
+    ACCRUED_EXPENSES: '4120',
     SALARIES_EXPENSE: '8100',
     TAX_PAYABLE: '4140',
     SSS_PAYABLE: '4150',

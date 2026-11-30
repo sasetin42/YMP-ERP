@@ -117,8 +117,6 @@ interface LeaveRequestDoc {
 }
 ```
 
----
-
 ### `/overtimeRequests/{requestId}`
 Per-date overtime requests filed by employees and decided by an Admin, HR or Supervisor.
 Payroll credits minutes rendered past an employee's schedule only up to the minutes

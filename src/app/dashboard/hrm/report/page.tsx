@@ -10,7 +10,14 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { cn } from '@/lib/utils';
-import { HrmReport } from '@/components/hrm-report';
+import dynamic from 'next/dynamic';
+
+// HrmReport carries recharts and jsPDF; load it after the page shell so the
+// route's first-load JS stays small. The skeleton matches the report height.
+const HrmReport = dynamic(() => import('@/components/hrm-report').then((mod) => mod.HrmReport), {
+  ssr: false,
+  loading: () => <div className="h-96 animate-pulse rounded-lg bg-muted/40" />,
+});
 
 export default function HrmReportPage() {
   const [dateRange, setDateRange] = useState<DateRange | undefined>({

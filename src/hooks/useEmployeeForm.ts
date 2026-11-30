@@ -28,6 +28,9 @@ export interface Employee {
     dateOfJoining: string;
     employmentType: 'Regular' | 'Proby';
     shift: string;
+    /** Optional per-employee window that overrides the shift template and company defaults. */
+    shiftStartTime?: string;
+    shiftEndTime?: string;
     salary: number;
     salaryType: 'Monthly' | 'Semi-Monthly' | 'Weekly' | 'Daily';
     bankName: string;

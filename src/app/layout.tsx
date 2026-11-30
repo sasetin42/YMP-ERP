@@ -4,6 +4,7 @@ import { Maven_Pro } from 'next/font/google';
 import { cn } from '@/lib/utils';
 import { Toaster } from '@/components/ui/toaster';
 import { OfflineIndicator } from '@/components/ui/offline-indicator';
+import { OfflineCacheGuard } from '@/components/offline-cache-guard';
 import { SyncStatusProvider } from '@/contexts/sync-status-context';
 import { ClientOnly } from "@/components/client-only";
 import { TopBarLoader } from '@/components/top-bar-loader';
@@ -67,8 +68,6 @@ export default function RootLayout({
               if (m.indexOf('message channel closed') >= 0) { e.preventDefault(); e.stopPropagation(); }
             });
 
-            if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-
             var isDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
             if (isDev) {
@@ -87,7 +86,10 @@ export default function RootLayout({
               return;
             }
 
-            // Production only: PWA Service Worker registration and error recovery
+            // Production only: a build asset failed to load, so the worker's
+            // caches belong to an older build. Drop the worker and those caches,
+            // then reload from the network; PWARegister installs the current
+            // build's worker once the dashboard mounts.
             if (!navigator.serviceWorker || typeof caches === 'undefined') return;
             var n = parseInt(sessionStorage.getItem('__sw_n') || '0', 10);
             if (n >= 2) return;
@@ -103,13 +105,11 @@ export default function RootLayout({
                 navigator.serviceWorker.getRegistrations().then(function(regs) {
                   return Promise.all(Array.from(regs).map(function(r) { return r.unregister(); }));
                 }).then(function() {
-                  return caches.keys().then(function(keys) {
-                    return Promise.all(Array.from(keys).map(function(k) { return caches.delete(k); }));
-                  });
+                  return caches.keys();
+                }).then(function(keys) {
+                  return Promise.all(Array.from(keys).map(function(k) { return caches.delete(k); }));
                 }).then(function() {
-                  return navigator.serviceWorker.register('/sw.js');
-                }).then(function() {
-                  setTimeout(function() { location.reload(); }, 200);
+                  location.reload();
                 });
               }
             }, true);
@@ -121,6 +121,7 @@ export default function RootLayout({
           <div className="relative flex min-h-screen flex-col" suppressHydrationWarning>
             {children}
             <ClientOnly>
+              <OfflineCacheGuard />
               <OfflineIndicator />
               <Toaster />
             </ClientOnly>

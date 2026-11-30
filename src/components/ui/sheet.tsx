@@ -56,14 +56,16 @@ interface SheetContentProps
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, ...props }, ref) => (
+>(({ side = "right", className, children, "aria-describedby": ariaDescribedBy, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
+      aria-describedby={ariaDescribedBy ?? undefined}
       className={cn(sheetVariants({ side }), className)}
       {...props}
     >
+      <SheetPrimitive.Description className="sr-only">Sidebar navigation pane</SheetPrimitive.Description>
       {children}
       <SheetPrimitive.Close className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg bg-red-600 text-white shadow-sm transition-all hover:bg-red-700 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:pointer-events-none sm:right-3.5 sm:top-3.5 z-50">
         <X className="h-4 w-4 stroke-[2.5]" />

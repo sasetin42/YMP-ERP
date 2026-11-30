@@ -5,28 +5,69 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+  pull-requests: write
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   quality:
-    name: Typecheck, lint and tests
+    name: Typecheck, build, lint and tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Use Node.js 20
+      - name: Use Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
+      # Reuse the previous webpack build cache so unchanged routes are not
+      # recompiled from scratch. The key follows the source tree; the
+      # restore-key falls back to the newest cache from the same lockfile.
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.mjs', 'tailwind.config.ts', 'src/**') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+
+      - name: Build and check bundle size
+        run: npm run build:check
+        env:
+          BUNDLE_SUMMARY_PATH: bundle-summary.md
+
+
+      # Post (or update) the bundle table on the pull request, even when the
+      # budget check failed, so reviewers can see which route grew.
+      - name: Comment bundle report on PR
+        if: always() && github.event_name == 'pull_request' && hashFiles('bundle-summary.md') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          marker='<!-- bundle-report -->'
+          { echo "$marker"; cat bundle-summary.md; } > bundle-comment.md
+          existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate \
+            -q ".[] | select(.body | startswith(\"$marker\")) | .id" | tail -1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@bundle-comment.md >/dev/null
+            echo "Updated existing bundle comment ($existing)"
+          else
+            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -F body=@bundle-comment.md >/dev/null
+            echo "Created bundle comment"
+          fi
       - name: Typecheck
         run: npm run typecheck
 
@@ -35,3 +76,43 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+  firestore-rules:
+    name: Firestore rules (emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # firebase-tools refuses to run its emulator on Java before 21.
+      - name: Use JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # npx refetches firebase-tools and the Firestore emulator jar on every
+      # run; both live outside node_modules, so cache them. The key follows the
+      # firebase-tools version pinned in scripts/test-rules.mjs.
+      - name: Cache firebase-tools and emulator
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm/_npx
+            ~/.cache/firebase/emulators
+          key: firebase-tools-${{ runner.os }}-${{ hashFiles('scripts/test-rules.mjs') }}
+          restore-keys: |
+            firebase-tools-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rules tests
+        run: npm run test:rules

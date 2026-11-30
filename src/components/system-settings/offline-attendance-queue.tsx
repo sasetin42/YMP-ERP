@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { useNetworkStatus } from '@/hooks/use-network-status';
-import { setDocument } from '@/lib/firestore';
+import { getDb } from '@/lib/firebase/config';
+import { createPunchWriter } from '@/lib/scan-wiring';
 import {
   clearQueuedScans,
   flushQueuedAttendance,
@@ -44,9 +45,8 @@ export function OfflineAttendanceQueue() {
 
     setSyncing(true);
     try {
-      const synced = await flushQueuedAttendance((dateKey, record) =>
-        setDocument('dailyAttendance', dateKey, record)
-      );
+      // Each queued scan replays through the same transaction as a live punch.
+      const synced = await flushQueuedAttendance(createPunchWriter(getDb()));
       refresh();
       toast({
         title: synced > 0 ? 'Offline scans synced' : 'Nothing to sync',

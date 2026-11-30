@@ -2,7 +2,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { BrowserQRCodeReader, NotFoundException, ChecksumException, FormatException, DecodeHintType, BarcodeFormat } from '@zxing/library';
+import { BrowserMultiFormatReader, NotFoundException, ChecksumException, FormatException, DecodeHintType, BarcodeFormat } from '@zxing/library';
 import Image from 'next/image';
 import { useToast } from '@/hooks/use-toast';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -14,14 +14,30 @@ import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Slider } from './ui/slider';
 import { audioFeedback } from '@/lib/audio-feedback';
+import { trackBadgeFrame, type BadgeLatchState } from '@/lib/badge-latch';
 
 type ScanStatus = 'idle' | 'success' | 'error' | 'detected' | 'warning';
+
+interface LastTimedInEmployee {
+  name: string;
+  profilePicture?: string;
+  empNo?: string;
+  employeeId: string;
+  designation?: string;
+  time: string;
+  timeIn?: string;
+  timeOut?: string;
+  type?: 'in' | 'out';
+  shift?: string;
+  isLate?: boolean;
+}
 
 interface QrScannerProps {
   onScan: (data: string) => void;
   antiSpamActive: boolean;
   videoConstraints?: MediaTrackConstraints;
   isFullScreen?: boolean;
+  lastTimedInEmployee?: LastTimedInEmployee | null;
 }
 
 function isMobileOrTablet(): boolean {
@@ -37,10 +53,10 @@ function isMobileOrTablet(): boolean {
  * Premium QR Scanner component with HUD/Terminal interface
  */
 
-export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScreen }: QrScannerProps) {
+export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScreen, lastTimedInEmployee }: QrScannerProps) {
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
   const [cameraErrorMsg, setCameraErrorMsg] = useState<string>('');
-  const [isScannerActive, setIsScannerActive] = useState(true);
+  const [isScannerActive, setIsScannerActive] = useState(false);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [lastScannedData, setLastScannedData] = useState<string>('');
@@ -50,10 +66,12 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     lastScanTimeRef.current = time;
     setLastScanTimeState(time);
   }, []);
+  // The code the cooldown belongs to. Only the badge that was just read is
+  // rate-limited: the next employee in the queue must scan straight away.
+  const lastScannedCodeRef = useRef<string>('');
+  const scanStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scanStatus, setScanStatusState] = useState<ScanStatus>('idle');
-  const scanStatusRef = useRef<ScanStatus>('idle');
   const setScanStatus = useCallback((status: ScanStatus) => {
-    scanStatusRef.current = status;
     setScanStatusState(status);
   }, []);
   const [scanCountdown, setScanCountdown] = useState<number>(0);
@@ -62,15 +80,17 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
   const [maxZoom, setMaxZoom] = useState(1);
   const [torchSupported, setTorchSupported] = useState(false);
 
-  const SCAN_COOLDOWN = 0;
-  const MIN_DATA_LENGTH = 3;
-  const MAX_DATA_LENGTH = 50;
+  const SCAN_COOLDOWN = 1500;
+  const MIN_DATA_LENGTH = 2;
+  const MAX_DATA_LENGTH = 1024;
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const controlsRef = useRef<any>(null);
-  const codeReader = useRef<BrowserQRCodeReader | null>(null);
+  const codeReader = useRef<BrowserMultiFormatReader | null>(null);
   const mountedRef = useRef(true);
   const activeDeviceIdRef = useRef<string>('');
+  const scanSessionRef = useRef(0);
+  // A badge must leave the frame before the same code may punch again.
+  const badgeLatchRef = useRef<BadgeLatchState | null>(null);
 
   const { toast } = useToast();
 
@@ -79,20 +99,44 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     const trimmedData = data.trim();
     if (trimmedData.length < MIN_DATA_LENGTH || trimmedData.length > MAX_DATA_LENGTH) return false;
 
-    // Allow standard alphanumeric and common symbols for IDs
-    const validPattern = /^[a-zA-Z0-9_-]+$/;
-    if (!validPattern.test(trimmedData)) return false;
-
-    const invalidPatterns = [
-      /^https?:\/\//i, /^www\./i, /^mailto:/i, /^tel:/i, /^sms:/i,
-    ];
-    return !invalidPatterns.some(p => p.test(trimmedData));
+    // Employee badges can be raw IDs, JSON, or URL payloads. Let the shared
+    // employee resolver validate the contents instead of rejecting them here.
+    return /[a-z0-9]/i.test(trimmedData);
   }, []);
 
-  // Initialize ZXing Reader with high-precision hints
+  // Initialize the ZXing reader. Besides QR badges we also decode the 1D/2D
+  // symbologies a LogicOwl gun prints (Code 128/39/93, EAN/UPC, ITF, Data
+  // Matrix, PDF417, Aztec) so paper and screen barcodes both work on camera.
   useEffect(() => {
     mountedRef.current = true;
-    codeReader.current = new BrowserQRCodeReader(100);
+    const hints = new Map<DecodeHintType, any>();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+      BarcodeFormat.QR_CODE,
+      BarcodeFormat.DATA_MATRIX,
+      BarcodeFormat.PDF_417,
+      BarcodeFormat.AZTEC,
+      BarcodeFormat.CODE_128,
+      BarcodeFormat.CODE_39,
+      BarcodeFormat.CODE_93,
+      BarcodeFormat.EAN_13,
+      BarcodeFormat.EAN_8,
+      BarcodeFormat.UPC_A,
+      BarcodeFormat.UPC_E,
+      BarcodeFormat.ITF,
+    ]);
+    hints.set(DecodeHintType.TRY_HARDER, true);
+    const reader = new BrowserMultiFormatReader(hints, 100);
+    // ZXing's playVideoOnLoad triggers tryPlayVideo both synchronously and via
+    // 'canplay', which emits "Trying to play video that is already playing."
+    (reader as any).tryPlayVideo = async (videoElement: HTMLVideoElement) => {
+      if (reader.isVideoPlaying(videoElement)) return;
+      try {
+        await videoElement.play();
+      } catch {
+        // Ignore play interruptions when switching streams or pausing
+      }
+    };
+    codeReader.current = reader;
     
     if (videoRef.current) {
       const originalPlay = videoRef.current.play;
@@ -111,6 +155,11 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     }
     
     return () => {
+      if (scanStatusTimerRef.current) {
+        clearTimeout(scanStatusTimerRef.current);
+        scanStatusTimerRef.current = null;
+      }
+      codeReader.current?.reset();
       codeReader.current = null;
       mountedRef.current = false;
     };
@@ -169,8 +218,10 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
   }, []);
 
   useEffect(() => {
-    initCamera();
-  }, [initCamera]);
+    if (isScannerActive && hasCameraPermission === null) {
+      initCamera();
+    }
+  }, [isScannerActive, hasCameraPermission, initCamera]);
 
   const onScanRef = useRef(onScan);
   useEffect(() => {
@@ -181,22 +232,27 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     if (!result) return;
     const scannedData = result.getText().trim();
     const now = Date.now();
-    
-    if (scanStatusRef.current !== 'idle') return;
 
-    // Cooldown check for multi-scan prevention
-    if (now - lastScanTimeRef.current < SCAN_COOLDOWN) return;
+    // Only the same code is rate-limited. Gating the whole scanner on its own
+    // status used to swallow the next employee's badge while the previous one
+    // was still flashing on screen.
+    if (lastScannedCodeRef.current === scannedData && now - lastScanTimeRef.current < SCAN_COOLDOWN) return;
 
     if (!isValidQRData(scannedData)) {
       setScanStatus('error');
       audioFeedback.playError();
-      setTimeout(() => setScanStatus('idle'), 1000);
+      if (scanStatusTimerRef.current) clearTimeout(scanStatusTimerRef.current);
+      scanStatusTimerRef.current = setTimeout(() => {
+        scanStatusTimerRef.current = null;
+        setScanStatus('idle');
+      }, 1000);
       return;
     }
 
+    lastScannedCodeRef.current = scannedData;
     setScanStatus('success');
     setLastScannedData(scannedData);
-    setLastScanTime(Date.now());
+    setLastScanTime(now);
     
     // Premium Sensory Feedback
     audioFeedback.playSuccess();
@@ -205,37 +261,52 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     }
 
     // Immediate callback
+    // Arm the latch so the same badge cannot punch again while it stays in view.
+    badgeLatchRef.current = { code: scannedData, lastSeenAt: Date.now() };
     onScanRef.current(scannedData);
     
-    // Quick reset to allow fast consecutive scans
-    setTimeout(() => setScanStatus('idle'), 800);
+    // Quick reset so the next scan is visible immediately
+    if (scanStatusTimerRef.current) clearTimeout(scanStatusTimerRef.current);
+    scanStatusTimerRef.current = setTimeout(() => {
+      scanStatusTimerRef.current = null;
+      setScanStatus('idle');
+    }, 1500);
   }, [isValidQRData, setScanStatus, setLastScanTime]);
 
+
+  const stopVideoElement = useCallback((video: HTMLVideoElement | null) => {
+    if (!video) return;
+    try {
+      video.pause();
+    } catch {
+      // Ignore pause errors on unmounted elements
+    }
+    if (video.srcObject) {
+      const oldStream = video.srcObject as MediaStream;
+      oldStream.getTracks().forEach(track => track.stop());
+      video.srcObject = null;
+    }
+  }, []);
 
   // Start Scanning with fallback chain and auto-recovery
   const startScanning = useCallback(async (deviceId: string) => {
     if (!codeReader.current || !videoRef.current) return;
 
-    // Always stop existing stream first to prevent "already playing" error
-    if (controlsRef.current) {
-      try {
-        await controlsRef.current.stop();
-        controlsRef.current = null;
-        activeDeviceIdRef.current = '';
-      } catch (e) {
-        console.debug('[Scanner] Error stopping previous controls:', e);
-      }
-    }
-
-    // Ensure video element is fully stopped before proceeding
-    if (videoRef.current.srcObject) {
-      const oldStream = videoRef.current.srcObject as MediaStream;
-      oldStream.getTracks().forEach(track => track.stop());
-      videoRef.current.srcObject = null;
-    }
+    const sessionId = ++scanSessionRef.current;
 
     if (activeDeviceIdRef.current === deviceId) {
       console.debug('[Scanner] Already scanning with device:', deviceId);
+      return;
+    }
+
+    // Reset existing ZXing session and stream before starting a new one
+    codeReader.current.reset();
+    activeDeviceIdRef.current = '';
+
+    // Ensure video element is fully paused and cleared before proceeding
+    stopVideoElement(videoRef.current);
+
+    if (sessionId !== scanSessionRef.current || !mountedRef.current) {
       return;
     }
 
@@ -245,6 +316,12 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     const MAX_FRAME_ERRORS = 10;
     
     const onFrame = (result: any, error: any) => {
+      // One badge, one punch: feed every frame — including the empty ones — to
+      // the time-based latch, so a badge left in front of the lens is released
+      // by elapsed time rather than by how many frames the decoder managed.
+      const decoded = result ? result.getText().trim() : null;
+      const badgeLatch = trackBadgeFrame(badgeLatchRef.current, { code: decoded, now: Date.now() });
+      badgeLatchRef.current = badgeLatch.state;
       if (error && !(error instanceof NotFoundException)) {
         // Only log critical errors
         if (!(error instanceof ChecksumException) && !(error instanceof FormatException)) {
@@ -261,6 +338,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
         }
       } else {
         errorCount = 0; // Reset on successful frame read (even if no QR found)
+        
       }
 
         if (result) {
@@ -274,7 +352,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
             capabilitiesRead = true;
           }
         }
-        handleScanResult(result);
+        if (!badgeLatch.latched) handleScanResult(result);
       }
     };
 
@@ -306,10 +384,18 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     attempts.push({ video: true });
 
     for (const constraints of attempts) {
+      if (sessionId !== scanSessionRef.current || !mountedRef.current || !videoRef.current) {
+        return;
+      }
+      stopVideoElement(videoRef.current);
       try {
         console.log('[Scanner] Attempting constraints:', JSON.stringify(constraints));
-        const controls = await codeReader.current.decodeFromConstraints(constraints, videoRef.current, onFrame);
-        controlsRef.current = controls;
+        await codeReader.current.decodeFromConstraints(constraints, videoRef.current, onFrame);
+        if (sessionId !== scanSessionRef.current || !mountedRef.current) {
+          codeReader.current?.reset();
+          stopVideoElement(videoRef.current);
+          return;
+        }
         activeDeviceIdRef.current = deviceId;
         setHasCameraPermission(true);
         console.log('[Scanner] Started successfully.');
@@ -320,9 +406,13 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
       }
     }
 
+    if (sessionId !== scanSessionRef.current || !mountedRef.current) {
+      return;
+    }
+
     setHasCameraPermission(false);
     setCameraErrorMsg('Failed to start camera. Please ensure it is not used by another app.');
-  }, [handleScanResult]);
+  }, [handleScanResult, stopVideoElement]);
 
 
   // Effect to manage scanning state
@@ -331,25 +421,18 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
     if (isScannerActive && selectedDeviceId) {
       startScanning(selectedDeviceId);
     } else {
-      if (controlsRef.current) {
-        controlsRef.current.stop();
-        controlsRef.current = null;
-        activeDeviceIdRef.current = '';
-      }
+      scanSessionRef.current += 1;
+      codeReader.current?.reset();
+      activeDeviceIdRef.current = '';
+      stopVideoElement(currentVideo);
     }
     return () => {
-      if (controlsRef.current) {
-        controlsRef.current.stop();
-        controlsRef.current = null;
-        activeDeviceIdRef.current = '';
-      }
-      if (currentVideo && currentVideo.srcObject) {
-        const stream = currentVideo.srcObject as MediaStream;
-        stream.getTracks().forEach(track => track.stop());
-        currentVideo.srcObject = null;
-      }
+      scanSessionRef.current += 1;
+      codeReader.current?.reset();
+      activeDeviceIdRef.current = '';
+      stopVideoElement(currentVideo);
     }
-  }, [isScannerActive, selectedDeviceId, startScanning]);
+  }, [isScannerActive, selectedDeviceId, startScanning, stopVideoElement]);
 
   const toggleTorch = async () => {
     const track = videoRef.current?.srcObject instanceof MediaStream
@@ -401,7 +484,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                 <Image src="/ymp_logo_blue.png" alt="YMP Logo" fill className="object-contain p-1.5" />
               </div>
               <div className="min-w-0">
-                <p className="text-[13px] font-semibold leading-none text-foreground">QR Scanner</p>
+                <p className="text-[13px] font-semibold leading-none text-foreground">QR / Barcode Scanner</p>
                 <p className="mt-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                   <span className={cn('h-1.5 w-1.5 rounded-full', isScannerActive ? 'bg-success' : 'bg-muted-foreground/40')} />
                   {isScannerActive ? 'Camera live' : 'Camera paused'}
@@ -502,36 +585,6 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
                 scanStatus === 'error' && "border-red-400 bg-red-400/15 scale-95 shadow-[0_0_200px_rgba(239,68,68,0.5)]",
                 scanStatus === 'detected' && "border-info bg-info/15"
               )}>
-                {/* Glass Corner Brackets */}
-                <div className={cn(
-                  "absolute top-0 left-0 w-16 h-16 border-t-[6px] border-l-[6px] rounded-tl-3xl transition-colors duration-300",
-                  scanStatus === 'success' ? "border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.7)]" :
-                  scanStatus === 'warning' ? "border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.7)]" :
-                  scanStatus === 'error' ? "border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.7)]" :
-                  scanStatus === 'detected' ? "border-primary shadow-[0_0_20px_rgba(var(--primary),0.7)]" : "border-white/50 shadow-[0_0_15px_rgba(255,255,255,0.2)]"
-                )} />
-                <div className={cn(
-                  "absolute top-0 right-0 w-16 h-16 border-t-[6px] border-r-[6px] rounded-tr-3xl transition-colors duration-300",
-                  scanStatus === 'success' ? "border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.7)]" :
-                  scanStatus === 'warning' ? "border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.7)]" :
-                  scanStatus === 'error' ? "border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.7)]" :
-                  scanStatus === 'detected' ? "border-primary shadow-[0_0_20px_rgba(var(--primary),0.7)]" : "border-white/50 shadow-[0_0_15px_rgba(255,255,255,0.2)]"
-                )} />
-                <div className={cn(
-                  "absolute bottom-0 left-0 w-16 h-16 border-b-[6px] border-l-[6px] rounded-bl-3xl transition-colors duration-300",
-                  scanStatus === 'success' ? "border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.7)]" :
-                  scanStatus === 'warning' ? "border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.7)]" :
-                  scanStatus === 'error' ? "border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.7)]" :
-                  scanStatus === 'detected' ? "border-primary shadow-[0_0_20px_rgba(var(--primary),0.7)]" : "border-white/50 shadow-[0_0_15px_rgba(255,255,255,0.2)]"
-                )} />
-                <div className={cn(
-                  "absolute bottom-0 right-0 w-16 h-16 border-b-[6px] border-r-[6px] rounded-br-3xl transition-colors duration-300",
-                  scanStatus === 'success' ? "border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.7)]" :
-                  scanStatus === 'warning' ? "border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.7)]" :
-                  scanStatus === 'error' ? "border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.7)]" :
-                  scanStatus === 'detected' ? "border-primary shadow-[0_0_20px_rgba(var(--primary),0.7)]" : "border-white/50 shadow-[0_0_15px_rgba(255,255,255,0.2)]"
-                )} />
-
                 {/* Minimalist Overlay */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   {/* Scanning Intensity Bar */}
@@ -647,7 +700,7 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
             </div>
 
             {/* Permissions Screen */}
-            {!hasCameraPermission && (
+            {isScannerActive && hasCameraPermission === false && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -671,25 +724,208 @@ export function QrScanner({ onScan, antiSpamActive, videoConstraints, isFullScre
               </motion.div>
             )}
 
-            {/* Paused State Overlay */}
-            {!isScannerActive && hasCameraPermission && (
-              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-5 bg-black/80 p-8 text-center backdrop-blur-2xl transition-all duration-700">
-                <div className="grid h-20 w-20 place-items-center rounded-3xl bg-white/5 ring-1 ring-white/10">
-                  <Scan className="h-9 w-9 animate-pulse text-white/40" />
+            {/* Paused / Kiosk Standby State Overlay */}
+            {!isScannerActive && (
+              isFullScreen ? (
+                <div className="absolute inset-0 z-40 flex flex-col items-center justify-center overflow-hidden bg-slate-950 p-6 text-center transition-all duration-700">
+                  <img
+                    src="/kiosk-attendance-bg.jpg"
+                    alt=""
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/75 via-slate-950/60 to-slate-950/85" />
+
+                  <div className="relative z-10 flex w-full max-w-md flex-col items-center">
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={lastTimedInEmployee ? `${lastTimedInEmployee.employeeId}-${lastTimedInEmployee.type || 'in'}-${lastTimedInEmployee.time}` : 'standby'}
+                        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.97, y: -8 }}
+                        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                        className="w-full"
+                      >
+                        {lastTimedInEmployee ? (
+                          <div className="flex w-full flex-col items-center gap-4 rounded-[2rem] border border-cyan-400/25 bg-slate-950/65 p-7 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl">
+                            <div className="flex w-full items-center justify-between">
+                              <div className="grid h-9 w-9 place-items-center rounded-xl border border-cyan-400/25 bg-white/95 p-1 shadow-sm">
+                                <img src="/ymp_logo_blue.png" alt="YMP Logo" className="h-7 w-7 object-contain" />
+                              </div>
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest',
+                                  lastTimedInEmployee.type === 'out'
+                                    ? 'border-sky-400/40 bg-sky-500/15 text-sky-300'
+                                    : lastTimedInEmployee.isLate
+                                      ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                                      : 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    'h-2 w-2 rounded-full animate-pulse',
+                                    lastTimedInEmployee.type === 'out'
+                                      ? 'bg-sky-400'
+                                      : lastTimedInEmployee.isLate
+                                        ? 'bg-amber-400'
+                                        : 'bg-emerald-400'
+                                  )}
+                                />
+                                {lastTimedInEmployee.type === 'out'
+                                  ? 'Last Time Out'
+                                  : `Last Time In${lastTimedInEmployee.isLate ? ' • Late' : ''}`}
+                              </span>
+                            </div>
+
+                            <p
+                              className={cn(
+                                'text-xs font-extrabold uppercase tracking-[0.28em]',
+                                lastTimedInEmployee.type === 'out'
+                                  ? 'text-sky-300'
+                                  : lastTimedInEmployee.isLate
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-300'
+                              )}
+                            >
+                              {lastTimedInEmployee.type === 'out' ? 'GOODBYE' : 'WELCOME'}
+                            </p>
+
+                            <div className="relative">
+                              <div
+                                className={cn(
+                                  'absolute -inset-2 rounded-full blur-xl opacity-45',
+                                  lastTimedInEmployee.type === 'out'
+                                    ? 'bg-sky-400'
+                                    : lastTimedInEmployee.isLate
+                                      ? 'bg-amber-400'
+                                      : 'bg-cyan-400'
+                                )}
+                              />
+                              {lastTimedInEmployee.profilePicture ? (
+                                <img
+                                  src={lastTimedInEmployee.profilePicture}
+                                  alt={lastTimedInEmployee.name}
+                                  className={cn(
+                                    'relative h-44 w-44 rounded-full border-4 object-cover shadow-2xl sm:h-52 sm:w-52',
+                                    lastTimedInEmployee.type === 'out'
+                                      ? 'border-sky-400/70'
+                                      : lastTimedInEmployee.isLate
+                                        ? 'border-amber-400/70'
+                                        : 'border-cyan-400/70'
+                                  )}
+                                />
+                              ) : (
+                                <div
+                                  className={cn(
+                                    'relative flex h-44 w-44 items-center justify-center rounded-full border-4 bg-gradient-to-br from-slate-800 to-slate-900 text-6xl font-bold text-white shadow-2xl sm:h-52 sm:w-52',
+                                    lastTimedInEmployee.type === 'out'
+                                      ? 'border-sky-400/70'
+                                      : lastTimedInEmployee.isLate
+                                        ? 'border-amber-400/70'
+                                        : 'border-cyan-400/70'
+                                  )}
+                                >
+                                  {lastTimedInEmployee.name.charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <h3 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                                {lastTimedInEmployee.name}
+                              </h3>
+                              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold uppercase tracking-wider">
+                                <span className="rounded-full border border-white/15 bg-white/10 px-3 py-0.5 text-slate-200">
+                                  {lastTimedInEmployee.empNo ? `Emp. No. ${lastTimedInEmployee.empNo}` : lastTimedInEmployee.employeeId}
+                                </span>
+                                {lastTimedInEmployee.designation && (
+                                  <span className="rounded-full border border-cyan-400/25 bg-cyan-500/15 px-3 py-0.5 text-cyan-200">
+                                    {lastTimedInEmployee.designation}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid w-full grid-cols-3 gap-2.5 rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 text-left">
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                                  Time In
+                                </p>
+                                <p className="mt-0.5 font-mono text-base font-bold text-emerald-300 sm:text-lg">
+                                  {lastTimedInEmployee.timeIn || (lastTimedInEmployee.type !== 'out' ? lastTimedInEmployee.time : '—')}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                                  Time Out
+                                </p>
+                                <p className="mt-0.5 font-mono text-base font-bold text-sky-300 sm:text-lg">
+                                  {lastTimedInEmployee.timeOut || (lastTimedInEmployee.type === 'out' ? lastTimedInEmployee.time : '—')}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                                  Shift
+                                </p>
+                                <p className="mt-0.5 truncate text-sm font-semibold text-cyan-200">
+                                  {lastTimedInEmployee.shift || 'Regular'}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex w-full items-center justify-center pt-1">
+                              <span className="text-[11px] font-medium text-slate-300/80">
+                                Live • Ready for next scan
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex w-full flex-col items-center gap-5 rounded-[2rem] border border-cyan-400/20 bg-slate-950/60 p-8 shadow-[0_24px_80px_rgba(0,0,0,0.6)] backdrop-blur-2xl">
+                            <div className="grid h-24 w-24 place-items-center rounded-3xl border border-cyan-400/30 bg-white/95 p-3 shadow-[0_0_30px_rgba(34,211,238,0.25)]">
+                              <img src="/ymp_logo_blue.png" alt="YMP Logo" className="h-16 w-16 object-contain" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300/90">
+                                Time In • Time Out
+                              </p>
+                              <h3 className="text-xl font-bold tracking-tight text-white">
+                                Digital Attendance Terminal
+                              </h3>
+                              <p className="text-[12px] leading-relaxed text-slate-300/80">
+                                Scan your employee badge to record attendance
+                              </p>
+                            </div>
+                            <Button
+                              className="h-10 gap-2 rounded-xl bg-cyan-500 px-5 text-[12px] font-semibold text-slate-950 shadow-lg shadow-cyan-500/25 hover:bg-cyan-400"
+                              onClick={() => setIsScannerActive(true)}
+                            >
+                              <RefreshCw className="h-4 w-4" /> Resume scanning
+                            </Button>
+                          </div>
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-base font-semibold text-white">Scanner paused</p>
-                  <p className="mt-1 text-[12px] leading-relaxed text-white/50">
-                    Resume to keep the attendance terminal live.
-                  </p>
+              ) : (
+                <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-5 bg-black/80 p-8 text-center backdrop-blur-2xl transition-all duration-700">
+                  <div className="grid h-20 w-20 place-items-center rounded-3xl bg-white/5 ring-1 ring-white/10">
+                    <Scan className="h-9 w-9 animate-pulse text-white/40" />
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-white">Camera paused</p>
+                    <p className="mt-1 text-[12px] leading-relaxed text-white/50">
+                      The LogicOwl barcode scanner is still live — scan a badge, or resume the camera for QR codes.
+                    </p>
+                  </div>
+                  <Button
+                    className="h-10 gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary/90"
+                    onClick={() => setIsScannerActive(true)}
+                  >
+                    <RefreshCw className="h-4 w-4" /> Resume scanning
+                  </Button>
                 </div>
-                <Button
-                  className="h-10 gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary/90"
-                  onClick={() => setIsScannerActive(true)}
-                >
-                  <RefreshCw className="h-4 w-4" /> Resume scanning
-                </Button>
-              </div>
+              )
             )}
           </motion.div>
         </div>

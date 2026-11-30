@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 404,
+    "message": "Document \"projects/ymp-erp/databases/(default)/documents/dailyAttendance/2026-11-27\" not found.",
+    "status": "NOT_FOUND"
+  }
+}

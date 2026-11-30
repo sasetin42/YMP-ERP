@@ -10,27 +10,35 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { format, parseISO, eachDayOfInterval, getDay, isValid } from 'date-fns';
+import { format, parseISO, eachDayOfInterval, getDay, isValid, startOfDay } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { 
     FileText, Clock, User, Download, Printer, HandCoins, 
     Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck, 
-    ArrowLeft, ExternalLink, Copy, Check,
-    Timer,
+    ArrowLeft, Copy, Check, Timer, CalendarPlus,
+    CalendarCheck, CalendarDays, Hourglass, Banknote
 } from 'lucide-react';
+import {
+    calculateSessionsMetrics,
+    computeLateAndEarlyMinutes,
+    employeeShiftWindow,
+    formatMinutes,
+    sessionsFromRecord,
+    shiftWindowLabel,
+} from '@/lib/attendance-logic';
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import * as htmlToImage from 'html-to-image';
 import { useToast } from '@/hooks/use-toast';
 import { PayslipView } from '@/components/payslip-view';
+import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
 import { Separator } from '@/components/ui/separator';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { useNotification } from '@/context/NotificationContext';
-import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
 import type { Employee } from '@/hooks/useEmployeeForm';
 import { useAuthPermission } from '@/hooks/useAuthPermission';
 import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
@@ -50,18 +58,20 @@ const getStatusBadgeClass = (status: string) => {
 };
 
 const getAttendanceBadgeClass = (status?: string) => {
-    if (!status) return 'bg-muted text-foreground/80';
+    if (!status) return 'bg-muted text-muted-foreground border-border/60';
     switch (status.toLowerCase()) {
-      case 'present': return 'bg-green-100 text-green-800';
-      case 'absent': return 'bg-red-100 text-red-800';
-      default: return 'bg-muted text-foreground/80';
+      case 'present': return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25';
+      case 'in session': return 'bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/25';
+      case 'absent': return 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/25';
+      case 'rest day': return 'bg-muted/70 text-muted-foreground border-border/60';
+      default: return 'bg-muted text-muted-foreground border-border/60';
     }
 };
 
-const InfoField = ({ label, value }: { label: string; value: React.ReactNode }) => (
-    <div>
-        <p className="text-sm text-muted-foreground">{label}</p>
-        <p className="font-medium">{value || 'N/A'}</p>
+const InfoField = ({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) => (
+    <div className="space-y-1">
+        <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</p>
+        <p className={cn('text-sm font-semibold text-foreground break-words', mono && 'font-mono')}>{value || '—'}</p>
     </div>
 );
 
@@ -102,8 +112,15 @@ export default function EmployeePermalinkPage() {
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: leaveTypes, loading: loadingLeaveTypes } = useCollection<any>('leaveTypes');
     const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
+    const { data: shiftTemplates } = useCollection<any>('shifts');
+    const { data: salaryConfigDocs } = useCollection<any>('salaryConfig');
     const { data: payslipSettingsData } = useCollection<any>('payslipSettings');
     const { data: systemSettingsData } = useCollection<any>('systemSettings');
+    const salaryConfig = useMemo(
+        () => (salaryConfigDocs || []).find((d: any) => d.id === 'main') || (salaryConfigDocs || [])[0] || null,
+        [salaryConfigDocs]
+    );
+    const [attendanceRangeDays, setAttendanceRangeDays] = useState<7 | 14 | 30>(14);
 
     const [isPayslipModalOpen, setIsPayslipModalOpen] = useState(false);
     const [selectedPayslip, setSelectedPayslip] = useState<any | null>(null);
@@ -131,6 +148,19 @@ export default function EmployeePermalinkPage() {
         if (!employees || !slugParam) return null;
         return matchEmployeeBySlugOrId(employees, slugParam);
     }, [employees, slugParam]);
+
+    const resolvedShiftWindow = useMemo(
+        () =>
+            targetEmployee
+                ? employeeShiftWindow(targetEmployee, shiftTemplates || [], salaryConfig)
+                : { start: '08:00', end: '17:00', isNight: false },
+        [targetEmployee, shiftTemplates, salaryConfig]
+    );
+    const shiftWindowText = useMemo(
+        () => shiftWindowLabel(resolvedShiftWindow),
+        [resolvedShiftWindow]
+    );
+    const requiredWorkHours = salaryConfig?.workHoursPerDay || 8;
 
     // Check if the logged-in user is viewing their OWN account
     const isOwnAccount = useMemo(() => {
@@ -170,61 +200,149 @@ export default function EmployeePermalinkPage() {
     const userLeaveRequests = useMemo(() => {
         if (!targetEmployee || !leaveRequests) return [];
         return leaveRequests
-            .filter(req => req.employeeName === targetEmployee.name || req.employeeId === targetEmployee.employeeId)
-            .sort((a, b) => new Date(b.dateApplied).getTime() - new Date(a.dateApplied).getTime())
-            .slice(0, 10);
+            .filter(
+                (req) =>
+                    req.employeeId === targetEmployee.id ||
+                    req.employeeId === targetEmployee.employeeId ||
+                    req.employeeName === targetEmployee.name
+            )
+            .sort((a, b) => new Date(b.dateApplied || 0).getTime() - new Date(a.dateApplied || 0).getTime())
+            .slice(0, 20);
     }, [targetEmployee, leaveRequests]);
-    
+
     const userPayslips = useMemo(() => {
         if (!targetEmployee || !payrollHistory) return [];
         return payrollHistory
-            .flatMap(run => run.payslips.map((p: any) => ({ ...p, runId: run.id, runPeriod: run.period, runDate: run.runDate, cutoff: run.cutoff })))
-            .filter(p => p.employeeId === targetEmployee.employeeId)
-            .sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime())
-            .slice(0, 10);
+            .flatMap((run) =>
+                (Array.isArray(run.payslips) ? run.payslips : []).map((p: any) => ({
+                    ...p,
+                    runId: run.id,
+                    runPeriod: run.period,
+                    runDate: run.runDate,
+                    cutoff: run.cutoff,
+                }))
+            )
+            .filter(
+                (p) =>
+                    p.employeeId === targetEmployee.id ||
+                    p.employeeId === targetEmployee.employeeId ||
+                    p.employeeName === targetEmployee.name
+            )
+            .sort((a, b) => new Date(b.runDate || 0).getTime() - new Date(a.runDate || 0).getTime())
+            .slice(0, 20);
     }, [targetEmployee, payrollHistory]);
-    
+
+    const resolveEmployeeDayRecord = useCallback(
+        (dayDoc: any, emp: Employee) => {
+            if (!dayDoc) return null;
+            return (
+                dayDoc[emp.id] ||
+                (emp.employeeId ? dayDoc[emp.employeeId] : null) ||
+                dayDoc.records?.find(
+                    (r: any) => r.employeeId === emp.id || r.employeeId === emp.employeeId
+                ) ||
+                null
+            );
+        },
+        []
+    );
+
     const recentAttendance = useMemo(() => {
         if (!targetEmployee || !dailyAttendance) return [];
         const today = new Date();
+        const empShift = targetEmployee.shift || '';
         const records = [];
-        for(let i=0; i < 7; i++) {
+        for (let i = 0; i < attendanceRangeDays; i++) {
             const date = new Date(today);
             date.setDate(today.getDate() - i);
             const dateKey = format(date, 'yyyy-MM-dd');
-            const dayRecord = dailyAttendance.find((att: any) => att.id === dateKey);
-            const employeeRecord = dayRecord?.records?.find((r: any) => r.employeeId === targetEmployee.employeeId);
+            const dayDoc = dailyAttendance.find((att: any) => att.id === dateKey);
+            const employeeRecord = resolveEmployeeDayRecord(dayDoc, targetEmployee);
+            const sessions = employeeRecord
+                ? sessionsFromRecord(employeeRecord, empShift, salaryConfig)
+                : [];
+            const metrics = sessions.length
+                ? calculateSessionsMetrics(sessions, salaryConfig, empShift)
+                : null;
+            const openSession = sessions.find((s) => !s.clockOut) || null;
+            const clockIn = sessions[0]?.clockIn || employeeRecord?.clockIn || null;
+            const clockOut = openSession ? null : metrics?.clockOut || employeeRecord?.clockOut || null;
+            const isWeekend = getDay(date) === 0 || getDay(date) === 6;
+
+            let status = 'Absent';
+            if (openSession) status = 'In Session';
+            else if (clockIn || employeeRecord?.status?.toLowerCase() === 'present') status = 'Present';
+            else if (isWeekend) status = 'Rest Day';
+
+            const workedMins = metrics?.netWorkMinutes ?? employeeRecord?.workedMinutes ?? 0;
+            const workHours = workedMins > 0 ? formatMinutes(workedMins) : openSession ? 'In progress' : '—';
+            const shiftLabel = employeeRecord?.nightShift?.clockIn
+                ? 'Night Shift'
+                : employeeRecord?.dayShift?.clockIn
+                    ? 'Day Shift'
+                    : targetEmployee.shift || 'Regular Shift';
+
+            const { lateMinutes: lateMins, earlyLeavingMinutes: earlyMins } = computeLateAndEarlyMinutes(
+                clockIn,
+                clockOut,
+                resolvedShiftWindow,
+                salaryConfig?.gracePeriodInMinutes || 0
+            );
+
             records.push({
                 date: dateKey,
                 dayName: format(date, 'EEEE'),
-                status: employeeRecord?.status || 'N/A',
-                clockIn: employeeRecord?.clockIn || 'N/A',
-                clockOut: employeeRecord?.clockOut || 'N/A',
-                workHours: employeeRecord?.workHours || 'N/A'
+                status,
+                shiftLabel,
+                shiftWindow: shiftWindowText,
+                clockIn: clockIn || '—',
+                clockOut: clockOut || '—',
+                workHours,
+                overtime: metrics?.overtimeMinutes ? formatMinutes(metrics.overtimeMinutes) : '—',
+                late: lateMins > 0 ? formatMinutes(lateMins) : '—',
+                early: earlyMins > 0 ? formatMinutes(earlyMins) : '—',
             });
         }
         return records;
-    }, [targetEmployee, dailyAttendance]);
+    }, [targetEmployee, dailyAttendance, attendanceRangeDays, resolveEmployeeDayRecord, salaryConfig, shiftWindowText, resolvedShiftWindow]);
 
     const monthAttendance = useMemo(() => {
-        if (!targetEmployee || !dailyAttendance) return { present: 0, late: 0 };
+        if (!targetEmployee || !dailyAttendance) return { present: 0, totalMinutes: 0 };
         const now = new Date();
         const currentMonthKey = format(now, 'yyyy-MM');
+        const empShift = targetEmployee.shift || '';
         let present = 0;
-        let late = 0;
+        let totalMinutes = 0;
 
         dailyAttendance.forEach((day: any) => {
             if (typeof day.id === 'string' && day.id.startsWith(currentMonthKey)) {
-                const rec = day.records?.find((r: any) => r.employeeId === targetEmployee.employeeId);
+                const rec = resolveEmployeeDayRecord(day, targetEmployee);
                 if (rec) {
-                    if (rec.status?.toLowerCase() === 'present') present++;
-                    if (rec.clockIn && rec.clockIn > '08:30') late++;
+                    const sessions = sessionsFromRecord(rec, empShift, salaryConfig);
+                    const hasPunch = sessions.length > 0 || Boolean(rec.clockIn) || rec.status?.toLowerCase() === 'present';
+                    if (hasPunch) {
+                        present++;
+                        const metrics = sessions.length
+                            ? calculateSessionsMetrics(sessions, salaryConfig, empShift)
+                            : null;
+                        totalMinutes += metrics?.netWorkMinutes ?? rec.workedMinutes ?? 0;
+                    }
                 }
             }
         });
 
-        return { present, late };
-    }, [targetEmployee, dailyAttendance]);
+        return { present, totalMinutes };
+    }, [targetEmployee, dailyAttendance, resolveEmployeeDayRecord, salaryConfig]);
+
+    const userOvertimeCount = useMemo(() => {
+        if (!targetEmployee || !overtimeRequests) return 0;
+        return overtimeRequests.filter(
+            (r: any) =>
+                r.employeeId === targetEmployee.id ||
+                r.employeeId === targetEmployee.employeeId ||
+                r.employeeName === targetEmployee.name
+        ).length;
+    }, [targetEmployee, overtimeRequests]);
 
     const totalLeaveBalance = useMemo(() => {
         if (!targetEmployee?.leaveBalances) return 0;
@@ -462,56 +580,73 @@ export default function EmployeePermalinkPage() {
     return (
         <>
             <div className="space-y-6">
-                {/* Header breadcrumb & permalink banner */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-2 text-xs">
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                        <Link href="/dashboard/employees" className="hover:text-foreground transition-colors">
-                            Employees
-                        </Link>
-                        <span>/</span>
-                        <span className="font-semibold text-foreground">{targetEmployee.name}</span>
-                        {!isOwnAccount && (
-                            <Badge variant="outline" className="ml-2 text-[10px] uppercase tracking-wider bg-primary/10 text-primary border-primary/30">
-                                Admin View
-                            </Badge>
-                        )}
-                        {isOwnAccount && (
-                            <Badge variant="outline" className="ml-2 text-[10px] uppercase tracking-wider bg-emerald-50 text-emerald-700 border-emerald-300">
-                                My Account
-                            </Badge>
-                        )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5" onClick={handleCopyPermalink}>
-                            {copiedPermalink ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
-                            <span>{copiedPermalink ? 'Copied Link' : 'Copy Permalink'}</span>
-                        </Button>
-                    </div>
-                </div>
-
-                <Card>
-                    <CardHeader className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                        <div className="flex items-center gap-4">
-                            <Avatar className="h-20 w-20 border">
-                                <AvatarImage src={targetEmployee.profilePicture} alt={targetEmployee.name} data-ai-hint="person face" />
-                                <AvatarFallback>{targetEmployee.name?.split(' ').map((n: string) => n[0]).join('')}</AvatarFallback>
+                <Card className="overflow-hidden border-border/70 shadow-sm">
+                    <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 sm:p-6">
+                        <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                            <Avatar className="h-14 w-14 sm:h-20 sm:w-20 border-2 border-primary/15 shadow-sm shrink-0">
+                                <AvatarImage src={targetEmployee.profilePicture} alt={targetEmployee.name} data-ai-hint="person face" className="object-cover" />
+                                <AvatarFallback className="text-lg font-bold bg-primary/10 text-primary">
+                                    {targetEmployee.name?.split(' ').map((n: string) => n[0]).join('')}
+                                </AvatarFallback>
                             </Avatar>
-                            <div>
-                                <CardTitle className="text-2xl">
-                                    {isOwnAccount ? `Welcome, ${targetEmployee.name}!` : targetEmployee.name}
-                                </CardTitle>
-                                <CardDescription>
-                                    {isOwnAccount 
-                                        ? "This is your personal dashboard. View your records and manage your requests."
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <CardTitle className="text-lg sm:text-2xl font-bold tracking-tight leading-tight break-words">
+                                        {isOwnAccount ? `Welcome, ${targetEmployee.name}!` : targetEmployee.name}
+                                    </CardTitle>
+                                    <Badge
+                                        variant="outline"
+                                        className={cn(
+                                            'text-[10px] font-semibold uppercase tracking-wider',
+                                            targetEmployee.status === 'Active'
+                                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                                : targetEmployee.status === 'On Leave'
+                                                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                                                    : 'border-border bg-muted text-muted-foreground'
+                                        )}
+                                    >
+                                        {targetEmployee.status || 'Active'}
+                                    </Badge>
+                                </div>
+                                <CardDescription className="text-xs sm:text-sm text-muted-foreground">
+                                    {isOwnAccount
+                                        ? "Personal dashboard — realtime attendance, leaves, overtime, payslips & loans."
                                         : `${targetEmployee.designation || 'Staff'} • ${targetEmployee.department || 'Yamashita ERP'} • Emp. No. ${targetEmployee.empNo || '—'}`}
                                 </CardDescription>
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                    {targetEmployee.shift && (
+                                        <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-[10px] font-semibold text-foreground/80">
+                                            {targetEmployee.shift}
+                                        </span>
+                                    )}
+                                    {targetEmployee.employmentType && (
+                                        <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                            {targetEmployee.employmentType}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         </div>
-                        {isOwnAccount && (
-                            <Button onClick={() => setIsLeaveDialogOpen(true)}>
-                                Apply for Leave
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+                            {!isOwnAccount && (
+                                <Button variant="outline" size="sm" asChild className="h-9 gap-1.5 text-xs">
+                                    <Link href="/dashboard/employees">
+                                        <ArrowLeft className="h-3.5 w-3.5" />
+                                        Directory
+                                    </Link>
+                                </Button>
+                            )}
+                            <Button variant="outline" size="sm" onClick={handleCopyPermalink} className="h-9 gap-1.5 text-xs">
+                                {copiedPermalink ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                                {copiedPermalink ? 'Copied' : 'Copy Link'}
                             </Button>
-                        )}
+                            {isOwnAccount && (
+                                <Button onClick={() => setIsLeaveDialogOpen(true)} className="gap-1.5 h-9 text-xs sm:text-sm">
+                                    <CalendarPlus className="h-4 w-4" />
+                                    Apply for Leave
+                                </Button>
+                            )}
+                        </div>
                     </CardHeader>
                 </Card>
 
@@ -530,101 +665,190 @@ export default function EmployeePermalinkPage() {
                     </div>
                 )}
 
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Present this month</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">{monthAttendance.present}</p>
-                            <p className="text-xs text-muted-foreground">{monthAttendance.late} late arrival{monthAttendance.late === 1 ? '' : 's'}</p>
-                        </CardContent>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    {/* Card 1: Attendance */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-emerald-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Present this month</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
+                                <CalendarCheck className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">{monthAttendance.present}</p>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                {monthAttendance.totalMinutes > 0
+                                    ? `${formatMinutes(monthAttendance.totalMinutes)} rendered this month`
+                                    : 'No attendance recorded this month'}
+                            </p>
+                        </div>
                     </Card>
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Leave credits</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">{totalLeaveBalance}</p>
-                            <p className="text-xs text-muted-foreground">days across {Object.keys(targetEmployee.leaveBalances || {}).length} leave types</p>
-                        </CardContent>
+
+                    {/* Card 2: Leave Credits */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-sky-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Leave credits</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0">
+                                <CalendarDays className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">{totalLeaveBalance}</p>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                Available days across {Object.keys(targetEmployee.leaveBalances || {}).length} types
+                            </p>
+                        </div>
                     </Card>
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Pending leave requests</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">{pendingLeaveCount}</p>
-                            <p className="text-xs text-muted-foreground">awaiting approval</p>
-                        </CardContent>
+
+                    {/* Card 3: Pending Leave */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-amber-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Pending leave</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
+                                <Hourglass className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">{pendingLeaveCount}</p>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                {pendingLeaveCount === 1 ? '1 application' : `${pendingLeaveCount} applications`} awaiting
+                            </p>
+                        </div>
                     </Card>
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Latest net pay</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">
+
+                    {/* Card 4: Latest Net Pay */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-indigo-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Latest net pay</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0">
+                                <Banknote className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight truncate">
                                 {userPayslips[0]?.netPay != null
                                     ? `₱${Number(userPayslips[0].netPay).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
                                     : '—'}
                             </p>
-                            <p className="text-xs text-muted-foreground">{userPayslips[0]?.runPeriod || 'No payslip released yet'}</p>
-                        </CardContent>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                {userPayslips[0]?.runPeriod ? `Period: ${userPayslips[0].runPeriod}` : 'No released payslip yet'}
+                            </p>
+                        </div>
                     </Card>
                 </div>
 
                 <Tabs value={activeTab} onValueChange={setActiveTab}>
-                    <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 md:grid-cols-6">
-                        <TabsTrigger value="profile"><User className="mr-2 h-4 w-4"/>Profile</TabsTrigger>
+                    <TabsList className="flex w-full overflow-x-auto no-scrollbar items-center justify-start gap-1 p-1 bg-muted/60 rounded-xl">
+                        <TabsTrigger value="profile" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><User className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Profile</TabsTrigger>
                         {canAccessSelfService('attendance:read:self') && (
-                            <TabsTrigger value="attendance"><Clock className="mr-2 h-4 w-4"/>Attendance</TabsTrigger>
+                            <TabsTrigger value="attendance" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm">
+                                <Clock className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Attendance
+                                <span className="ml-1.5 rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">{monthAttendance.present}</span>
+                            </TabsTrigger>
                         )}
                         {canAccessSelfService('leave:read:self') && (
-                            <TabsTrigger value="leaves"><CalendarIcon className="mr-2 h-4 w-4"/>Leaves</TabsTrigger>
+                            <TabsTrigger value="leaves" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm">
+                                <CalendarIcon className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Leaves
+                                {userLeaveRequests.length > 0 && (
+                                    <span className="ml-1.5 rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">{userLeaveRequests.length}</span>
+                                )}
+                            </TabsTrigger>
                         )}
                         {canAccessSelfService('leave:read:self') && (
-                            <TabsTrigger value="overtime" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><Timer className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Overtime</TabsTrigger>
+                            <TabsTrigger value="overtime" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm">
+                                <Timer className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Overtime
+                                {userOvertimeCount > 0 && (
+                                    <span className="ml-1.5 rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">{userOvertimeCount}</span>
+                                )}
+                            </TabsTrigger>
                         )}
                         {canAccessSelfService('payslip:read:self') && (
-                            <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>Payslips</TabsTrigger>
+                            <TabsTrigger value="payslips" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm">
+                                <FileText className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Payslips
+                                {userPayslips.length > 0 && (
+                                    <span className="ml-1.5 rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">{userPayslips.length}</span>
+                                )}
+                            </TabsTrigger>
                         )}
                         {canAccessSelfService('loans:read:self') && (
-                            <TabsTrigger value="loans"><HandCoins className="mr-2 h-4 w-4"/>Loans</TabsTrigger>
+                            <TabsTrigger value="loans" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm">
+                                <HandCoins className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Loans
+                                {(targetEmployee.assignedLoans || []).length > 0 && (
+                                    <span className="ml-1.5 rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">{targetEmployee.assignedLoans.length}</span>
+                                )}
+                            </TabsTrigger>
                         )}
                         {isOwnAccount && (
-                            <TabsTrigger value="account"><ShieldCheck className="mr-2 h-4 w-4"/>Account</TabsTrigger>
+                            <TabsTrigger value="account" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><ShieldCheck className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Account</TabsTrigger>
                         )}
                     </TabsList>
 
                     <TabsContent value="profile" className="space-y-6">
                         <Card>
                             <CardHeader>
-                                <CardTitle>Personal Information</CardTitle>
+                                <CardTitle>Personal &amp; Contact Information</CardTitle>
                                 <CardDescription>
-                                    Personal employee record. Please contact HR for any corrections.
+                                    Employee contact and identification details synced in realtime. Contact HR for updates.
                                 </CardDescription>
                             </CardHeader>
-                            <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6 text-sm">
+                            <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
                                 <InfoField label="Email" value={targetEmployee.email} />
                                 <InfoField label="Phone" value={targetEmployee.phone} />
-                                <InfoField label="SSS" value={targetEmployee.sss} />
-                                <InfoField label="TIN" value={targetEmployee.tin} />
-                                <InfoField label="PhilHealth" value={targetEmployee.philhealth} />
-                                <InfoField label="Pag-IBIG" value={targetEmployee.pagibig} />
+                                <InfoField label="Date of Birth" value={targetEmployee.dob ? format(parseISO(targetEmployee.dob), 'MMM dd, yyyy') : '—'} />
+                                <InfoField label="Address" value={targetEmployee.address} />
+                                <InfoField label="Emergency Contact" value={targetEmployee.emergencyContactName} />
+                                <InfoField label="Emergency Phone" value={targetEmployee.emergencyContactPhone} />
+                                <InfoField label="SSS" value={targetEmployee.sss} mono />
+                                <InfoField label="TIN" value={targetEmployee.tin} mono />
+                                <InfoField label="PhilHealth" value={targetEmployee.philhealth} mono />
+                                <InfoField label="Pag-IBIG" value={targetEmployee.pagibig} mono />
                             </CardContent>
                         </Card>
                         <Card>
                             <CardHeader>
-                                <CardTitle>Company Information</CardTitle>
+                                <CardTitle>Company &amp; Schedule Information</CardTitle>
                             </CardHeader>
-                            <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 text-sm">
-                                <InfoField label="Emp. No." value={targetEmployee.empNo} />
+                            <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                                <InfoField label="Emp. No." value={targetEmployee.empNo} mono />
                                 <InfoField label="Department" value={targetEmployee.department} />
                                 <InfoField label="Designation" value={targetEmployee.designation} />
-                                <InfoField label="Date Hired" value={targetEmployee.dateOfJoining ? format(parseISO(targetEmployee.dateOfJoining), 'MMM dd, yyyy') : 'N/A'} />
-                                <div>
-                                    <p className="text-sm text-muted-foreground">Employee Status</p>
-                                    <Badge variant={targetEmployee.status === "Active" ? "secondary" : "outline"} className={cn('font-medium mt-1', targetEmployee.status === 'Active' ? 'bg-green-100 text-green-800' : targetEmployee.status === 'On Leave' ? 'bg-yellow-100 text-yellow-800' : '')}>
-                                        {targetEmployee.status}
+                                <InfoField label="Date Hired" value={targetEmployee.dateOfJoining ? format(parseISO(targetEmployee.dateOfJoining), 'MMM dd, yyyy') : '—'} />
+                                <div className="space-y-1">
+                                    <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Employee Status</p>
+                                    <Badge variant={targetEmployee.status === "Active" ? "secondary" : "outline"} className={cn('font-medium', targetEmployee.status === 'Active' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25' : targetEmployee.status === 'On Leave' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25' : '')}>
+                                        {targetEmployee.status || 'Active'}
                                     </Badge>
                                 </div>
                                 <InfoField label="Employment Type" value={targetEmployee.employmentType} />
-                                <InfoField label="Shift" value={targetEmployee.shift} />
-                                <div>
-                                    <p className="text-sm text-muted-foreground">Alphalist Status</p>
-                                    <Badge variant={alphalistStatus === "Complete" ? "secondary" : "outline"} className={cn('font-medium mt-1', alphalistStatus === 'Complete' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800')}>
+                                <InfoField label="Assigned Shift" value={targetEmployee.shift} />
+                                <InfoField label="Shift Schedule" value={shiftWindowText} mono />
+                                <div className="space-y-1">
+                                    <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Alphalist Status</p>
+                                    <Badge variant={alphalistStatus === "Complete" ? "secondary" : "outline"} className={cn('font-medium', alphalistStatus === 'Complete' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25' : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25')}>
                                         {alphalistStatus}
                                     </Badge>
                                 </div>
@@ -634,92 +858,162 @@ export default function EmployeePermalinkPage() {
 
                     <TabsContent value="attendance">
                         <Card>
-                            <CardHeader>
-                                <CardTitle>Recent Attendance History</CardTitle>
-                                <CardDescription>Attendance log for the last 7 days.</CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Date</TableHead>
-                                            <TableHead>Day</TableHead>
-                                            <TableHead>Status</TableHead>
-                                            <TableHead>Clock In</TableHead>
-                                            <TableHead>Clock Out</TableHead>
-                                            <TableHead>Work Hours</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {recentAttendance.map((rec, i) => (
-                                            <TableRow key={i}>
-                                                <TableCell>{rec.date}</TableCell>
-                                                <TableCell>{rec.dayName}</TableCell>
-                                                <TableCell><Badge className={getAttendanceBadgeClass(rec.status)}>{rec.status}</Badge></TableCell>
-                                                <TableCell>{rec.clockIn}</TableCell>
-                                                <TableCell>{rec.clockOut}</TableCell>
-                                                <TableCell>{rec.workHours}</TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
-                            </CardContent>
-                        </Card>
-                    </TabsContent>
-
-                    <TabsContent value="leaves">
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Leave Balances & Recent Requests</CardTitle>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
+                            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                 <div>
-                                    <h4 className="font-semibold mb-2">Balances</h4>
-                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                        {Object.entries(targetEmployee.leaveBalances || {}).map(([key, value]) => (
-                                            <Card key={key} className="p-4">
-                                                <p className="text-sm text-muted-foreground">{key}</p>
-                                                <p className="text-xl font-bold">{value as number} days</p>
-                                            </Card>
-                                        ))}
+                                    <div className="flex items-center gap-2">
+                                        <CardTitle>Recent Attendance History</CardTitle>
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                            Live
+                                        </span>
                                     </div>
+                                    <CardDescription>Realtime attendance log for the last {attendanceRangeDays} days.</CardDescription>
                                 </div>
-                                <Separator />
-                                <div>
-                                    <h4 className="font-semibold mb-2">Recent Requests</h4>
+                                <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5 shrink-0">
+                                    {([7, 14, 30] as const).map((days) => (
+                                        <button
+                                            key={days}
+                                            type="button"
+                                            onClick={() => setAttendanceRangeDays(days)}
+                                            className={cn(
+                                                'rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
+                                                attendanceRangeDays === days
+                                                    ? 'bg-card text-foreground shadow-sm'
+                                                    : 'text-muted-foreground hover:text-foreground'
+                                            )}
+                                        >
+                                            {days}d
+                                        </button>
+                                    ))}
+                                </div>
+                            </CardHeader>
+                            <CardContent className="space-y-4">
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-border/70 bg-muted/25 p-3.5">
+                                    <InfoField label="Assigned Shift" value={targetEmployee.shift || 'Regular Shift'} />
+                                    <InfoField label="Shift Schedule" value={shiftWindowText} mono />
+                                    <InfoField label="Shift Type" value={resolvedShiftWindow.isNight ? 'Overnight (Night)' : 'Day Shift'} />
+                                    <InfoField label="Required Hours" value={`${requiredWorkHours}h / day`} mono />
+                                </div>
+                                <div className="overflow-x-auto">
                                     <Table>
                                         <TableHeader>
                                             <TableRow>
-                                                <TableHead>Type</TableHead>
-                                                <TableHead>Start Date</TableHead>
-                                                <TableHead>End Date</TableHead>
-                                                <TableHead>Days</TableHead>
+                                                <TableHead>Date</TableHead>
+                                                <TableHead>Day</TableHead>
+                                                <TableHead>Shift Schedule</TableHead>
                                                 <TableHead>Status</TableHead>
+                                                <TableHead>Clock In</TableHead>
+                                                <TableHead>Clock Out</TableHead>
+                                                <TableHead>Work Hours</TableHead>
+                                                <TableHead>Overtime</TableHead>
+                                                <TableHead>Late</TableHead>
+                                                <TableHead>Early</TableHead>
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                            {userLeaveRequests.map((req, i) => (
+                                            {recentAttendance.map((rec, i) => (
                                                 <TableRow key={i}>
-                                                    <TableCell>{req.leaveTypeName}</TableCell>
-                                                    <TableCell>{req.startDate}</TableCell>
-                                                    <TableCell>{req.endDate}</TableCell>
-                                                    <TableCell>{req.numberOfDays}</TableCell>
-                                                    <TableCell><Badge className={getStatusBadgeClass(req.status)}>{req.status}</Badge></TableCell>
+                                                    <TableCell className="font-mono text-xs">{rec.date}</TableCell>
+                                                    <TableCell className="text-sm">{rec.dayName}</TableCell>
+                                                    <TableCell>
+                                                        <div className="flex flex-col">
+                                                            <span className="text-xs font-semibold text-foreground">{rec.shiftLabel}</span>
+                                                            <span className="font-mono text-[11px] text-muted-foreground">{rec.shiftWindow}</span>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell>
+                                                        <Badge variant="outline" className={cn('font-medium', getAttendanceBadgeClass(rec.status))}>
+                                                            {rec.status}
+                                                        </Badge>
+                                                    </TableCell>
+                                                    <TableCell className="font-mono text-xs">{rec.clockIn}</TableCell>
+                                                    <TableCell className="font-mono text-xs">{rec.clockOut}</TableCell>
+                                                    <TableCell className="font-mono text-xs font-semibold">{rec.workHours}</TableCell>
+                                                    <TableCell className="font-mono text-xs text-amber-600 dark:text-amber-400">{rec.overtime}</TableCell>
+                                                    <TableCell className="font-mono text-xs text-red-600 dark:text-red-400">{rec.late}</TableCell>
+                                                    <TableCell className="font-mono text-xs text-orange-600 dark:text-orange-400">{rec.early}</TableCell>
                                                 </TableRow>
                                             ))}
-                                            {userLeaveRequests.length === 0 && (
-                                                <TableRow>
-                                                    <TableCell colSpan={5} className="text-center py-4 text-muted-foreground">
-                                                        No recent leave requests.
-                                                    </TableCell>
-                                                </TableRow>
-                                            )}
                                         </TableBody>
                                     </Table>
                                 </div>
                             </CardContent>
                         </Card>
                     </TabsContent>
+
+                    <TabsContent value="leaves">
+                        <Card>
+                            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                    <CardTitle>Leave Balances &amp; Recent Requests</CardTitle>
+                                    <CardDescription>Live leave credits and application status.</CardDescription>
+                                </div>
+                                {isOwnAccount && (
+                                    <Button size="sm" onClick={() => setIsLeaveDialogOpen(true)} className="gap-1.5">
+                                        <CalendarPlus className="h-4 w-4" />
+                                        Apply for Leave
+                                    </Button>
+                                )}
+                            </CardHeader>
+                            <CardContent className="space-y-6">
+                                <div>
+                                    <h4 className="text-sm font-semibold mb-3">Available Balances</h4>
+                                    {Object.keys(targetEmployee.leaveBalances || {}).length > 0 ? (
+                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                            {Object.entries(targetEmployee.leaveBalances || {}).map(([key, value]) => (
+                                                <Card key={key} className="p-4 border-border/70 bg-muted/20">
+                                                    <p className="text-xs font-medium text-muted-foreground">{key}</p>
+                                                    <p className="text-2xl font-bold mt-1 tabular-nums">{value as number} <span className="text-xs font-normal text-muted-foreground">days</span></p>
+                                                </Card>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground rounded-lg border border-dashed p-4 text-center">
+                                            No leave credits configured for this employee yet.
+                                        </p>
+                                    )}
+                                </div>
+                                <Separator />
+                                <div>
+                                    <h4 className="text-sm font-semibold mb-3">Recent Requests</h4>
+                                    <div className="overflow-x-auto">
+                                        <Table>
+                                            <TableHeader>
+                                                <TableRow>
+                                                    <TableHead>Type</TableHead>
+                                                    <TableHead>Start Date</TableHead>
+                                                    <TableHead>End Date</TableHead>
+                                                    <TableHead>Days</TableHead>
+                                                    <TableHead>Reason</TableHead>
+                                                    <TableHead>Status</TableHead>
+                                                </TableRow>
+                                            </TableHeader>
+                                            <TableBody>
+                                                {userLeaveRequests.map((req, i) => (
+                                                    <TableRow key={i}>
+                                                        <TableCell className="font-medium">{req.leaveTypeName}</TableCell>
+                                                        <TableCell className="font-mono text-xs">{req.startDate}</TableCell>
+                                                        <TableCell className="font-mono text-xs">{req.endDate}</TableCell>
+                                                        <TableCell className="tabular-nums">{req.numberOfDays}</TableCell>
+                                                        <TableCell className="max-w-[200px] truncate text-xs text-muted-foreground">{req.reason || '—'}</TableCell>
+                                                        <TableCell><Badge className={getStatusBadgeClass(req.status)}>{req.status}</Badge></TableCell>
+                                                    </TableRow>
+                                                ))}
+                                                {userLeaveRequests.length === 0 && (
+                                                    <TableRow>
+                                                        <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
+                                                            No recent leave requests.
+                                                        </TableCell>
+                                                    </TableRow>
+                                                )}
+                                            </TableBody>
+                                        </Table>
+                                    </div>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
                     <TabsContent value="overtime" className="space-y-6">
                         <OvertimeRequestPanel
                             employee={targetEmployee}
@@ -734,40 +1028,46 @@ export default function EmployeePermalinkPage() {
                         <Card>
                             <CardHeader>
                                 <CardTitle>Payslips</CardTitle>
-                                <CardDescription>Review and download recent payslips.</CardDescription>
+                                <CardDescription>Review, print, and download released payroll payslips.</CardDescription>
                             </CardHeader>
                             <CardContent>
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Pay Period</TableHead>
-                                            <TableHead>Run Date</TableHead>
-                                            <TableHead>Net Pay</TableHead>
-                                            <TableHead className="text-right">Action</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {userPayslips.map((p, i) => (
-                                            <TableRow key={i}>
-                                                <TableCell className="font-medium">{p.runPeriod}</TableCell>
-                                                <TableCell>{p.runDate ? format(new Date(p.runDate), 'MMM dd, yyyy') : 'N/A'}</TableCell>
-                                                <TableCell>₱{Number(p.netPay || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</TableCell>
-                                                <TableCell className="text-right">
-                                                    <Button variant="outline" size="sm" onClick={() => { setSelectedPayslip(p); setIsPayslipModalOpen(true); }}>
-                                                        <FileText className="mr-1.5 h-3.5 w-3.5" /> View Payslip
-                                                    </Button>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))}
-                                        {userPayslips.length === 0 && (
+                                <div className="overflow-x-auto">
+                                    <Table>
+                                        <TableHeader>
                                             <TableRow>
-                                                <TableCell colSpan={4} className="text-center py-4 text-muted-foreground">
-                                                    No payslips available.
-                                                </TableCell>
+                                                <TableHead>Pay Period</TableHead>
+                                                <TableHead>Run Date</TableHead>
+                                                <TableHead>Gross Pay</TableHead>
+                                                <TableHead>Deductions</TableHead>
+                                                <TableHead>Net Pay</TableHead>
+                                                <TableHead className="text-right">Action</TableHead>
                                             </TableRow>
-                                        )}
-                                    </TableBody>
-                                </Table>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {userPayslips.map((p, i) => (
+                                                <TableRow key={i}>
+                                                    <TableCell className="font-medium">{p.runPeriod}</TableCell>
+                                                    <TableCell className="text-xs text-muted-foreground">{p.runDate ? format(new Date(p.runDate), 'MMM dd, yyyy') : '—'}</TableCell>
+                                                    <TableCell className="font-mono text-xs">{formatCurrency(Number(p.grossPay || 0))}</TableCell>
+                                                    <TableCell className="font-mono text-xs text-muted-foreground">{formatCurrency(Number(p.totalDeductions || 0))}</TableCell>
+                                                    <TableCell className="font-mono text-sm font-semibold text-foreground">{formatCurrency(Number(p.netPay || 0))}</TableCell>
+                                                    <TableCell className="text-right">
+                                                        <Button variant="outline" size="sm" onClick={() => { setSelectedPayslip(p); setIsPayslipModalOpen(true); }}>
+                                                            <FileText className="mr-1.5 h-3.5 w-3.5" /> View Payslip
+                                                        </Button>
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                            {userPayslips.length === 0 && (
+                                                <TableRow>
+                                                    <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
+                                                        No payslips available yet.
+                                                    </TableCell>
+                                                </TableRow>
+                                            )}
+                                        </TableBody>
+                                    </Table>
+                                </div>
                             </CardContent>
                         </Card>
                     </TabsContent>
@@ -775,36 +1075,77 @@ export default function EmployeePermalinkPage() {
                     <TabsContent value="loans">
                         <Card>
                             <CardHeader>
-                                <CardTitle>Active Loans & Advances</CardTitle>
+                                <CardTitle>Active Loans &amp; Advances</CardTitle>
+                                <CardDescription>Live loan balances and per-cutoff payroll deductions.</CardDescription>
                             </CardHeader>
-                            <CardContent>
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Type</TableHead>
-                                            <TableHead>Principal</TableHead>
-                                            <TableHead>Balance</TableHead>
-                                            <TableHead>Per Cutoff</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {(targetEmployee.assignedLoans || []).map((loan: any, i: number) => (
-                                            <TableRow key={i}>
-                                                <TableCell className="font-medium">{loan.name}</TableCell>
-                                                <TableCell>₱{Number(loan.totalAmount || 0).toLocaleString()}</TableCell>
-                                                <TableCell>₱{Number(loan.remainingBalance || 0).toLocaleString()}</TableCell>
-                                                <TableCell>₱{Number(loan.deductionPerCutoff || 0).toLocaleString()}</TableCell>
-                                            </TableRow>
-                                        ))}
-                                        {(!targetEmployee.assignedLoans || targetEmployee.assignedLoans.length === 0) && (
+                            <CardContent className="space-y-6">
+                                {(targetEmployee.assignedLoans || []).length > 0 && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                        <Card className="p-4 bg-muted/20 border-border/70">
+                                            <p className="text-xs text-muted-foreground">Active Loans</p>
+                                            <p className="text-2xl font-bold mt-1 tabular-nums">{targetEmployee.assignedLoans.length}</p>
+                                        </Card>
+                                        <Card className="p-4 bg-muted/20 border-border/70">
+                                            <p className="text-xs text-muted-foreground">Total Remaining Balance</p>
+                                            <p className="text-2xl font-bold mt-1 tabular-nums">
+                                                {formatCurrency(
+                                                    targetEmployee.assignedLoans.reduce((sum: number, l: any) => sum + (Number(l.remainingBalance) || 0), 0)
+                                                )}
+                                            </p>
+                                        </Card>
+                                        <Card className="p-4 bg-muted/20 border-border/70">
+                                            <p className="text-xs text-muted-foreground">Total Per Cutoff</p>
+                                            <p className="text-2xl font-bold mt-1 tabular-nums">
+                                                {formatCurrency(
+                                                    targetEmployee.assignedLoans.reduce((sum: number, l: any) => sum + (Number(l.deductionPerCutoff) || 0), 0)
+                                                )}
+                                            </p>
+                                        </Card>
+                                    </div>
+                                )}
+                                <div className="overflow-x-auto">
+                                    <Table>
+                                        <TableHeader>
                                             <TableRow>
-                                                <TableCell colSpan={4} className="text-center py-4 text-muted-foreground">
-                                                    No active loans recorded.
-                                                </TableCell>
+                                                <TableHead>Type</TableHead>
+                                                <TableHead>Principal</TableHead>
+                                                <TableHead>Remaining Balance</TableHead>
+                                                <TableHead>Per Cutoff</TableHead>
+                                                <TableHead className="w-[140px]">Repayment</TableHead>
                                             </TableRow>
-                                        )}
-                                    </TableBody>
-                                </Table>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {(targetEmployee.assignedLoans || []).map((loan: any, i: number) => {
+                                                const total = Number(loan.totalAmount || 0);
+                                                const remaining = Number(loan.remainingBalance || 0);
+                                                const paidPct = total > 0 ? Math.min(100, Math.max(0, Math.round(((total - remaining) / total) * 100))) : 0;
+                                                return (
+                                                    <TableRow key={i}>
+                                                        <TableCell className="font-medium">{loan.name}</TableCell>
+                                                        <TableCell className="font-mono text-xs">{formatCurrency(total)}</TableCell>
+                                                        <TableCell className="font-mono text-xs font-semibold">{formatCurrency(remaining)}</TableCell>
+                                                        <TableCell className="font-mono text-xs">{formatCurrency(loan.deductionPerCutoff || 0)}</TableCell>
+                                                        <TableCell>
+                                                            <div className="flex items-center gap-2">
+                                                                <div className="h-2 flex-1 rounded-full bg-muted overflow-hidden">
+                                                                    <div className="h-full bg-primary rounded-full" style={{ width: `${paidPct}%` }} />
+                                                                </div>
+                                                                <span className="text-[11px] font-mono text-muted-foreground tabular-nums">{paidPct}%</span>
+                                                            </div>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                            {(!targetEmployee.assignedLoans || targetEmployee.assignedLoans.length === 0) && (
+                                                <TableRow>
+                                                    <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
+                                                        No active loans recorded.
+                                                    </TableCell>
+                                                </TableRow>
+                                            )}
+                                        </TableBody>
+                                    </Table>
+                                </div>
                             </CardContent>
                         </Card>
                     </TabsContent>
@@ -887,7 +1228,7 @@ export default function EmployeePermalinkPage() {
 
             {/* Leave Dialog */}
             <Dialog open={isLeaveDialogOpen} onOpenChange={setIsLeaveDialogOpen}>
-                <DialogContent className="max-w-md">
+                <DialogContent className="max-h-[90vh] overflow-y-auto w-[calc(100vw-2rem)] sm:max-w-lg p-4 sm:p-6">
                     <DialogHeader>
                         <DialogTitle>Apply for Leave</DialogTitle>
                         <DialogDescription>Submit a new leave request for review.</DialogDescription>
@@ -934,7 +1275,7 @@ export default function EmployeePermalinkPage() {
                                         mode="range"
                                         selected={newRequestData.dateRange}
                                         onSelect={(range) => setNewRequestData(p => ({ ...p, dateRange: range }))}
-                                        numberOfMonths={2}
+                                        numberOfMonths={1}
                                     />
                                 </PopoverContent>
                             </Popover>
@@ -959,6 +1300,7 @@ export default function EmployeePermalinkPage() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
         </>
     );
 }

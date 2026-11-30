@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { TrendingUp, UserCheck } from 'lucide-react';
 import { ChartCard } from '@/components/chart-card';
+import { formatCurrency } from '@/lib/utils';
 
 export interface SalesPurchasesPoint {
   month: string;
@@ -71,7 +72,7 @@ export default function DashboardCharts({
             <RechartsTooltip
               cursor={{ fill: 'hsl(var(--primary) / 0.04)' }}
               contentStyle={tooltipStyle}
-              formatter={(value: any, name: any) => [`₱${Number(value).toLocaleString()}`, String(name)]}
+              formatter={(value: any, name: any) => [formatCurrency(Number(value)), String(name)]}
             />
             <Bar dataKey="sales" name="Sales" fill="hsl(var(--chart-1))" radius={[6, 6, 0, 0]} maxBarSize={34} />
             <Bar dataKey="purchases" name="Purchases" fill="hsl(var(--chart-2))" radius={[6, 6, 0, 0]} maxBarSize={34} />

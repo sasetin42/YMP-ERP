@@ -66,7 +66,7 @@ import { getInvoiceGrandTotal } from '@/lib/invoice-totals';
 import { getInvoicePaymentSummary, sendInvoicePaymentReminder, sendInvoicePaymentReceipt } from '@/lib/invoice-email-events';
 import { sendEmail } from '@/lib/cloudFunctions';
 import { Toaster } from '@/components/ui/toaster';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import {
     Command,
@@ -443,7 +443,7 @@ export function InvoicingTab({
             updateDocument('accounts', arAccount.id, { balance: (arAccount.balance || 0) - newPayment.amount }, batch);
         });
 
-        toast({ title: 'Success', description: `Payment of ₱${paymentFormData.amount.toLocaleString()} for invoice ${invoiceToPay.id} has been recorded. Accounting journals updated.` });
+        toast({ title: 'Success', description: `Payment of ${formatCurrency(paymentFormData.amount)} for invoice ${invoiceToPay.id} has been recorded. Accounting journals updated.` });
         setIsRecordPaymentOpen(false);
     };
 
@@ -747,9 +747,9 @@ export function InvoicingTab({
 
                     <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
                         <StatCard title="Total Invoices" value={kpiData.totalInvoicesThisMonth} icon={FileText} description="Invoices created this month." color="text-primary" />
-                        <StatCard title="Total Invoiced" value={"₱" + kpiData.totalInvoiced.toLocaleString("en-US", { minimumFractionDigits: 0 })} icon={Receipt} description="Total value of invoices issued." color="text-info" />
-                        <StatCard title="Paid Amount" value={"₱" + kpiData.paidAmount.toLocaleString("en-US", { minimumFractionDigits: 0 })} icon={CheckCircle2} description="Payments collected to date." color="text-success" />
-                        <StatCard title="Overdue Amount" value={"₱" + kpiData.overdueAmount.toLocaleString("en-US", { minimumFractionDigits: 0 })} icon={AlertTriangle} description="Invoices past their due date." color="text-destructive" />
+                        <StatCard title="Total Invoiced" value={formatCurrency(kpiData.totalInvoiced)} icon={Receipt} description="Total value of invoices issued." color="text-info" />
+                        <StatCard title="Paid Amount" value={formatCurrency(kpiData.paidAmount)} icon={CheckCircle2} description="Payments collected to date." color="text-success" />
+                        <StatCard title="Overdue Amount" value={formatCurrency(kpiData.overdueAmount)} icon={AlertTriangle} description="Invoices past their due date." color="text-destructive" />
                     </div>
 
                     <Card>

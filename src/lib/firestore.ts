@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { setDocument, addDocument, updateDocument, deleteDocument, writeBatchOperation, deleteField } from './firestore-server';
+import { readDataSyncStamp, writeDataSyncStamp } from './offline/data-sync-stamp';
 
 
 // ── Shared collection subscriptions ──────────────────────────────────────────
@@ -23,7 +24,12 @@ import { setDocument, addDocument, updateDocument, deleteDocument, writeBatchOpe
 // notifications/employees). Subscriptions are now ref-counted per collection:
 // one Firestore listener serves every consumer and is released when the last
 // consumer unmounts.
-type CollectionState = { data: any[]; loading: boolean };
+type CollectionState = {
+  data: any[];
+  loading: boolean;
+  fromCache: boolean;
+  lastSyncedAt: number | null;
+};
 type CollectionSubscriber = (state: CollectionState) => void;
 
 interface CollectionEntry extends CollectionState {
@@ -37,7 +43,7 @@ const collectionRegistry = new Map<string, CollectionEntry>();
 function getCollectionEntry(name: string): CollectionEntry {
   let entry = collectionRegistry.get(name);
   if (!entry) {
-    entry = { data: [], loading: true, subscribers: new Set() };
+    entry = { data: [], loading: true, subscribers: new Set(), fromCache: false, lastSyncedAt: null };
     collectionRegistry.set(name, entry);
   }
   return entry;
@@ -61,13 +67,26 @@ function startCollection(name: string) {
     if (!user) {
       entry.data = [];
       entry.loading = false;
+      entry.fromCache = false;
+      entry.lastSyncedAt = null;
       publishCollection(entry);
       return;
     }
 
+    // The cache snapshot itself carries no time; start from the last server
+    // confirmation this device recorded, then refresh it on a server answer.
+    entry.fromCache = false;
+    entry.lastSyncedAt = readDataSyncStamp(name);
     entry.stopSnapshot = onSnapshot(
       collection(getDb(), name),
+      { includeMetadataChanges: true },
       (querySnapshot) => {
+        const fromCache = querySnapshot.metadata.fromCache;
+        if (!fromCache) {
+          entry.lastSyncedAt = Date.now();
+          writeDataSyncStamp(name, entry.lastSyncedAt);
+        }
+        entry.fromCache = fromCache;
         entry.data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         entry.loading = false;
         publishCollection(entry);
@@ -77,6 +96,7 @@ function startCollection(name: string) {
         console.error(`Error fetching collection ${name}:`, error);
         entry.data = [];
         entry.loading = false;
+        entry.fromCache = false;
         publishCollection(entry);
       }
     );
@@ -99,12 +119,16 @@ function stopCollectionIfIdle(name: string) {
 export function useCollection<T extends { id?: string }>(collectionName: string) {
   const [data, setData] = useState<T[]>(() => getCollectionEntry(collectionName).data as T[]);
   const [loading, setLoading] = useState(() => getCollectionEntry(collectionName).loading);
+  const [fromCache, setFromCache] = useState(() => getCollectionEntry(collectionName).fromCache);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() => getCollectionEntry(collectionName).lastSyncedAt);
 
   useEffect(() => {
     const entry = getCollectionEntry(collectionName);
     const subscriber: CollectionSubscriber = (state) => {
       setData(state.data as T[]);
       setLoading(state.loading);
+      setFromCache(state.fromCache);
+      setLastSyncedAt(state.lastSyncedAt);
     };
 
     entry.subscribers.add(subscriber);
@@ -118,7 +142,57 @@ export function useCollection<T extends { id?: string }>(collectionName: string)
     };
   }, [collectionName]);
 
-  return { data, loading };
+  return { data, loading, fromCache, lastSyncedAt };
+}
+
+export interface CollectionFreshness {
+  fromCache: boolean;
+  lastSyncedAt: number | null;
+}
+
+/**
+ * Metadata for collections that the page already subscribes to with
+ * useCollection. Combining them lets one badge describe every figure on screen
+ * without opening a second listener per collection.
+ */
+export function useCollectionsFreshness(collectionNames: string[]): CollectionFreshness[] {
+  const namesKey = JSON.stringify(collectionNames);
+  const [freshness, setFreshness] = useState<CollectionFreshness[]>(() =>
+    collectionNames.map((name) => {
+      const entry = getCollectionEntry(name);
+      return { fromCache: entry.fromCache, lastSyncedAt: entry.lastSyncedAt };
+    })
+  );
+
+  useEffect(() => {
+    const names: string[] = JSON.parse(namesKey);
+    const entries = names.map((name) => getCollectionEntry(name));
+    const subscriber = () => {
+      setFreshness((current) => {
+        const unchanged =
+          current.length === entries.length &&
+          entries.every(
+            (entry, index) =>
+              current[index].fromCache === entry.fromCache &&
+              current[index].lastSyncedAt === entry.lastSyncedAt
+          );
+        if (unchanged) return current;
+        return entries.map((entry) => ({
+          fromCache: entry.fromCache,
+          lastSyncedAt: entry.lastSyncedAt,
+        }));
+      });
+    };
+
+    entries.forEach((entry) => entry.subscribers.add(subscriber));
+    subscriber();
+
+    return () => {
+      entries.forEach((entry) => entry.subscribers.delete(subscriber));
+    };
+  }, [namesKey]);
+
+  return freshness;
 }
 
 // Reusable hook for fetching a collection with queries

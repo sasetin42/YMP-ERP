@@ -52,7 +52,16 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Toaster } from "@/components/ui/toaster";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LeaveReportTab } from "@/components/leave-report-tab";
+import dynamic from "next/dynamic";
+
+// LeaveReportTab brings in recharts and jsPDF; load it when the Report tab opens.
+const LeaveReportTab = dynamic(
+  () => import("@/components/leave-report-tab").then((mod) => mod.LeaveReportTab),
+  {
+    ssr: false,
+    loading: () => <div className="h-64 animate-pulse rounded-xl bg-muted/40" />,
+  }
+);
 import { useCollection, addDocument, updateDocument, deleteDocument } from "@/lib/firestore";
 import {
   getQueuedMutations,
@@ -350,6 +359,19 @@ export default function LeaveRequestPage() {
     }
 
     updateDocument('leaveRequests', id, { status });
+
+    // Target notification directly to the specific employee who filed the leave
+    const targetUserId = request.employeeId || request.userId;
+    if (targetUserId) {
+      addNotification({
+        user: request.employeeName || 'HR Team',
+        action: `Your leave request was ${status.toLowerCase()}.`,
+        avatar: request.employeeName ? request.employeeName.split(' ').map((n: string) => n[0]).join('') : 'LR',
+        category: 'leave',
+        link: '/dashboard/employee-page',
+        userId: targetUserId,
+      });
+    }
 
      toast({
         title: `Request ${status}`,

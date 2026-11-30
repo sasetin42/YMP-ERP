@@ -13,27 +13,10 @@ import {
   deleteField
 } from 'firebase/firestore';
 import { errorEmitter } from '@/lib/firebase/error-emitter';
+import { sanitizeData } from './firestore-sanitize';
 import { FirestorePermissionError } from '@/lib/firebase/errors';
 
 
-
-/**
- * Recursively removes undefined values from an object or array.
- * Firestore does not support undefined values.
- */
-const sanitizeData = (data: any): any => {
-  if (Array.isArray(data)) {
-    return data.map(v => sanitizeData(v));
-  }
-  if (data !== null && typeof data === 'object' && !(data instanceof Date)) {
-    return Object.fromEntries(
-      Object.entries(data)
-        .filter(([_, v]) => v !== undefined)
-        .map(([k, v]) => [k, sanitizeData(v)])
-    );
-  }
-  return data;
-};
 
 // Reusable function to add a document (can be used within a batch)
 export const addDocument = async (collectionName: string, data: DocumentData, batch?: WriteBatch) => {

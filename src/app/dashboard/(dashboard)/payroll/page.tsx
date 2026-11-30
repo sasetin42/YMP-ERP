@@ -1,10 +1,9 @@
 'use client';
 
 import { StatCard } from '@/components/stat-card';
+import { DataFreshnessIndicator } from '@/components/data-freshness-indicator';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
 import {
     Table,
     TableBody,
@@ -14,7 +13,7 @@ import {
     TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { MoreHorizontal, PlayCircle, Calendar as CalendarIcon, FileDown, Eye, Download, Search, Trash2, DollarSign, AlertCircle, CheckCircle, Users, Loader2, Link as LinkIcon } from "lucide-react";
+import { MoreHorizontal, PlayCircle, Calendar as CalendarIcon, FileDown, Eye, Download, Search, Trash2, DollarSign, AlertCircle, CheckCircle, Users, Loader2, Link as LinkIcon, Wallet, Landmark, Banknote, ShieldCheck, Receipt, Coins, RefreshCw, Sparkles, Check } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -30,10 +29,11 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import type { DateRange } from 'react-day-picker';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, getDay, parseISO, isWithinInterval, subMonths, setDate, differenceInMilliseconds, parse, isSameDay, isAfter, differenceInMinutes, lastDayOfMonth } from 'date-fns';
+import { format, startOfMonth, endOfMonth, parseISO, isWithinInterval, subMonths, setDate, differenceInMilliseconds, parse, isSameDay, isAfter, differenceInDays, isValid, lastDayOfMonth } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -45,17 +45,70 @@ import { Input } from '@/components/ui/input';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import type { Account } from '@/lib/chartOfAccountsData';
 import { SYSTEM_ACCOUNTS } from '@/lib/constants';
+import {
+    buildPayrollAccrualSplits,
+    buildPayrollPaymentSplits,
+    canProcessPayrollPayment,
+    ensureDefaultPayrollAccounts,
+    findDuplicatePayrollRun,
+    getJournalAccountDeltas,
+    getMissingPayrollAccounts,
+    getMissingPayrollPaymentAccounts,
+    getPayrollAccountingAccounts,
+    roundMoney,
+} from '@/lib/payroll-accounting';
+import type { JournalEntry } from '@/lib/journalData';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { PayrollReportTab } from '@/components/payroll-report-tab';
-import { PayrollPayslipTab } from '@/components/payroll-payslip-tab';
-import { useCollection, setDocument, deleteDocument, updateDocument, addDocument, writeBatchOperation } from '@/lib/firestore';
+import dynamic from 'next/dynamic';
+
+// Both tabs carry PDF and image export code; load each one when opened.
+const PayrollReportTab = dynamic(() => import('@/components/payroll-report-tab').then((mod) => mod.PayrollReportTab), {
+    ssr: false,
+    loading: () => <div className="h-64 animate-pulse rounded-xl bg-muted/40" />,
+});
+const PayrollPayslipTab = dynamic(() => import('@/components/payroll-payslip-tab').then((mod) => mod.PayrollPayslipTab), {
+    ssr: false,
+    loading: () => <div className="h-64 animate-pulse rounded-xl bg-muted/40" />,
+});
+import { useCollection, useCollectionsFreshness, setDocument, deleteDocument, updateDocument, addDocument, writeBatchOperation } from '@/lib/firestore';
 import type { PayrollRun } from '@/lib/payrollData';
 import type { Holiday } from '@/lib/holidayData';
 import Link from 'next/link';
 
 
-import { formatMinutes, calculateBreakHours, calculateShiftMetrics } from '@/lib/attendance-logic';
-import { approvedOvertimeMinutesByDate, creditedOvertimeMinutes } from '@/lib/overtime-requests';
+import { formatMinutes } from '@/lib/attendance-logic';
+import { computePayslipsForPeriod } from '@/lib/payroll-compute';
+
+const sanitizeProfilePictureForStorage = (value?: string): string | undefined => {
+    if (!value || typeof value !== 'string') return undefined;
+    if (value.startsWith('data:') || value.length > 512) return undefined;
+    return value;
+};
+
+const sanitizePayslipsForStorage = (payslips: any[] = []) =>
+    payslips.map((slip: any) => {
+        const safePicture = sanitizeProfilePictureForStorage(slip?.profilePicture);
+        // attendanceDays and oversized profilePicture data URLs are rebuilt live on open.
+        const { profilePicture: _omit, attendanceDays: _attendanceDays, ...rest } = slip || {};
+        return safePicture ? { ...rest, profilePicture: safePicture } : rest;
+    });
+
+const PAYROLL_DATA_COLLECTIONS = [
+    'salaryConfig',
+    'payrollHistory',
+    'employees',
+    'shifts',
+    'leaveRequests',
+    'overtimeRequests',
+    'accounts',
+    'dailyAttendance',
+    'sssContributions',
+    'philhealthContributions',
+    'pagibigContributions',
+    'withholdingTaxBrackets',
+    'holidays',
+    'systemSettings',
+];
 
 const getStatusBadgeVariant = (status: 'Completed' | 'Pending') => {
     switch (status) {
@@ -63,6 +116,30 @@ const getStatusBadgeVariant = (status: 'Completed' | 'Pending') => {
         case 'Pending': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
         default: return 'outline';
     }
+}
+
+
+function parsePayrollPeriod(run: any): { startDate: Date; endDate: Date; payrollType: string; selectedPeriod: string } | null {
+    if (!run?.period) return null;
+    const parts = String(run.period).split(/\s*-\s*/);
+    if (parts.length !== 2) return null;
+
+    const startDate = parse(parts[0].trim(), 'MMM d, yyyy', new Date());
+    const endDate = parse(parts[1].trim(), 'MMM d, yyyy', new Date());
+    if (!isValid(startDate) || !isValid(endDate) || startDate > endDate) return null;
+
+    const spanDays = differenceInDays(endDate, startDate) + 1;
+    const payrollType = run.cutoff === 'Monthly' || spanDays > 20 ? 'monthly' : 'semi-monthly';
+    const selectedPeriod =
+        run.cutoff === '2nd Cutoff'
+            ? '2'
+            : run.cutoff === '1st Cutoff'
+                ? '1'
+                : endDate.getDate() >= 20
+                    ? '2'
+                    : '1';
+
+    return { startDate, endDate, payrollType, selectedPeriod };
 }
 
 
@@ -77,6 +154,7 @@ export default function PayrollPage() {
     const { data: employees, loading: loadingEmployees } = useCollection<any>('employees');
     const { data: shiftTemplates, loading: loadingShifts } = useCollection<any>('shifts');
     const { data: leaveRequests, loading: loadingLeaves } = useCollection<any>('leaveRequests');
+    const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
     const { data: chartOfAccounts, loading: loadingAccounts } = useCollection<Account>('accounts');
     const { data: dailyAttendance, loading: loadingAttendance } = useCollection<any>('dailyAttendance');
     const { data: sssContributionTable } = useCollection<any>('sssContributions');
@@ -84,6 +162,8 @@ export default function PayrollPage() {
     const { data: pagibigContributionConfigData } = useCollection<any>('pagibigContributions');
     const { data: withholdingTaxTable } = useCollection<any>('withholdingTaxBrackets');
     const { data: holidays } = useCollection<Holiday>('holidays');
+    const { data: systemSettingsData } = useCollection<any>('systemSettings');
+    const dataFreshness = useCollectionsFreshness(PAYROLL_DATA_COLLECTIONS);
 
     const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
     const [selectedPayrollRun, setSelectedPayrollRun] = useState<any | null>(null);
@@ -93,9 +173,10 @@ export default function PayrollPage() {
     const [runDateFilter, setRunDateFilter] = useState<DateRange | undefined>();
     const [isClearLogDialogOpen, setIsClearLogDialogOpen] = useState(false);
     const [runToDelete, setRunToDelete] = useState<any | null>(null);
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [isProvisioningAccounts, setIsProvisioningAccounts] = useState(false);
 
     const { toast } = useToast();
-    const { data: overtimeRequests } = useCollection<any>('overtimeRequests');
 
     const salaryConfig = useMemo(() => salaryConfigData?.[0] || {}, [salaryConfigData]);
     const philhealthContributionConfig = useMemo(() => philhealthContributionConfigData?.[0] || {}, [philhealthContributionConfigData]);
@@ -107,22 +188,158 @@ export default function PayrollPage() {
         return cashAccount ? cashAccount.id : null;
     }, [chartOfAccounts]);
 
+    const payrollAccounting = useMemo(
+        () => getPayrollAccountingAccounts(chartOfAccounts || []),
+        [chartOfAccounts]
+    );
+
+    const payrollAccountLinks = useMemo(() => [
+        { label: 'Payroll Expense', account: payrollAccounting.salariesExpense, icon: Wallet },
+        { label: 'Payroll Payable', account: payrollAccounting.accruedExpenses, icon: Landmark },
+        { label: 'Cash Settlement', account: payrollAccounting.cash, icon: Banknote },
+        { label: 'SSS Payable', account: payrollAccounting.sssPayable, icon: ShieldCheck },
+        { label: 'PhilHealth Payable', account: payrollAccounting.philhealthPayable, icon: ShieldCheck },
+        { label: 'Pag-IBIG Payable', account: payrollAccounting.pagibigPayable, icon: ShieldCheck },
+        { label: 'Withholding Tax', account: payrollAccounting.taxPayable, icon: Receipt },
+        { label: 'Employee Advances', account: payrollAccounting.advances, icon: Coins },
+    ], [payrollAccounting]);
+
+    const missingSystemAccounts = useMemo(() => {
+        return ensureDefaultPayrollAccounts(chartOfAccounts || []);
+    }, [chartOfAccounts]);
+
+    const handleAutoProvisionAccounts = useCallback(async (quiet = false): Promise<Account[] | null> => {
+        const missingDefs = ensureDefaultPayrollAccounts(chartOfAccounts || []);
+        if (missingDefs.length === 0) {
+            if (!quiet) {
+                toast({
+                    title: 'Accounts Already Synced',
+                    description: 'All standard payroll accounts are already connected and ready.',
+                });
+            }
+            return chartOfAccounts || [];
+        }
+
+        setIsProvisioningAccounts(true);
+        try {
+            const addedAccounts: Account[] = [];
+            for (const def of missingDefs) {
+                const docRef = await addDocument('accounts', def);
+                addedAccounts.push({
+                    id: docRef.id,
+                    ...def,
+                } as Account);
+            }
+
+            const updatedAccountsList = [...(chartOfAccounts || []), ...addedAccounts];
+
+            toast({
+                title: 'Payroll Accounts Linked',
+                description: `Successfully provisioned and linked ${missingDefs.length} account(s) in the Chart of Accounts (${missingDefs.map(d => d.name).join(', ')}).`,
+            });
+            return updatedAccountsList;
+        } catch (error) {
+            console.error('Failed to auto-provision payroll accounts', error);
+            toast({
+                variant: 'destructive',
+                title: 'Account Provisioning Failed',
+                description: error instanceof Error ? error.message : 'Could not create missing payroll accounts.',
+            });
+            return null;
+        } finally {
+            setIsProvisioningAccounts(false);
+        }
+    }, [chartOfAccounts, toast]);
+
+
+    const livePayrollHistory = useMemo(() => {
+        if (!payrollHistory) return [];
+        if (!employees || !salaryConfigData) return payrollHistory;
+
+        const hydrateSlip = (slip: any) => {
+            if (slip.profilePicture && slip.empNo) return slip;
+            const matched = employees.find(
+                (e: any) => e.id === slip.numericId || e.employeeId === slip.employeeId
+            );
+            if (!matched) return slip;
+            return {
+                ...slip,
+                profilePicture: slip.profilePicture || matched.profilePicture,
+                empNo: slip.empNo || matched.empNo || '',
+            };
+        };
+
+        return payrollHistory.map((run) => {
+            if (run.status === 'Completed' || run.accountingStatus === 'Paid') {
+                return {
+                    ...run,
+                    payslips: (run.payslips || []).map(hydrateSlip),
+                };
+            }
+            const parsed = parsePayrollPeriod(run);
+            if (!parsed) {
+                return {
+                    ...run,
+                    payslips: (run.payslips || []).map(hydrateSlip),
+                };
+            }
+
+            const livePayslips = computePayslipsForPeriod({
+                startDate: parsed.startDate,
+                endDate: parsed.endDate,
+                payrollType: parsed.payrollType,
+                selectedPeriod: parsed.selectedPeriod,
+                employees: employees || [],
+                dailyAttendance: dailyAttendance || [],
+                salaryConfig,
+                shiftTemplates: shiftTemplates || [],
+                leaveRequests: leaveRequests || [],
+                overtimeRequests: overtimeRequests || [],
+                holidays: holidays || [],
+                sssContributionTable: sssContributionTable || [],
+                philhealthContributionConfig,
+                pagibigContributionConfig,
+                withholdingTaxTable: withholdingTaxTable || [],
+            });
+
+            const liveTotalPayout = livePayslips.reduce((acc, slip) => acc + slip.netPay, 0);
+            return {
+                ...run,
+                payslips: livePayslips,
+                totalPayout: liveTotalPayout,
+            };
+        });
+    }, [
+        payrollHistory,
+        employees,
+        salaryConfigData,
+        dailyAttendance,
+        salaryConfig,
+        shiftTemplates,
+        leaveRequests,
+        overtimeRequests,
+        holidays,
+        sssContributionTable,
+        philhealthContributionConfig,
+        pagibigContributionConfig,
+        withholdingTaxTable,
+    ]);
 
     const latestRunAnalytics = useMemo(() => {
-        if (!payrollHistory || payrollHistory.length === 0) {
+        if (!livePayrollHistory || livePayrollHistory.length === 0) {
             return { totalBasicPay: 0, totalDeductions: 0, totalNetPay: 0, totalEmployees: 0 };
         }
-        const latestRun = [...payrollHistory].sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime())[0];
+        const latestRun = [...livePayrollHistory].sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime())[0];
         const payslips = latestRun.payslips || [];
 
-        const totalBasicPay = payslips.reduce((acc: number, p: any) => acc + p.basePay, 0);
-        const totalDeductions = payslips.reduce((acc: number, p: any) => acc + p.totalDeductions, 0);
-        const totalNetPay = payslips.reduce((acc: number, p: any) => acc + p.netPay, 0);
+        const totalBasicPay = payslips.reduce((acc: number, p: any) => acc + Number(p.basePay || 0), 0);
+        const totalDeductions = payslips.reduce((acc: number, p: any) => acc + Number(p.totalDeductions || 0), 0);
+        const totalNetPay = payslips.reduce((acc: number, p: any) => acc + Number(p.netPay || 0), 0);
         const totalEmployees = payslips.length;
 
         return { totalBasicPay, totalDeductions, totalNetPay, totalEmployees };
 
-    }, [payrollHistory]);
+    }, [livePayrollHistory]);
 
     const kpiData = [
         { title: "Total Basic Pay", value: `₱${latestRunAnalytics.totalBasicPay.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, icon: DollarSign, description: "Basic pay in the latest payroll run.", color: "text-primary" },
@@ -132,7 +349,7 @@ export default function PayrollPage() {
     ];
 
 
-    const handleGeneratePayroll = useCallback(async () => {
+    const generatePayrollRun = useCallback(async () => {
         let startDate: Date, endDate: Date;
         let cutoffType: PayrollRun['cutoff'];
         let periodIdentifier: string;
@@ -146,12 +363,12 @@ export default function PayrollPage() {
                 break;
             case 'semi-monthly':
                 if (selectedPeriod === '1') {
-                    startDate = setDate(selectedMonth, 1);
-                    endDate = setDate(selectedMonth, 15);
+                    startDate = setDate(subMonths(selectedMonth, 1), 26);
+                    endDate = setDate(selectedMonth, 10);
                     cutoffType = '1st Cutoff';
                 } else {
-                    startDate = setDate(selectedMonth, 16);
-                    endDate = lastDayOfMonth(selectedMonth);
+                    startDate = setDate(selectedMonth, 11);
+                    endDate = setDate(selectedMonth, 25);
                     cutoffType = '2nd Cutoff';
                 }
                 periodIdentifier = `${format(selectedMonth, 'yyyy-MM')}-${selectedPeriod}`;
@@ -172,19 +389,11 @@ export default function PayrollPage() {
         }
 
         // Check for duplicate payroll run
-        const existingRun = (payrollHistory || []).find(run => {
-            const runMonth = format(parseISO(run.runDate), 'yyyy-MM');
-            if (cutoffType === 'Monthly' && run.cutoff === 'Monthly' && runMonth === format(selectedMonth, 'yyyy-MM')) {
-                return true;
-            }
-            if (cutoffType === '1st Cutoff' && run.cutoff === '1st Cutoff' && runMonth === format(selectedMonth, 'yyyy-MM')) {
-                return true;
-            }
-            if (cutoffType === '2nd Cutoff' && run.cutoff === '2nd Cutoff' && runMonth === format(selectedMonth, 'yyyy-MM')) {
-                return true;
-            }
-            return false;
-        });
+        const existingRun = findDuplicatePayrollRun(
+            payrollHistory || [],
+            format(selectedMonth, 'yyyy-MM'),
+            cutoffType
+        );
 
         if (existingRun) {
             toast({
@@ -197,226 +406,31 @@ export default function PayrollPage() {
 
         const activeEmployees = (employees || []).filter(e => e.status === 'Active' || e.status === 'On Leave');
 
-        const periodDays = eachDayOfInterval({ start: startDate, end: endDate });
-        const totalWorkDaysInPeriod = periodDays.filter(day => getDay(day) !== 0).length; // Excluding Sundays
-
-        const attendanceMap = new Map((dailyAttendance || []).map(rec => [rec.id, rec]));
-        const holidayMap = new Map((holidays || []).map(h => [format(parseISO(h.date), 'yyyy-MM-dd'), h]));
-
-        const payslips = activeEmployees.map(employee => {
-            const {
-                monthlyBasicSalary = 0,
-                dailyRate = 0,
-                hourlyRate = 0,
-                overtimePay: overtimeRate = 0
-            } = employee;
-
-            let totalLateMinutes = 0;
-            let totalEarlyLeavingMinutes = 0;
-            let totalOvertimeMinutes = 0;
-            let daysWorked = 0;
-            let totalWorkHours = 0;
-            let paidLeaveDays = 0;
-            let holidayPay = 0;
-            let totalNightShifts = 0;
-
-            const employeeApprovedLeaves = (leaveRequests || []).filter(
-                (req: any) => req.employeeName === employee.name && req.status === 'Approved'
-            );
-
-            periodDays.forEach(day => {
-                if (getDay(day) === 0) return;
-
-                const dateKey = format(day, 'yyyy-MM-dd');
-                const dayAttendanceData = attendanceMap.get(dateKey);
-                const attendance = dayAttendanceData?.[employee.id];
-                const holidayInfo = holidayMap.get(dateKey);
-
-                const isOnLeave = employeeApprovedLeaves.some((leave: any) =>
-                    isWithinInterval(day, { start: parseISO(leave.startDate), end: parseISO(leave.endDate) })
-                );
-
-                if (isOnLeave) {
-                    paidLeaveDays++;
-                    daysWorked++;
-                    totalWorkHours += salaryConfig.workHoursPerDay || 8;
-                    return;
-                }
-
-                if (holidayInfo && !attendance?.clockIn) {
-                    // Paid holiday, not worked
-                    if (holidayInfo.type === 'Regular') {
-                        daysWorked++;
-                        totalWorkHours += salaryConfig.workHoursPerDay || 8;
-                    }
-                    return; // No work, no further calcs
-                }
-
-                // Resolve Shifts
-                const dayShift = attendance?.dayShift || (attendance?.clockIn ? { clockIn: attendance.clockIn, clockOut: attendance.clockOut } : null);
-                const nightShift = attendance?.nightShift;
-
-                if (!dayShift && !nightShift) return;
-
-                const shiftTemplate = (shiftTemplates || []).find((s: any) => s.name === employee.shift);
-
-                // Metrics
-                const dayMetrics = calculateShiftMetrics(dayShift?.clockIn, dayShift?.clockOut, dateKey, shiftTemplate, salaryConfig);
-                const nightMetrics = calculateShiftMetrics(nightShift?.clockIn, nightShift?.clockOut, dateKey, null, salaryConfig);
-                // Approved Overtime Requests for this employee, indexed by work date.
-                const approvedOvertimeByDate = approvedOvertimeMinutesByDate(overtimeRequests, employee);
-
-                // Accumulate Days Worked (1 shift = 1 day credit logic?)
-                if (dayMetrics.clockIn) daysWorked++;
-                if (nightMetrics.clockIn) {
-                    daysWorked++;
-                    totalNightShifts++;
-                }
-
-                const dailyTotalMins = (dayMetrics.netWorkMinutes || 0) + (nightMetrics.netWorkMinutes || 0);
-                const dailyTotalHours = dailyTotalMins / 60;
-
-                totalWorkHours += dailyTotalHours;
-
-                // Holiday Pay Calculation
-                if (holidayInfo) {
-                    const shiftsCount = (dayMetrics.clockIn ? 1 : 0) + (nightMetrics.clockIn ? 1 : 0);
-                    const premiumRate = holidayInfo.type === 'Regular' ? (salaryConfig.premiums?.holiday || 100) / 100 : 0.30;
-                    holidayPay += (dailyRate * premiumRate) * shiftsCount;
-                }
-
-                // Deductions / OT Summation
-                totalLateMinutes += (dayMetrics.lateMinutes || 0) + (nightMetrics.lateMinutes || 0);
-                totalEarlyLeavingMinutes += (dayMetrics.earlyLeavingMinutes || 0) + (nightMetrics.earlyLeavingMinutes || 0);
-                totalOvertimeMinutes += creditedOvertimeMinutes(dayMetrics.overtimeMinutes || 0, approvedOvertimeByDate.get(dateKey) || 0);
+        if (activeEmployees.length === 0) {
+            toast({
+                variant: 'destructive',
+                title: 'No Active Employees',
+                description: 'Add or activate employees before generating payroll.',
             });
-            const daysAbsent = totalWorkDaysInPeriod - daysWorked;
-            const absentHours = daysAbsent * (salaryConfig.workHoursPerDay || 8);
+            return;
+        }
 
-            const basePayForPeriod = (employee.salaryType === 'Semi-Monthly' || employee.salaryType === 'Monthly') ? monthlyBasicSalary / 2 : dailyRate * daysWorked;
-
-            const lateDeductions = totalLateMinutes * (salaryConfig.lateDeductionPerMinute || 0);
-            const earlyLeavingDeductions = totalEarlyLeavingMinutes * (salaryConfig.earlyLeavingDeductionPerMinute || 0);
-            const overtimePay = (totalOvertimeMinutes / 60) * overtimeRate;
-
-            // --- MANUAL ADJUSTMENTS CALCULATION ---
-            let totalRgotMinutes = 0;
-            let totalRdotMinutes = 0;
-            let totalRdnotMinutes = 0;
-            let totalHdotMinutes = 0;
-
-            periodDays.forEach(day => {
-                const dateKey = format(day, 'yyyy-MM-dd');
-                const rec = attendanceMap.get(dateKey)?.[employee.id];
-                if (rec) {
-                    if (rec.manualRgot) totalRgotMinutes += (rec.manualRgot || 0);
-                    if (rec.manualRdot) totalRdotMinutes += (rec.manualRdot || 0);
-                    if (rec.manualRdnot) totalRdnotMinutes += (rec.manualRdnot || 0);
-                    if (rec.manualHdot) totalHdotMinutes += (rec.manualHdot || 0);
-                }
-            });
-
-            // Calculate Pay for Manual Adjustments (Using standard PH rates if not configured)
-            // RGOT: 125% of Hourly Rate
-            const rgotPay = (totalRgotMinutes / 60) * hourlyRate * 1.25;
-            // RDOT: 130% of Hourly Rate (Assuming just RD work). If strictly RD OT on top of 8hrs, it's 169%. 
-            // User prompt says "Rest Day / Rest Day Overtime". We'll use 130% as base for "Rest Day Work" usually recorded here.
-            const rdotPay = (totalRdotMinutes / 60) * hourlyRate * 1.30;
-            // RDNOT: Rest Day Night OT. 130% * 1.1 = 143%? Or 169% * 1.1? 
-            // Let's assume Rest Day Night Diff = 130% * 1.1 = 1.43 multiplier.
-            const rdnotPay = (totalRdnotMinutes / 60) * hourlyRate * 1.43;
-            // HDOT: Holiday OT. Regular Holiday OT is 260%. Special is 169%. 
-            // We'll treat generic HDOT as Regular Holiday OT (High Value) = 260% or at least 200%. Let's go with 200% (Double Pay) for safety, or 2.6 if confirmed OT.
-            // Let's use 2.0 (Double Pay) as safe default for "Holiday Work".
-            const hdotPay = (totalHdotMinutes / 60) * hourlyRate * 2.0;
-
-            const totalManualAdjustmentPay = rgotPay + rdotPay + rdnotPay + hdotPay;
-
-            // Night Differential: Based on actual Night Shifts worked (Double Shift support)
-            // Assuming Night Diff Premium applies to the whole night shift daily rate
-            const nightDiffPremiumRate = (salaryConfig.premiums?.nightShift || 10) / 100;
-            const nightDifferential = totalNightShifts * dailyRate * nightDiffPremiumRate;
-
-            const deductionDivisor = (payrollType === 'semi-monthly') ? 2 : 1;
-
-            const allowances = (employee.assignedAllowances || []).map((item: any) => ({
-                name: item.name,
-                amount: item.type === 'Percentage' ? basePayForPeriod * (item.amount / 100) : item.amount / deductionDivisor,
-            }));
-            const totalAllowances = allowances.reduce((sum: number, item: any) => sum + item.amount, 0);
-
-            // Add Manual Adjustment Pay to Gross
-            const grossPay = basePayForPeriod + overtimePay + holidayPay + nightDifferential + totalAllowances + totalManualAdjustmentPay;
-
-            // SSS Calculation
-            const sssBracket = (sssContributionTable || []).find(r => monthlyBasicSalary >= r.from && monthlyBasicSalary < r.to);
-            const sssContribution = sssBracket ? (sssBracket.employeeShare || 0) / deductionDivisor : 0;
-
-            // PhilHealth Calculation
-            let philhealthContribution = 0;
-            if (philhealthContributionConfig?.rate && philhealthContributionConfig.employeeShareRatio) {
-                const minSalary = philhealthContributionConfig.minSalary || 0;
-                const maxSalary = philhealthContributionConfig.maxSalary || Infinity;
-                const philhealthBase = Math.max(minSalary, Math.min(monthlyBasicSalary, maxSalary));
-                const totalPremium = philhealthBase * (philhealthContributionConfig.rate || 0);
-                philhealthContribution = (totalPremium * (philhealthContributionConfig.employeeShareRatio || 0)) / deductionDivisor;
-            }
-
-            // Pag-IBIG Calculation
-            let pagibigContribution = 0;
-            if (pagibigContributionConfig?.brackets) {
-                const bracket = pagibigContributionConfig.brackets.find((b: any) => monthlyBasicSalary >= b.from && monthlyBasicSalary <= b.to);
-                if (bracket) {
-                    const salaryBase = bracket.cap ? Math.min(monthlyBasicSalary, bracket.cap) : monthlyBasicSalary;
-                    pagibigContribution = (salaryBase * (bracket.employeeRate || 0)) / deductionDivisor;
-                }
-            }
-
-            // Withholding Tax Calculation
-            const statutoryDeductionsForMonth = (sssBracket ? (sssBracket.employeeShare || 0) : 0) + philhealthContribution * 2 + pagibigContribution * 2;
-            const taxableIncomeForMonth = monthlyBasicSalary - statutoryDeductionsForMonth;
-            const taxBracket = (withholdingTaxTable || []).find(b => taxableIncomeForMonth >= b.from && taxableIncomeForMonth < b.to);
-            let withholdingTax = 0;
-            if (taxBracket) {
-                const taxForMonth = (taxBracket.fixed + ((taxableIncomeForMonth - taxBracket.excessOver) * taxBracket.rate));
-                withholdingTax = taxForMonth / deductionDivisor;
-            }
-
-            const totalStatutoryDeductions = sssContribution + philhealthContribution + pagibigContribution;
-            const otherDeductions = (employee.assignedDeductions || []).map((item: any) => ({
-                name: item.name, amount: (item.type === 'Percentage' ? basePayForPeriod * (item.amount / 100) : item.amount) / (payrollType === 'monthly' ? 1 : deductionDivisor),
-            }));
-            const totalOtherDeductions = otherDeductions.reduce((sum: number, item: any) => sum + item.amount, 0);
-
-            let loanDeductionDivisor = 1;
-            if (payrollType === 'semi-monthly' && salaryConfig.deductLoanEveryCutoff) {
-                loanDeductionDivisor = 2;
-            }
-            const isLoanDeductionPeriod = (payrollType !== 'semi-monthly') || (salaryConfig.deductLoanEveryCutoff) || (selectedPeriod === '2' && !salaryConfig.deductLoanEveryCutoff);
-
-            const loanPayments = isLoanDeductionPeriod ? (employee.assignedLoans || [])
-                .filter((loan: any) => loan.status === 'Active')
-                .map((loan: any) => ({
-                    name: loan.name,
-                    amount: (loan.monthlyAmortization || 0) / loanDeductionDivisor,
-                })) : [];
-
-            const totalLoanPayments = loanPayments.reduce((sum: number, item: any) => sum + item.amount, 0);
-            const totalDeductions = totalStatutoryDeductions + Math.max(0, withholdingTax) + totalOtherDeductions + totalLoanPayments + lateDeductions + earlyLeavingDeductions;
-            const netPay = grossPay - totalDeductions;
-
-            return {
-                numericId: employee.id, employeeId: employee.employeeId, employeeName: employee.name, employeeEmail: employee.email,
-                employeeRole: employee.role, monthlySalary: monthlyBasicSalary, basePay: basePayForPeriod, allowances, totalAllowances,
-                overtimePay, holidayPay, nightDifferential, grossPay, sssContribution, philhealthContribution, pagibigContribution,
-                withholdingTax: Math.max(0, withholdingTax), lateDeductions, earlyLeavingDeductions, otherDeductions, totalOtherDeductions,
-                loanPayments, totalLoanPayments, totalDeductions, netPay, daysWorked, totalWorkHours, paidLeaveDays,
-                totalLateMinutes, totalEarlyLeavingMinutes, totalOvertimeMinutes,
-                // Add new fields
-                totalRgotMinutes, totalRdotMinutes, totalRdnotMinutes, totalHdotMinutes,
-                rgotPay, rdotPay, rdnotPay, hdotPay,
-                daysAbsent, absentHours, profilePicture: employee.profilePicture
-            };
+        const payslips = computePayslipsForPeriod({
+            startDate,
+            endDate,
+            payrollType,
+            selectedPeriod,
+            employees: employees || [],
+            dailyAttendance: dailyAttendance || [],
+            salaryConfig,
+            shiftTemplates: shiftTemplates || [],
+            leaveRequests: leaveRequests || [],
+            overtimeRequests: overtimeRequests || [],
+            holidays: holidays || [],
+            sssContributionTable: sssContributionTable || [],
+            philhealthContributionConfig,
+            pagibigContributionConfig,
+            withholdingTaxTable: withholdingTaxTable || [],
         });
 
         const totalPayout = payslips.reduce((acc, slip) => acc + slip.netPay, 0);
@@ -433,49 +447,129 @@ export default function PayrollPage() {
 
         const newPayrollId = `${yearPrefix}${String(lastIdNumber + 1).padStart(3, '0')}`;
 
+        const totalGrossPay = roundMoney(payslips.reduce((sum, p) => sum + p.grossPay, 0));
+        const totalSSS = roundMoney(payslips.reduce((sum, p) => sum + p.sssContribution, 0));
+        const totalPhilHealth = roundMoney(payslips.reduce((sum, p) => sum + p.philhealthContribution, 0));
+        const totalPagIBIG = roundMoney(payslips.reduce((sum, p) => sum + p.pagibigContribution, 0));
+        const totalTax = roundMoney(payslips.reduce((sum, p) => sum + p.withholdingTax, 0));
+        const totalOtherDeductions = roundMoney(payslips.reduce((sum, p) => sum + p.totalOtherDeductions, 0));
+        const totalLoanPayments = roundMoney(payslips.reduce((sum, p) => sum + p.totalLoanPayments, 0));
+        const totalLateDeductions = roundMoney(payslips.reduce((sum, p) => sum + p.lateDeductions, 0));
+        const totalEarlyLeavingDeductions = roundMoney(payslips.reduce((sum, p) => sum + p.earlyLeavingDeductions, 0));
+        const payrollTotals = {
+            grossPay: totalGrossPay,
+            netPay: roundMoney(totalPayout),
+            sss: totalSSS,
+            philhealth: totalPhilHealth,
+            pagibig: totalPagIBIG,
+            tax: totalTax,
+            otherDeductions: totalOtherDeductions,
+            loanPayments: totalLoanPayments,
+            lateDeductions: totalLateDeductions,
+            earlyLeavingDeductions: totalEarlyLeavingDeductions,
+        };
+
+        let currentAccounts = chartOfAccounts || [];
+        let currentAccounting = payrollAccounting;
+
+        let missingAccounts = getMissingPayrollAccounts(currentAccounting, payrollTotals);
+        if (missingAccounts.length > 0) {
+            // Auto-provision missing system accounts on the fly so payroll generation never gets blocked
+            const provisioned = await handleAutoProvisionAccounts(true);
+            if (provisioned) {
+                currentAccounts = provisioned;
+                currentAccounting = getPayrollAccountingAccounts(currentAccounts);
+                missingAccounts = getMissingPayrollAccounts(currentAccounting, payrollTotals);
+            }
+        }
+
+        if (missingAccounts.length > 0) {
+            toast({
+                variant: 'destructive',
+                title: 'Chart of Accounts Incomplete',
+                description: `Could not automatically link accounts: ${missingAccounts.join(', ')}. Please use "Auto-Link Missing Accounts" or create them in the Chart of Accounts.`,
+            });
+            return;
+        }
+
+        const accrualSplits = buildPayrollAccrualSplits(currentAccounting, payrollTotals);
+        const totalDebit = roundMoney(accrualSplits.reduce((sum, split) => sum + split.debit, 0));
+        const totalCredit = roundMoney(accrualSplits.reduce((sum, split) => sum + split.credit, 0));
+        if (accrualSplits.length === 0 || Math.abs(totalDebit - totalCredit) > 0.009) {
+            toast({
+                variant: 'destructive',
+                title: 'Payroll Posting Failed',
+                description: 'The payroll journal could not be balanced against the Chart of Accounts.',
+            });
+            return;
+        }
+
+        const journalEntryId = `PAY-ACC-${newPayrollId}`;
+        const journalEntry: Omit<JournalEntry, 'id'> = {
+            journalNumber: `PAY-${format(startDate, 'yyyyMM')}-${newPayrollId.split('-').pop()}`,
+            date: format(new Date(), 'yyyy-MM-dd'),
+            reference: newPayrollId,
+            description: `Payroll accrual for ${format(startDate, 'MMM d, yyyy')} - ${format(endDate, 'MMM d, yyyy')}`,
+            splits: accrualSplits,
+        };
+        const accountDeltas = getJournalAccountDeltas(accrualSplits, currentAccounts);
+
+        const storablePayslips = sanitizePayslipsForStorage(payslips);
+
         const newPayrollRun: Omit<PayrollRun, 'id'> & { id: string } = {
             id: newPayrollId,
             period: `${format(startDate, 'MMM d, yyyy')} - ${format(endDate, 'MMM d, yyyy')}`,
             runDate: format(new Date(), 'yyyy-MM-dd'),
             totalPayout: totalPayout,
             status: "Pending",
-            payslips: payslips,
+            payslips: storablePayslips,
             cutoff: cutoffType,
+            journalEntryId,
+            accountingStatus: 'Posted',
         };
 
-        await setDocument('payrollHistory', newPayrollId, newPayrollRun);
+        try {
+            await writeBatchOperation(async (batch) => {
+                setDocument('payrollHistory', newPayrollId, newPayrollRun, batch);
+                setDocument('journalEntries', journalEntryId, journalEntry, batch);
 
-        const totalGrossPay = payslips.reduce((sum, p) => sum + p.grossPay, 0);
-        const totalSSS = payslips.reduce((sum, p) => sum + p.sssContribution, 0);
-        const totalPhilHealth = payslips.reduce((sum, p) => sum + p.philhealthContribution, 0);
-        const totalPagIBIG = payslips.reduce((sum, p) => sum + p.pagibigContribution, 0);
-        const totalTax = payslips.reduce((sum, p) => sum + p.withholdingTax, 0);
-
-        for (const acc of chartOfAccounts || []) {
-            let change = 0;
-            switch (acc.code) {
-                case SYSTEM_ACCOUNTS.SALARIES_EXPENSE: change = totalGrossPay; break;
-                case SYSTEM_ACCOUNTS.SSS_PAYABLE: change = totalSSS; break;
-                case SYSTEM_ACCOUNTS.PHILHEALTH_PAYABLE: change = totalPhilHealth; break;
-                case SYSTEM_ACCOUNTS.PAGIBIG_PAYABLE: change = totalPagIBIG; break;
-                case SYSTEM_ACCOUNTS.TAX_PAYABLE: change = totalTax; break;
-                case SYSTEM_ACCOUNTS.CASH: change = -totalPayout; break;
-            }
-            if (change !== 0) {
-                const currentBalance = (acc.balance || 0);
-                const newBalance = acc.type === 'Asset' || acc.type === 'General & Admin Expenses'
-                    ? currentBalance + change
-                    : currentBalance - change;
-
-                await updateDocument('accounts', acc.id, { balance: (acc.balance || 0) + change });
-            }
+                for (const { account, delta } of accountDeltas) {
+                    updateDocument(
+                        'accounts',
+                        account.id,
+                        { balance: roundMoney((account.balance || 0) + delta) },
+                        batch
+                    );
+                }
+            });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Payroll Was Not Saved',
+                description: error instanceof Error
+                    ? error.message
+                    : 'The payroll and its accounting entry could not be saved.',
+            });
+            return;
         }
 
         toast({
             title: "Payroll Generated",
-            description: `Successfully ran payroll for ${newPayrollRun.period}. Chart of Accounts updated.`,
+            description: `Successfully ran payroll for ${newPayrollRun.period}. Accrual posted to the Chart of Accounts.`,
         });
-    }, [payrollType, selectedMonth, selectedPeriod, customDateRange, salaryConfig, employees, toast, shiftTemplates, leaveRequests, overtimeRequests, chartOfAccounts, payrollHistory, dailyAttendance, sssContributionTable, philhealthContributionConfig, pagibigContributionConfig, withholdingTaxTable, holidays]);
+    }, [payrollType, selectedMonth, selectedPeriod, customDateRange, salaryConfig, employees, toast, leaveRequests, overtimeRequests, chartOfAccounts, payrollAccounting, payrollHistory, dailyAttendance, shiftTemplates, sssContributionTable, philhealthContributionConfig, pagibigContributionConfig, withholdingTaxTable, holidays, handleAutoProvisionAccounts]);
+
+    // One run at a time: the duplicate check reads history that has not
+    // refreshed yet, so a double-click could otherwise create two runs.
+    const handleGeneratePayroll = useCallback(async () => {
+        if (isGenerating) return;
+        setIsGenerating(true);
+        try {
+            await generatePayrollRun();
+        } finally {
+            setIsGenerating(false);
+        }
+    }, [generatePayrollRun, isGenerating]);
 
 
     const generateButtonText = useMemo(() => {
@@ -483,7 +577,7 @@ export default function PayrollPage() {
             case 'monthly':
                 return `Generate Payroll for ${format(selectedMonth, 'MMMM yyyy')}`;
             case 'semi-monthly':
-                const periodText = selectedPeriod === '1' ? `1st - 15th` : `16th - ${format(lastDayOfMonth(selectedMonth), 'do')}`;
+                const periodText = selectedPeriod === '1' ? '26th - 10th' : '11th - 25th';
                 return `Generate for ${format(selectedMonth, 'MMMM')} (${periodText}), ${format(selectedMonth, 'yyyy')}`;
             case 'custom':
                 if (customDateRange?.from && customDateRange?.to) {
@@ -502,69 +596,215 @@ export default function PayrollPage() {
     };
 
     const handleProcessPayment = async (run: PayrollRun) => {
-        if (!run || run.status === 'Completed' || !employees) return;
+        if (!run || !canProcessPayrollPayment(run) || !employees || !(run.payslips || []).length) return;
 
-        await writeBatchOperation(async (batch) => {
-            // 1. Update Payroll Run Status
-            updateDocument('payrollHistory', run.id, { status: 'Completed' }, batch);
+        const isPostedAccrual = Boolean(run.journalEntryId);
+        const payableAmount = roundMoney(run.totalPayout || 0);
+        const shouldPostPaymentJournal = isPostedAccrual && payableAmount > 0;
+        const paymentJournalEntryId = `PAY-PMT-${run.id}`;
+        let paymentSplits: JournalEntry['splits'] = [];
+        let paymentDeltas: ReturnType<typeof getJournalAccountDeltas> = [];
 
-            // 2. Update Employee Loan Balances
-            for (const payslip of run.payslips) {
-                if (payslip.totalLoanPayments > 0) {
-                    const employee = (employees || []).find(e => e.id === payslip.numericId);
-                    if (employee && employee.assignedLoans) {
-                        const updatedLoans = [...employee.assignedLoans];
+        let currentAccounts = chartOfAccounts || [];
+        let currentAccounting = payrollAccounting;
 
-                        for (const payment of payslip.loanPayments) {
-                            const loanIndex = updatedLoans.findIndex(l => l.name === payment.name && l.status === 'Active');
-                            if (loanIndex > -1) {
-                                const loan = updatedLoans[loanIndex];
-                                const newPaidAmount = loan.paidAmount + payment.amount;
-                                updatedLoans[loanIndex] = {
-                                    ...loan,
-                                    paidAmount: newPaidAmount,
-                                    status: newPaidAmount >= loan.principalAmount ? 'Paid' : 'Active',
-                                };
-                            }
-                        }
-                        updateDocument('employees', employee.id, { assignedLoans: updatedLoans }, batch);
-                    }
+        if (shouldPostPaymentJournal) {
+            let missingAccounts = getMissingPayrollPaymentAccounts(currentAccounting);
+            if (missingAccounts.length > 0) {
+                const provisioned = await handleAutoProvisionAccounts(true);
+                if (provisioned) {
+                    currentAccounts = provisioned;
+                    currentAccounting = getPayrollAccountingAccounts(currentAccounts);
+                    missingAccounts = getMissingPayrollPaymentAccounts(currentAccounting);
                 }
             }
-        });
+
+            if (missingAccounts.length > 0) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Chart of Accounts Incomplete',
+                    description: `Link these accounts before releasing payment: ${missingAccounts.join(', ')}.`,
+                });
+                return;
+            }
+
+            paymentSplits = buildPayrollPaymentSplits(currentAccounting, payableAmount);
+            if (paymentSplits.length !== 2) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Payment Posting Failed',
+                    description: 'The net payroll payable or cash account could not be found.',
+                });
+                return;
+            }
+            paymentDeltas = getJournalAccountDeltas(paymentSplits, currentAccounts);
+        }
+
+        const storablePayslips = sanitizePayslipsForStorage(run.payslips || []);
+
+        try {
+            await writeBatchOperation(async (batch) => {
+                // 1. Update Payroll Run Status, latest live payslips, and payment journal link
+                updateDocument(
+                    'payrollHistory',
+                    run.id,
+                    isPostedAccrual
+                        ? {
+                            status: 'Completed',
+                            accountingStatus: 'Paid',
+                            ...(shouldPostPaymentJournal ? { paymentJournalEntryId } : {}),
+                            paidAt: format(new Date(), 'yyyy-MM-dd'),
+                            payslips: storablePayslips,
+                            totalPayout: payableAmount,
+                        }
+                        : {
+                            status: 'Completed',
+                            payslips: storablePayslips,
+                            totalPayout: payableAmount,
+                        },
+                    batch
+                );
+
+                // 2. Settle the net payable against cash when this run has an accrual journal and positive payout
+                if (shouldPostPaymentJournal) {
+                    const paymentJournalEntry: Omit<JournalEntry, 'id'> = {
+                        journalNumber: `PAY-PMT-${run.id}`,
+                        date: format(new Date(), 'yyyy-MM-dd'),
+                        reference: run.id,
+                        description: `Payroll payment for ${run.period}`,
+                        splits: paymentSplits,
+                    };
+                    setDocument('journalEntries', paymentJournalEntryId, paymentJournalEntry, batch);
+
+                    for (const { account, delta } of paymentDeltas) {
+                        updateDocument(
+                            'accounts',
+                            account.id,
+                            { balance: roundMoney((account.balance || 0) + delta) },
+                            batch
+                        );
+                    }
+                }
+
+                // 3. Update Employee Loan Balances
+                for (const payslip of run.payslips || []) {
+                    if ((payslip.totalLoanPayments || 0) > 0) {
+                        const employee = (employees || []).find(e => e.id === payslip.numericId);
+                        if (employee && employee.assignedLoans) {
+                            const updatedLoans = [...employee.assignedLoans];
+
+                            for (const payment of payslip.loanPayments || []) {
+                                const loanIndex = updatedLoans.findIndex(l => l.name === payment.name && l.status === 'Active');
+                                if (loanIndex > -1) {
+                                    const loan = updatedLoans[loanIndex];
+                                    const newPaidAmount = (loan.paidAmount || 0) + (payment.amount || 0);
+                                    updatedLoans[loanIndex] = {
+                                        ...loan,
+                                        paidAmount: newPaidAmount,
+                                        status: newPaidAmount >= (loan.principalAmount || 0) ? 'Paid' : 'Active',
+                                    };
+                                }
+                            }
+                            updateDocument('employees', employee.id, { assignedLoans: updatedLoans }, batch);
+                        }
+                    }
+                }
+            });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Payment Was Not Saved',
+                description: error instanceof Error
+                    ? error.message
+                    : 'The payroll payment could not be saved.',
+            });
+            return;
+        }
+
+        // Payslips go out as soon as the run is completed. Delivery problems
+        // never roll back a payment that has already been saved.
+        let payslipEmailNote = '';
+        try {
+            const { emailPayrollPayslips } = await import('@/lib/payslip-email');
+            const emailSummary = await emailPayrollPayslips({
+                run,
+                companyName: systemSettingsData?.[0]?.invoiceHeaderName || 'Yamashita Mold Philippines Corporation',
+            });
+
+            if (emailSummary.total === 0) {
+                payslipEmailNote = ' No payslips to email.';
+            } else {
+                payslipEmailNote = ` ${emailSummary.sent}/${emailSummary.total} payslip email(s) sent`;
+                if (emailSummary.failed) payslipEmailNote += `, ${emailSummary.failed} failed`;
+                if (emailSummary.skipped) payslipEmailNote += `, ${emailSummary.skipped} skipped (no email on file)`;
+                payslipEmailNote += '.';
+            }
+        } catch (error) {
+            console.error('Payslip emails could not be sent', error);
+            payslipEmailNote = ' Payslip emails could not be sent.';
+        }
 
         toast({
             title: 'Payment Processed',
-            description: `Payroll run ${run.id} has been marked as completed and loans have been updated.`
+            description: (isPostedAccrual
+                ? `Payroll run ${run.id} was completed, cash settled, and employee loans updated.`
+                : `Legacy payroll run ${run.id} was completed. No new accrual journal was created for it.`)
+                + payslipEmailNote
         });
     };
 
     const handleClearLogs = async () => {
         if (!payrollHistory) return;
-        for (const run of payrollHistory) {
-            await deleteDocument('payrollHistory', run.id);
+
+        let cleared = 0;
+        try {
+            for (const run of payrollHistory) {
+                await deleteDocument('payrollHistory', run.id);
+                cleared++;
+            }
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Clear Failed',
+                description: error instanceof Error
+                    ? `Deleted ${cleared} of ${payrollHistory.length} runs. ${error.message}`
+                    : `Deleted ${cleared} of ${payrollHistory.length} runs.`
+            });
+            setIsClearLogDialogOpen(false);
+            return;
         }
+
         toast({
             title: "Payroll History Cleared",
-            description: "All payroll logs have been deleted.",
+            description: `${cleared} payroll log(s) deleted.`,
         });
         setIsClearLogDialogOpen(false);
     };
 
     const handleDeleteRun = async () => {
         if (!runToDelete) return;
-        await deleteDocument('payrollHistory', runToDelete.id);
-        toast({
-            title: "Payroll Run Deleted",
-            description: `Payroll run ${runToDelete.id} has been removed. Accounting entries were not reversed.`,
-            variant: "destructive"
-        });
-        setRunToDelete(null);
+
+        try {
+            await deleteDocument('payrollHistory', runToDelete.id);
+            toast({
+                title: "Payroll Run Deleted",
+                description: `Payroll run ${runToDelete.id} has been removed. Accounting entries were not reversed.`,
+                variant: "destructive"
+            });
+        } catch (error) {
+            toast({
+                variant: 'destructive',
+                title: 'Delete Failed',
+                description: error instanceof Error ? error.message : 'The payroll run could not be deleted.'
+            });
+        } finally {
+            setRunToDelete(null);
+        }
     };
 
     const sortedPayrollHistory = useMemo(() => {
-        return [...(payrollHistory || [])].sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime());
-    }, [payrollHistory]);
+        return [...(livePayrollHistory || [])].sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime());
+    }, [livePayrollHistory]);
 
     const filteredPayrollHistory = useMemo(() => {
         return sortedPayrollHistory.filter(run => {
@@ -578,21 +818,42 @@ export default function PayrollPage() {
         });
     }, [sortedPayrollHistory, searchTerm, runDateFilter]);
 
-    const filteredPayslipsInModal = useMemo(() => {
-        if (!selectedPayrollRun?.payslips) return [];
+    const activeSelectedPayrollRun = useMemo(() => {
+        if (!selectedPayrollRun) return null;
+        return livePayrollHistory.find((r) => r.id === selectedPayrollRun.id) || selectedPayrollRun;
+    }, [livePayrollHistory, selectedPayrollRun]);
 
-        const payslipsToSort = [...selectedPayrollRun.payslips];
+    const filteredPayslipsInModal = useMemo(() => {
+        if (!activeSelectedPayrollRun?.payslips) return [];
+
+        const payslipsToSort = [...activeSelectedPayrollRun.payslips];
 
         payslipsToSort.sort((a: any, b: any) =>
-            (a.employeeId || '').localeCompare(b.employeeId || '', undefined, { numeric: true })
+            (a.empNo || a.employeeId || '').localeCompare(b.empNo || b.employeeId || '', undefined, { numeric: true })
         );
 
         if (!modalSearchTerm) return payslipsToSort;
 
+        const searchLower = modalSearchTerm.toLowerCase();
         return payslipsToSort.filter((p: any) =>
-            p.employeeName.toLowerCase().includes(modalSearchTerm.toLowerCase())
+            (p.employeeName || '').toLowerCase().includes(searchLower) ||
+            (p.empNo || '').toLowerCase().includes(searchLower) ||
+            (p.employeeEmail || '').toLowerCase().includes(searchLower)
         );
-    }, [selectedPayrollRun, modalSearchTerm]);
+    }, [activeSelectedPayrollRun, modalSearchTerm]);
+
+    // A pending run is recomputed on every attendance change; a paid one is frozen.
+    const selectedRunIsLive = Boolean(
+        activeSelectedPayrollRun
+        && activeSelectedPayrollRun.status !== 'Completed'
+        && activeSelectedPayrollRun.accountingStatus !== 'Paid'
+    );
+
+    // True once at least one payslip in the open run is backed by a punch.
+    const attendanceSynced = useMemo(
+        () => (activeSelectedPayrollRun?.payslips || []).some((slip: any) => Number(slip?.daysPresent || 0) > 0),
+        [activeSelectedPayrollRun]
+    );
 
     const formatTotalWorkTime = (hours: number) => {
         if (hours <= 0) return '0h 0m';
@@ -605,9 +866,12 @@ export default function PayrollPage() {
     return (
         <>
             <div className="space-y-6">
-                <div className="space-y-1.5">
-                    <h1 className="page-title">Payroll</h1>
-                    <p className="page-subtitle">Semi-monthly payroll system: 1st cutoff (1st – 15th) · 2nd cutoff (16th – end of month)</p>
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div className="space-y-1.5">
+                        <h1 className="page-title">Payroll</h1>
+                        <p className="page-subtitle">Semi-monthly payroll system: 1st cutoff (26th – 10th) · 2nd cutoff (11th – 25th)</p>
+                    </div>
+                    <DataFreshnessIndicator sources={dataFreshness} />
                 </div>
                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-4">
                     {kpiData.map((kpi) => (
@@ -622,41 +886,41 @@ export default function PayrollPage() {
                     ))}
                 </div>
 
-                <Tabs defaultValue="payroll">
-                    <TabsList className="mb-4 h-auto flex-wrap justify-start">
-                        <TabsTrigger value="payroll">Payroll</TabsTrigger>
-                        <TabsTrigger value="payslip">Payslip</TabsTrigger>
-                        <TabsTrigger value="report">Report</TabsTrigger>
-                    </TabsList>
-
-                    <TabsContent value="payroll" className="space-y-6">
-                        <Card>
-                            <CardHeader>
+                <Tabs defaultValue="payroll" className="space-y-6">
+                    <Card>
+                        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                            <div className="space-y-1 min-w-0">
                                 <CardTitle>New Payroll Run</CardTitle>
                                 <CardDescription>Select a payroll period and generate payslips. Deductions will be calculated automatically based on your settings.</CardDescription>
-                            </CardHeader>
-                            <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-                                <div className="space-y-2">
-                                    <Label>Payroll Type</Label>
-                                    <Select value={payrollType} onValueChange={setPayrollType}>
-                                        <SelectTrigger><SelectValue /></SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="monthly">Monthly</SelectItem>
-                                            <SelectItem value="semi-monthly">Semi-Monthly</SelectItem>
-                                            <SelectItem value="custom">Custom Range</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
+                            </div>
+                            <TabsList className="h-9 shrink-0 p-1 bg-muted/70 rounded-xl w-fit">
+                                <TabsTrigger value="payroll" className="px-3 py-1 text-xs sm:text-sm">Payroll</TabsTrigger>
+                                <TabsTrigger value="payslip" className="px-3 py-1 text-xs sm:text-sm">Payslip</TabsTrigger>
+                                <TabsTrigger value="report" className="px-3 py-1 text-xs sm:text-sm">Report</TabsTrigger>
+                            </TabsList>
+                        </CardHeader>
+                        <CardContent>
+                                {payrollType === 'semi-monthly' && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-end">
+                                        <div className="space-y-2">
+                                            <Label>Payroll Type</Label>
+                                            <Select value={payrollType} onValueChange={setPayrollType}>
+                                                <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="monthly">Monthly</SelectItem>
+                                                    <SelectItem value="semi-monthly">Semi-Monthly</SelectItem>
+                                                    <SelectItem value="custom">Custom Range</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
 
-                                <div className='md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 items-end'>
-                                    {payrollType === 'monthly' && (
                                         <div className="space-y-2">
                                             <Label>Select Month</Label>
                                             <Popover>
                                                 <PopoverTrigger asChild>
-                                                    <Button variant="outline" className="w-full justify-start text-left font-normal">
-                                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                                        {format(selectedMonth, 'MMMM yyyy')}
+                                                    <Button variant="outline" className="h-10 w-full justify-start text-left font-normal">
+                                                        <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
+                                                        <span className="truncate">{format(selectedMonth, 'MMMM yyyy')}</span>
                                                     </Button>
                                                 </PopoverTrigger>
                                                 <PopoverContent className="w-auto p-0">
@@ -664,45 +928,98 @@ export default function PayrollPage() {
                                                 </PopoverContent>
                                             </Popover>
                                         </div>
-                                    )}
 
-                                    {payrollType === 'semi-monthly' && (
-                                        <>
-                                            <div className="space-y-2">
-                                                <Label>Select Month</Label>
-                                                <Popover>
-                                                    <PopoverTrigger asChild>
-                                                        <Button variant="outline" className="w-full justify-start text-left font-normal">
-                                                            <CalendarIcon className="mr-2 h-4 w-4" />
-                                                            {format(selectedMonth, 'MMMM yyyy')}
-                                                        </Button>
-                                                    </PopoverTrigger>
-                                                    <PopoverContent className="w-auto p-0">
-                                                        <Calendar mode="single" selected={selectedMonth} onSelect={(day) => setSelectedMonth(day || new Date())} initialFocus />
-                                                    </PopoverContent>
-                                                </Popover>
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label>Select Period</Label>
-                                                <Select value={selectedPeriod} onValueChange={setSelectedPeriod}>
-                                                    <SelectTrigger><SelectValue /></SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="1">1st Cutoff (1st - 15th)</SelectItem>
-                                                        <SelectItem value="2">2nd Cutoff (16th - EOM)</SelectItem>
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                        </>
-                                    )}
+                                        <div className="space-y-2">
+                                            <Label>Select Period</Label>
+                                            <Select value={selectedPeriod} onValueChange={setSelectedPeriod}>
+                                                <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="1">1st Cutoff (26th - 10th)</SelectItem>
+                                                    <SelectItem value="2">2nd Cutoff (11th - 25th)</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
 
-                                    {payrollType === 'custom' && (
-                                        <div className="sm:col-span-2 space-y-2">
+                                        <div>
+                                            <Button
+                                                className="h-10 w-full"
+                                                disabled={isGenerating}
+                                                onClick={handleGeneratePayroll}
+                                                title={generateButtonText}
+                                            >
+                                                <PlayCircle className="mr-2 h-4 w-4 shrink-0" />
+                                                <span className="truncate">{isGenerating ? 'Generating…' : generateButtonText}</span>
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {payrollType === 'monthly' && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+                                        <div className="space-y-2">
+                                            <Label>Payroll Type</Label>
+                                            <Select value={payrollType} onValueChange={setPayrollType}>
+                                                <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="monthly">Monthly</SelectItem>
+                                                    <SelectItem value="semi-monthly">Semi-Monthly</SelectItem>
+                                                    <SelectItem value="custom">Custom Range</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+
+                                        <div className="space-y-2">
+                                            <Label>Select Month</Label>
+                                            <Popover>
+                                                <PopoverTrigger asChild>
+                                                    <Button variant="outline" className="h-10 w-full justify-start text-left font-normal">
+                                                        <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
+                                                        <span className="truncate">{format(selectedMonth, 'MMMM yyyy')}</span>
+                                                    </Button>
+                                                </PopoverTrigger>
+                                                <PopoverContent className="w-auto p-0">
+                                                    <Calendar mode="single" selected={selectedMonth} onSelect={(day) => setSelectedMonth(day || new Date())} initialFocus />
+                                                </PopoverContent>
+                                            </Popover>
+                                        </div>
+
+                                        <div>
+                                            <Button
+                                                className="h-10 w-full"
+                                                disabled={isGenerating}
+                                                onClick={handleGeneratePayroll}
+                                                title={generateButtonText}
+                                            >
+                                                <PlayCircle className="mr-2 h-4 w-4 shrink-0" />
+                                                <span className="truncate">{isGenerating ? 'Generating…' : generateButtonText}</span>
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {payrollType === 'custom' && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+                                        <div className="space-y-2">
+                                            <Label>Payroll Type</Label>
+                                            <Select value={payrollType} onValueChange={setPayrollType}>
+                                                <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="monthly">Monthly</SelectItem>
+                                                    <SelectItem value="semi-monthly">Semi-Monthly</SelectItem>
+                                                    <SelectItem value="custom">Custom Range</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+
+                                        <div className="space-y-2">
                                             <Label>Select Date Range</Label>
                                             <Popover>
                                                 <PopoverTrigger asChild>
-                                                    <Button id="date" variant={"outline"} className={cn("w-full justify-start text-left font-normal", !customDateRange && "text-muted-foreground")}>
-                                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                                        {customDateRange?.from ? (customDateRange.to ? (<>{format(customDateRange.from, "LLL dd, y")} - {format(customDateRange.to, "LLL dd, y")}</>) : (format(customDateRange.from, "LLL dd, y"))) : (<span>Pick a date range</span>)}
+                                                    <Button id="date" variant={"outline"} className={cn("h-10 w-full justify-start text-left font-normal", !customDateRange && "text-muted-foreground")}>
+                                                        <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
+                                                        <span className="truncate">
+                                                            {customDateRange?.from ? (customDateRange.to ? (<>{format(customDateRange.from, "LLL dd, y")} - {format(customDateRange.to, "LLL dd, y")}</>) : (format(customDateRange.from, "LLL dd, y"))) : (<span>Pick a date range</span>)}
+                                                        </span>
                                                     </Button>
                                                 </PopoverTrigger>
                                                 <PopoverContent className="w-auto p-0" align="start">
@@ -710,17 +1027,125 @@ export default function PayrollPage() {
                                                 </PopoverContent>
                                             </Popover>
                                         </div>
-                                    )}
-                                </div>
 
-                                <div className="md:col-span-3">
-                                    <Button size="lg" className="w-full md:w-auto" disabled={payrollType === 'custom' && (!customDateRange?.from || !customDateRange?.to)} onClick={handleGeneratePayroll}>
-                                        <PlayCircle className="mr-2 h-5 w-5" />
-                                        {generateButtonText}
+                                        <div>
+                                            <Button
+                                                className="h-10 w-full"
+                                                disabled={isGenerating || !customDateRange?.from || !customDateRange?.to}
+                                                onClick={handleGeneratePayroll}
+                                                title={generateButtonText}
+                                            >
+                                                <PlayCircle className="mr-2 h-4 w-4 shrink-0" />
+                                                <span className="truncate">{isGenerating ? 'Generating…' : generateButtonText}</span>
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+
+                        <TabsContent value="payroll" className="space-y-6 mt-6">
+                            <Card className="overflow-hidden">
+                            <CardHeader className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <CardTitle className="flex items-center gap-2 text-base">
+                                            <Landmark className="h-4 w-4 text-primary" />
+                                            Accounting Integration
+                                        </CardTitle>
+                                        {missingSystemAccounts.length === 0 ? (
+                                            <Badge variant="outline" className="gap-1 border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                                <Check className="h-3 w-3" /> All Connected
+                                            </Badge>
+                                        ) : (
+                                            <Badge variant="outline" className="gap-1 border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                                                <AlertCircle className="h-3 w-3" /> {missingSystemAccounts.length} Missing
+                                            </Badge>
+                                        )}
+                                    </div>
+                                    <CardDescription className="mt-1">
+                                        Payroll uses these accounts automatically. Open any account to inspect its ledger.
+                                    </CardDescription>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {missingSystemAccounts.length > 0 && (
+                                        <Button
+                                            size="sm"
+                                            variant="default"
+                                            className="h-8 gap-1.5 shadow-sm"
+                                            disabled={isProvisioningAccounts}
+                                            onClick={() => handleAutoProvisionAccounts(false)}
+                                        >
+                                            {isProvisioningAccounts ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <Sparkles className="h-3.5 w-3.5" />
+                                            )}
+                                            <span>Auto-Link Missing Accounts</span>
+                                        </Button>
+                                    )}
+                                    <Button asChild size="sm" variant="outline" className="h-8">
+                                        <Link href="/dashboard/accounting/chart-of-accounts">
+                                            Open Chart of Accounts
+                                        </Link>
                                     </Button>
                                 </div>
+                            </CardHeader>
 
+                            {missingSystemAccounts.length > 0 && (
+                                <div className="mx-6 mb-4 flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                                    <div className="flex items-start gap-2.5 sm:items-center">
+                                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5 sm:mt-0" />
+                                        <span>
+                                            <strong>{missingSystemAccounts.length} standard account(s)</strong> are not yet in your Chart of Accounts ({missingSystemAccounts.map(a => `${a.code} · ${a.name}`).join(', ')}). Click Auto-Link or simply click Generate Payroll — missing accounts will be automatically created and linked seamlessly.
+                                        </span>
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 shrink-0 border-amber-300 bg-white hover:bg-amber-100 hover:text-amber-950 dark:border-amber-700 dark:bg-amber-900/40"
+                                        disabled={isProvisioningAccounts}
+                                        onClick={() => handleAutoProvisionAccounts(false)}
+                                    >
+                                        {isProvisioningAccounts ? (
+                                            <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                                        ) : (
+                                            <Sparkles className="mr-1.5 h-3 w-3 text-amber-600 dark:text-amber-400" />
+                                        )}
+                                        Provision Now
+                                    </Button>
+                                </div>
+                            )}
+
+                            <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                                {payrollAccountLinks.map(({ label, account, icon: Icon }) => (
+                                    <Link
+                                        key={label}
+                                        href={account
+                                            ? `/dashboard/accounting/ledger-summary?accountId=${account.id}`
+                                            : '/dashboard/accounting/chart-of-accounts'}
+                                        className="group flex min-w-0 items-center gap-2.5 rounded-lg border border-border/70 bg-card px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-primary/[0.035]"
+                                    >
+                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
+                                            <Icon className="h-4 w-4" />
+                                        </span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block text-[13px] font-semibold">{label}</span>
+                                            <span className={cn("block truncate text-[11px]", account ? "text-muted-foreground" : "text-amber-700")}>
+                                                {account ? `${account.code} · ${account.name}` : 'Not linked'}
+                                            </span>
+                                        </span>
+                                        {account ? (
+                                            <CheckCircle className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                        ) : (
+                                            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                        )}
+                                    </Link>
+                                ))}
                             </CardContent>
+                            <div className="border-t border-border/60 bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
+                                Generation posts the gross salary, statutory payables, deductions, loan recovery, and net payable. Processing payment then debits net payable and credits cash.
+                            </div>
                         </Card>
                         <Card>
                             <CardHeader className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -728,8 +1153,8 @@ export default function PayrollPage() {
                                     <CardTitle>Payroll History</CardTitle>
                                     <CardDescription>Review past payroll runs and access reports.</CardDescription>
                                 </div>
-                                <div className="flex items-center gap-2 w-full md:w-auto">
-                                    <div className="relative flex-1 md:flex-initial">
+                                <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center md:w-auto">
+                                    <div className="relative w-full flex-1 md:w-[220px] md:flex-initial">
                                         <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                                         <Input
                                             placeholder="Filter by Payroll ID..."
@@ -738,107 +1163,218 @@ export default function PayrollPage() {
                                             onChange={(e) => setSearchTerm(e.target.value)}
                                         />
                                     </div>
-                                    <Popover>
-                                        <PopoverTrigger asChild>
-                                            <Button id="date-filter" variant={"outline"} className={cn("w-full justify-start text-left font-normal md:w-[260px]", !runDateFilter && "text-muted-foreground")}>
-                                                <CalendarIcon className="mr-2 h-4 w-4" />
-                                                {runDateFilter?.from ? (runDateFilter.to ? (<>{format(runDateFilter.from, "LLL dd, y")} - {format(runDateFilter.to, "LLL dd, y")}</>) : (format(runDateFilter.from, "LLL dd, y"))) : (<span>Filter by run date...</span>)}
-                                            </Button>
-                                        </PopoverTrigger>
-                                        <PopoverContent className="w-auto p-0" align="end">
-                                            <Calendar initialFocus mode="range" defaultMonth={runDateFilter?.from} selected={runDateFilter} onSelect={setRunDateFilter} numberOfMonths={2} />
-                                        </PopoverContent>
-                                    </Popover>
-                                    <Button variant="outline" onClick={() => setIsClearLogDialogOpen(true)} disabled={!payrollHistory || payrollHistory.length === 0}>
-                                        <Trash2 className="mr-2 h-4 w-4" />
-                                        Clear Logs
-                                    </Button>
+                                    <div className="hidden items-center gap-2 md:flex">
+                                        <Popover>
+                                            <PopoverTrigger asChild>
+                                                <Button id="date-filter" variant={"outline"} className={cn("w-full justify-start text-left font-normal md:w-[260px]", !runDateFilter && "text-muted-foreground")}>
+                                                    <CalendarIcon className="mr-2 h-4 w-4" />
+                                                    {runDateFilter?.from ? (runDateFilter.to ? (<>{format(runDateFilter.from, "LLL dd, y")} - {format(runDateFilter.to, "LLL dd, y")}</>) : (format(runDateFilter.from, "LLL dd, y"))) : (<span>Filter by run date...</span>)}
+                                                </Button>
+                                            </PopoverTrigger>
+                                            <PopoverContent className="w-auto p-0" align="end">
+                                                <Calendar initialFocus mode="range" defaultMonth={runDateFilter?.from} selected={runDateFilter} onSelect={setRunDateFilter} numberOfMonths={2} />
+                                            </PopoverContent>
+                                        </Popover>
+                                        <Button variant="outline" onClick={() => setIsClearLogDialogOpen(true)} disabled={!payrollHistory || payrollHistory.length === 0}>
+                                            <Trash2 className="mr-2 h-4 w-4" />
+                                            Clear Logs
+                                        </Button>
+                                    </div>
+                                    <div className="flex items-center gap-2 md:hidden">
+                                        <div className="min-w-0 flex-1">
+                                            <FilterSheet
+                                                activeCount={runDateFilter?.from ? 1 : 0}
+                                                onClear={() => setRunDateFilter(undefined)}
+                                                title="Payroll history filters"
+                                                description="Filter runs by their run date."
+                                            >
+                                                <div className="space-y-2">
+                                                    <span className="text-xs font-medium text-muted-foreground">Run date</span>
+                                                    <div className="overflow-hidden rounded-xl border border-border/70 bg-card">
+                                                        <Calendar
+                                                            mode="range"
+                                                            defaultMonth={runDateFilter?.from}
+                                                            selected={runDateFilter}
+                                                            onSelect={setRunDateFilter}
+                                                            numberOfMonths={1}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            </FilterSheet>
+                                        </div>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => setIsClearLogDialogOpen(true)}
+                                            disabled={!payrollHistory || payrollHistory.length === 0}
+                                            aria-label="Clear payroll logs"
+                                            className="shrink-0"
+                                        >
+                                            <Trash2 className="h-4 w-4 sm:mr-2" />
+                                            <span className="hidden sm:inline">Clear Logs</span>
+                                        </Button>
+                                    </div>
                                 </div>
                             </CardHeader>
                             <CardContent>
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Payrun ID</TableHead>
-                                            <TableHead>Pay Period</TableHead>
-                                            <TableHead className="hidden md:table-cell">Run Date</TableHead>
-                                            <TableHead className="text-right">Total Payout</TableHead>
-                                            <TableHead>Payment Status</TableHead>
-                                            <TableHead className="text-right">Actions</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {filteredPayrollHistory.map((run) => (
-                                            <TableRow key={run.id}>
-                                                <TableCell className="font-medium">{run.id}</TableCell>
-                                                <TableCell>
-                                                    <div className="font-medium">{run.cutoff}</div>
-                                                    <div className="text-sm text-muted-foreground">{run.period}</div>
-                                                </TableCell>
-                                                <TableCell className="hidden md:table-cell">{run.runDate}</TableCell>
-                                                <TableCell className="text-right">
-                                                    {cashAccountId ? (
-                                                        <Link href={`/dashboard/accounting/ledger-summary?accountId=${cashAccountId}`}>
-                                                            <Button variant="link" className="p-0 h-auto font-semibold">
-                                                                ₱{run.totalPayout.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                                <LinkIcon className="h-3 w-3 ml-1" />
-                                                            </Button>
-                                                        </Link>
-                                                    ) : (
-                                                        <span>
-                                                            ₱{run.totalPayout.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                        </span>
-                                                    )}
-                                                </TableCell>
-                                                <TableCell>
-                                                    <Badge variant="outline" className={cn('font-semibold', getStatusBadgeVariant(run.status))}>
-                                                        {run.status}
-                                                    </Badge>
-                                                </TableCell>
-                                                <TableCell className="text-right">
-                                                    <DropdownMenu>
-                                                        <DropdownMenuTrigger asChild>
-                                                            <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
-                                                        </DropdownMenuTrigger>
-                                                        <DropdownMenuContent align="end">
-                                                            <DropdownMenuLabel>Actions</DropdownMenuLabel>
-                                                            <DropdownMenuItem onClick={() => handleViewDetails(run)}>
-                                                                <Eye className="mr-2 h-4 w-4" /> View Details
-                                                            </DropdownMenuItem>
-                                                            <DropdownMenuItem
-                                                                onClick={() => handleProcessPayment(run)}
-                                                                disabled={run.status === 'Completed'}
-                                                            >
-                                                                <DollarSign className="mr-2 h-4 w-4" /> Process Payment
-                                                            </DropdownMenuItem>
-                                                            <DropdownMenuSeparator />
-                                                            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setRunToDelete(run)}>
-                                                                <Trash2 className="mr-2 h-4 w-4" /> Delete Run
-                                                            </DropdownMenuItem>
-                                                        </DropdownMenuContent>
-                                                    </DropdownMenu>
-                                                </TableCell>
+                                <div className="overflow-hidden rounded-lg border border-border/70">
+                                    <Table>
+                                        <TableHeader className="bg-muted/50">
+                                            <TableRow className="hover:bg-transparent">
+                                                <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Payrun ID</TableHead>
+                                                <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Pay Period</TableHead>
+                                                <TableHead className="hidden h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:table-cell">Employees</TableHead>
+                                                <TableHead className="hidden h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:table-cell">Run Date</TableHead>
+                                                <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Total Payout</TableHead>
+                                                <TableHead className="h-9 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Payment Status</TableHead>
+                                                <TableHead className="h-9 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Actions</TableHead>
                                             </TableRow>
-                                        ))}
-                                        {filteredPayrollHistory.length === 0 && (
-                                            <TableRow>
-                                                <TableCell colSpan={6} className="h-24 text-center">
-                                                    {searchTerm ? 'No results found for your search.' : 'No payroll history found.'}
-                                                </TableCell>
-                                            </TableRow>
-                                        )}
-                                    </TableBody>
-                                </Table>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {filteredPayrollHistory.map((run) => {
+                                                const payslipsList = run.payslips || [];
+                                                const presentStaffCount = payslipsList.filter((p: any) => (p.daysPresent ?? p.daysWorked ?? 0) > 0).length;
+                                                const totalGross = payslipsList.reduce((sum: number, p: any) => sum + Number(p.grossPay || 0), 0);
+                                                const isLiveRun = run.status !== 'Completed' && run.accountingStatus !== 'Paid';
+                                                const parsedRunDate = run.runDate ? parseISO(run.runDate) : null;
+                                                const formattedRunDate = parsedRunDate && isValid(parsedRunDate)
+                                                    ? format(parsedRunDate, 'MMM d, yyyy')
+                                                    : run.runDate;
+
+                                                return (
+                                                    <TableRow key={run.id} className="group transition-colors hover:bg-muted/35">
+                                                        <TableCell className="py-3">
+                                                            <div className="flex flex-col gap-1">
+                                                                <span className="font-mono text-xs font-semibold text-foreground">{run.id}</span>
+                                                                {isLiveRun ? (
+                                                                    <span className="inline-flex w-fit items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                                                        Live
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-[11px] text-muted-foreground">Finalized</span>
+                                                                )}
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell className="py-3">
+                                                            <div className="flex flex-col gap-1">
+                                                                <span className="inline-flex w-fit items-center rounded-md border border-border/70 bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                                                                    {run.cutoff || 'Payroll'}
+                                                                </span>
+                                                                <span className="text-xs text-muted-foreground">{run.period}</span>
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell className="hidden py-3 sm:table-cell">
+                                                            <div className="flex flex-col gap-0.5">
+                                                                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground tabular-nums">
+                                                                    <Users className="h-3.5 w-3.5 text-muted-foreground" />
+                                                                    {payslipsList.length} staff
+                                                                </div>
+                                                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                                                    {presentStaffCount} with attendance
+                                                                </span>
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell className="hidden py-3 text-xs font-medium text-foreground md:table-cell">
+                                                            {formattedRunDate}
+                                                        </TableCell>
+                                                        <TableCell className="py-3 text-right">
+                                                            <div className="flex flex-col items-end gap-0.5">
+                                                                {(() => {
+                                                                    const ledgerAccountId = run.paymentJournalEntryId
+                                                                        ? (payrollAccounting.cash?.id || cashAccountId)
+                                                                        : (payrollAccounting.accruedExpenses?.id || payrollAccounting.cash?.id || cashAccountId);
+                                                                    const formattedPayout = `₱${run.totalPayout.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                                                                    if (ledgerAccountId) {
+                                                                        return (
+                                                                            <Link
+                                                                                href={`/dashboard/accounting/ledger-summary?accountId=${encodeURIComponent(ledgerAccountId)}`}
+                                                                                title={run.paymentJournalEntryId ? 'Open Cash Settlement Ledger' : 'Open Payroll Payable Ledger'}
+                                                                                className="inline-flex items-center justify-end gap-1 font-mono text-sm font-bold tabular-nums text-primary hover:underline"
+                                                                            >
+                                                                                <span>{formattedPayout}</span>
+                                                                                <LinkIcon className="h-3.5 w-3.5 shrink-0" />
+                                                                            </Link>
+                                                                        );
+                                                                    }
+                                                                    return (
+                                                                        <span className="font-mono text-sm font-bold tabular-nums text-foreground">
+                                                                            {formattedPayout}
+                                                                        </span>
+                                                                    );
+                                                                })()}
+                                                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                                                    Gross ₱{totalGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                                </span>
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell className="py-3">
+                                                            <div className="flex flex-col gap-1">
+                                                                <Badge variant="outline" className={cn('w-fit gap-1.5 font-semibold', getStatusBadgeVariant(run.status))}>
+                                                                    <span
+                                                                        className={cn(
+                                                                            'h-1.5 w-1.5 rounded-full',
+                                                                            run.status === 'Completed' ? 'bg-green-600' : 'bg-yellow-600'
+                                                                        )}
+                                                                    />
+                                                                    {run.status}
+                                                                </Badge>
+                                                                <span className="text-[11px] text-muted-foreground">
+                                                                    {run.paymentJournalEntryId
+                                                                        ? 'Cash settled'
+                                                                        : run.journalEntryId
+                                                                            ? 'Accrual posted'
+                                                                            : 'Legacy run'}
+                                                                </span>
+                                                            </div>
+                                                        </TableCell>
+                                                        <TableCell className="py-3 text-right">
+                                                            <DropdownMenu>
+                                                                <DropdownMenuTrigger asChild>
+                                                                    <Button variant="default" size="icon" className="h-8 w-8 bg-primary text-primary-foreground shadow-sm hover:bg-primary/90">
+                                                                        <MoreHorizontal className="h-4 w-4" />
+                                                                    </Button>
+                                                                </DropdownMenuTrigger>
+                                                                <DropdownMenuContent align="end">
+                                                                    <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                                                                    <DropdownMenuItem onClick={() => handleViewDetails(run)}>
+                                                                        <Eye className="mr-2 h-4 w-4" /> View Details
+                                                                    </DropdownMenuItem>
+                                                                    <DropdownMenuItem
+                                                                        onClick={() => handleProcessPayment(run)}
+                                                                        disabled={!canProcessPayrollPayment(run)}
+                                                                    >
+                                                                        <DollarSign className="mr-2 h-4 w-4" /> Process Payment
+                                                                    </DropdownMenuItem>
+                                                                    <DropdownMenuSeparator />
+                                                                    <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setRunToDelete(run)}>
+                                                                        <Trash2 className="mr-2 h-4 w-4" /> Delete Run
+                                                                    </DropdownMenuItem>
+                                                                </DropdownMenuContent>
+                                                            </DropdownMenu>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                            {filteredPayrollHistory.length === 0 && (
+                                                <TableRow>
+                                                    <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
+                                                        {searchTerm ? 'No results found for your search.' : 'No payroll history found.'}
+                                                    </TableCell>
+                                                </TableRow>
+                                            )}
+                                        </TableBody>
+                                    </Table>
+                                </div>
                             </CardContent>
                         </Card>
                     </TabsContent>
 
                     <TabsContent value="payslip">
-                        <PayrollPayslipTab payrollHistory={payrollHistory || []} employees={employees || []} />
+                        <PayrollPayslipTab payrollHistory={livePayrollHistory || []} employees={employees || []} />
                     </TabsContent>
 
                     <TabsContent value="report">
-                        <PayrollReportTab payrollHistory={payrollHistory || []} />
+                        <PayrollReportTab payrollHistory={livePayrollHistory || []} />
                     </TabsContent>
 
                 </Tabs>
@@ -847,16 +1383,30 @@ export default function PayrollPage() {
             <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
                 <DialogContent className="sm:max-w-4xl">
                     <DialogHeader>
-                        <DialogTitle>Payroll Details: {selectedPayrollRun?.id}</DialogTitle>
+                        <div className="flex flex-wrap items-center gap-2.5 pr-8">
+                            <DialogTitle>Payroll Details: {activeSelectedPayrollRun?.id}</DialogTitle>
+                            {selectedRunIsLive && (
+                                <Badge
+                                    variant="outline"
+                                    className={attendanceSynced
+                                        ? "gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                        : "gap-1.5 border-amber-500/30 bg-amber-500/10 text-[10px] font-semibold text-amber-700 dark:text-amber-300"}
+                                >
+                                    <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${attendanceSynced ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                                    {attendanceSynced ? 'Live • Attendance Synced' : 'Live • No Attendance In Period'}
+                                </Badge>
+                            )}
+                        </div>
                         <DialogDescription>
-                            For pay period: {selectedPayrollRun?.period}.
-                            A total of {selectedPayrollRun?.payslips?.length || 0} employees were processed.
+                            For pay period: {activeSelectedPayrollRun?.period}.
+                            A total of {activeSelectedPayrollRun?.payslips?.length || 0} employees were processed.
+                            Hours, tardiness, absences and night differential are read live from the Daily Attendance Record.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="relative mt-4">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                         <Input
-                            placeholder="Search employee in this run..."
+                            placeholder="Search by name, email, or Emp. No...."
                             className="pl-9"
                             value={modalSearchTerm}
                             onChange={(e) => setModalSearchTerm(e.target.value)}
@@ -864,7 +1414,7 @@ export default function PayrollPage() {
                     </div>
                     <div className='max-h-[60vh] overflow-y-auto pr-2 mt-4 space-y-4'>
                         {filteredPayslipsInModal.map((p: any) => (
-                            <div key={`${selectedPayrollRun.id}-${p.employeeId}`} className='mb-4'>
+                            <div key={`${activeSelectedPayrollRun?.id}-${p.employeeId}`} className='mb-4'>
                                 <div className="grid grid-cols-[1fr_auto] items-center p-3 bg-muted/50 rounded-t-lg">
                                     <div className='flex items-center gap-3'>
                                         <Avatar className="h-10 w-10">
@@ -873,7 +1423,9 @@ export default function PayrollPage() {
                                         </Avatar>
                                         <div>
                                             <div className="font-semibold">{p.employeeName}</div>
-                                            <div className="text-sm text-muted-foreground">{p.employeeId} | {p.employeeEmail}</div>
+                                            <div className="text-sm text-muted-foreground">
+                                                Emp. No. {(p.empNo || '').trim() || '—'} | {p.employeeEmail}
+                                            </div>
                                         </div>
                                     </div>
                                     <div className='text-right text-sm'>
@@ -892,6 +1444,18 @@ export default function PayrollPage() {
                                             </div>
                                             <div className='flex justify-between'><span>Holiday Pay:</span> <span>₱{p.holidayPay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                                             <div className='flex justify-between'><span>Night Differential:</span> <span>₱{p.nightDifferential.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            {(p.rgotPay || 0) > 0 && (
+                                                <div className='flex justify-between'><span>Regular OT ({formatMinutes(p.totalRgotMinutes || 0)}):</span> <span>₱{(p.rgotPay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            )}
+                                            {(p.rdotPay || 0) > 0 && (
+                                                <div className='flex justify-between'><span>Rest Day Work ({formatMinutes(p.totalRdotMinutes || 0)}):</span> <span>₱{(p.rdotPay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            )}
+                                            {(p.rdnotPay || 0) > 0 && (
+                                                <div className='flex justify-between'><span>Rest Day Night OT ({formatMinutes(p.totalRdnotMinutes || 0)}):</span> <span>₱{(p.rdnotPay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            )}
+                                            {(p.hdotPay || 0) > 0 && (
+                                                <div className='flex justify-between'><span>Holiday OT ({formatMinutes(p.totalHdotMinutes || 0)}):</span> <span>₱{(p.hdotPay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            )}
                                             <Separator className="my-2" />
                                             {p.allowances.map((a: any, i: number) => (
                                                 <div key={i} className='flex justify-between'><span>{a.name}:</span> <span>₱{a.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
@@ -911,6 +1475,7 @@ export default function PayrollPage() {
                                             <h5 className='font-medium text-muted-foreground pt-1'>Attendance-related</h5>
                                             <div className='flex justify-between'><span>Tardiness ({formatMinutes(p.totalLateMinutes)}):</span> <span>- ₱{p.lateDeductions.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                                             <div className='flex justify-between'><span>Early Leaving ({formatMinutes(p.totalEarlyLeavingMinutes)}):</span> <span>- ₱{p.earlyLeavingDeductions.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                                            <div className='flex justify-between'><span>Absences ({p.daysAbsent || 0}d):</span> <span>- ₱{(p.absenceDeductions || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                                             <Separator />
                                             <h5 className='font-medium text-muted-foreground pt-1'>Other</h5>
                                             {p.otherDeductions.map((d: any, i: number) => (
@@ -931,9 +1496,50 @@ export default function PayrollPage() {
                                             </div>
                                             <Separator className='my-4' />
                                             <h4 className='font-semibold text-base mb-2'>Attendance</h4>
-                                            <div className='flex justify-between'><span>Days Present:</span> <span className='font-medium'>{p.daysWorked} ({formatTotalWorkTime(p.totalWorkHours)})</span></div>
+                                            <div className='flex justify-between'><span>Days Present:</span> <span className='font-medium'>{p.daysPresent ?? p.daysWorked} ({formatTotalWorkTime(p.totalWorkHours)})</span></div>
                                             <div className='flex justify-between'><span>Days Absent:</span> <span className='font-medium'>{p.daysAbsent} ({formatTotalWorkTime(p.absentHours)})</span></div>
+                                            <div className='flex justify-between'><span>Scheduled Work Days:</span> <span className='font-medium'>{p.scheduledWorkDays ?? '—'}</span></div>
                                             <div className='flex justify-between'><span>Paid Leaves:</span> <span className='font-medium'>{p.paidLeaveDays} day(s)</span></div>
+                                            {(p.paidHolidayDays || 0) > 0 && (
+                                                <div className='flex justify-between'><span>Paid Holidays:</span> <span className='font-medium'>{p.paidHolidayDays} day(s)</span></div>
+                                            )}
+                                            {(p.totalNightMinutes || 0) > 0 && (
+                                                <div className='flex justify-between'><span>Night Hours (22:00–06:00):</span> <span className='font-medium'>{formatMinutes(p.totalNightMinutes)}</span></div>
+                                            )}
+                                            {selectedRunIsLive && (p.daysPresent ?? 0) === 0 && (
+                                                <p className='pt-1 text-xs text-amber-600 dark:text-amber-400'>
+                                                    No punches on file for this period — absences were computed from the work schedule.
+                                                </p>
+                                            )}
+                                            {Array.isArray(p.attendanceDays) && p.attendanceDays.length > 0 ? (
+                                                <details className='mt-2 rounded-md border bg-muted/30'>
+                                                    <summary className='cursor-pointer select-none px-2 py-1.5 text-xs font-medium'>
+                                                        Attendance detail ({p.daysPresent ?? 0} present · {p.attendanceDays.length} day(s) read)
+                                                    </summary>
+                                                    <div className='max-h-56 overflow-y-auto px-2 pb-2 text-xs'>
+                                                        <div className='grid grid-cols-[auto_1fr_auto_auto] gap-x-2 border-b py-1 font-medium text-muted-foreground'>
+                                                            <span>Date</span>
+                                                            <span>Shift / Notes</span>
+                                                            <span>In–Out</span>
+                                                            <span className='text-right'>Hours</span>
+                                                        </div>
+                                                        {p.attendanceDays.map((day: any) => (
+                                                            <div key={day.dateKey} className='grid grid-cols-[auto_1fr_auto_auto] items-center gap-x-2 border-b border-border/40 py-1 last:border-b-0'>
+                                                                <span className='tabular-nums'>{format(parseISO(day.dateKey), 'MMM d')}</span>
+                                                                <span className='truncate text-muted-foreground'>
+                                                                    {day.status === 'Present' ? day.shiftWindow : day.status}
+                                                                    {day.holidayName ? ` · ${day.holidayName}` : ''}
+                                                                    {day.lateMinutes > 0 ? ` · late ${formatMinutes(day.lateMinutes)}` : ''}
+                                                                    {day.earlyLeavingMinutes > 0 ? ` · early ${formatMinutes(day.earlyLeavingMinutes)}` : ''}
+                                                                    {day.nightMinutes > 0 ? ` · night ${formatMinutes(day.nightMinutes)}` : ''}
+                                                                </span>
+                                                                <span className='tabular-nums'>{day.clockIn ? `${day.clockIn}–${day.clockOut || 'running'}` : '—'}</span>
+                                                                <span className='text-right tabular-nums'>{day.workedMinutes > 0 ? formatMinutes(day.workedMinutes) : '—'}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </details>
+                                            ) : null}
                                         </div>
                                     </div>
                                 </div>

@@ -12,14 +12,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { format, parseISO, eachDayOfInterval, getDay, isValid } from 'date-fns';
+import { format, parseISO, eachDayOfInterval, getDay, isValid, startOfDay } from 'date-fns';
 import { Button } from '@/components/ui/button';
-import { Timer,  FileText, Clock, User, Download, Printer, HandCoins, Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck } from 'lucide-react';
+import { 
+    FileText, Clock, User, Download, Printer, HandCoins, 
+    Calendar as CalendarIcon, Loader2, KeyRound, ShieldCheck, Timer, CalendarPlus,
+    CalendarCheck, CalendarDays, Hourglass, Banknote
+} from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import * as htmlToImage from 'html-to-image';
 import { useToast } from '@/hooks/use-toast';
 import { PayslipView } from '@/components/payslip-view';
+import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
 import { Separator } from '@/components/ui/separator';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -27,7 +32,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useNotification } from '@/context/NotificationContext';
-import { OvertimeRequestPanel } from '@/components/overtime-request-panel';
 import type { Employee } from '@/hooks/useEmployeeForm';
 import { useAuthPermission } from '@/hooks/useAuthPermission';
 import { useCurrentUserDoc } from '@/hooks/useCurrentUserDoc';
@@ -35,6 +39,9 @@ import { Input } from '@/components/ui/input';
 import { auth } from '@/lib/firebase/config';
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 
+
+/** Payslips shown per page in the employee "My Payslips" table. */
+const PAYSLIPS_PER_PAGE = 10;
 
 const getStatusBadgeClass = (status: string) => {
   switch (status?.toLowerCase()) {
@@ -110,6 +117,8 @@ export default function EmployeePage() {
     }>({ leaveTypeId: '', dateRange: undefined, reason: '' });
 
     const payslipRef = useRef<HTMLDivElement>(null);
+    const [payslipYear, setPayslipYear] = useState<string>('all');
+    const [payslipPage, setPayslipPage] = useState(0);
     const { toast } = useToast();
     const { addNotification } = useNotification();
     const { data: currentUserAccount } = useCurrentUserDoc<any>();
@@ -155,11 +164,33 @@ export default function EmployeePage() {
     const userPayslips = useMemo(() => {
         if (!currentUserEmployeeData || !payrollHistory) return [];
         return payrollHistory
-            .flatMap(run => run.payslips.map((p: any) => ({ ...p, runId: run.id, runPeriod: run.period, runDate: run.runDate, cutoff: run.cutoff })))
+            .flatMap(run => (run.payslips || []).map((p: any) => ({ ...p, runId: run.id, runPeriod: run.period, runDate: run.runDate, cutoff: run.cutoff })))
             .filter(p => p.employeeId === currentUserEmployeeData.employeeId)
-            .sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime())
-            .slice(0, 5);
+            .sort((a, b) => new Date(b.runDate).getTime() - new Date(a.runDate).getTime());
     }, [currentUserEmployeeData, payrollHistory]);
+
+    const payslipYears = useMemo(() => {
+        const years = new Set<string>();
+        userPayslips.forEach((payslip: any) => {
+            const year = String(payslip.runDate || '').slice(0, 4);
+            if (year) years.add(year);
+        });
+        return [...years].sort((a, b) => b.localeCompare(a));
+    }, [userPayslips]);
+
+    const filteredPayslips = useMemo(
+        () => (payslipYear === 'all'
+            ? userPayslips
+            : userPayslips.filter((p: any) => String(p.runDate || '').startsWith(payslipYear))),
+        [userPayslips, payslipYear]
+    );
+
+    const payslipPageCount = Math.max(1, Math.ceil(filteredPayslips.length / PAYSLIPS_PER_PAGE));
+    const currentPayslipPage = Math.min(payslipPage, payslipPageCount - 1);
+    const pagedPayslips = filteredPayslips.slice(
+        currentPayslipPage * PAYSLIPS_PER_PAGE,
+        (currentPayslipPage + 1) * PAYSLIPS_PER_PAGE
+    );
     
     const recentAttendance = useMemo(() => {
         if (!currentUserEmployeeData || !dailyAttendance) return [];
@@ -238,6 +269,103 @@ export default function EmployeePage() {
             });
     };
 
+    /** Every payslip in the current filter as one PDF, one payslip per page. */
+    const handleDownloadAllPayslips = async () => {
+        if (!filteredPayslips.length) return;
+
+        try {
+            const jspdfModule: any = await import('jspdf');
+            // The ESM build defaults to the constructor; the CJS build exposes it as `jsPDF`.
+            const jsPDF = jspdfModule.jsPDF ?? jspdfModule.default?.jsPDF ?? jspdfModule.default;
+            await import('jspdf-autotable');
+
+            const doc = new jsPDF('p', 'mm', 'a4');
+            const money = (value: any) =>
+                `PHP ${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const employeeName = currentUserEmployeeData?.name || 'Employee';
+            const companyName = systemSettings?.invoiceHeaderName || 'Yamashita Mold Philippines Corporation';
+
+            filteredPayslips.forEach((payslip: any, index: number) => {
+                if (index > 0) doc.addPage();
+
+                doc.setFontSize(14);
+                doc.text(companyName, 14, 18);
+                doc.setFontSize(11);
+                doc.text('Payslip', 14, 26);
+                doc.setFontSize(9);
+                doc.text(`Employee: ${employeeName}`, 14, 33);
+                doc.text(`Period: ${payslip.runPeriod || 'N/A'}`, 14, 39);
+                doc.text(`Run date: ${payslip.runDate || 'N/A'}   Run: ${payslip.runId || 'N/A'}`, 14, 45);
+
+                (doc as any).autoTable({
+                    startY: 51,
+                    head: [['Earnings', 'Amount']],
+                    body: [
+                        ['Basic pay', money(payslip.basePay)],
+                        ...((payslip.allowances || []) as any[]).map((item) => [item.name, money(item.amount)]),
+                        ['Overtime', money(payslip.overtimePay)],
+                        ['Holiday pay', money(payslip.holidayPay)],
+                        ['Night differential', money(payslip.nightDifferential)],
+                    ],
+                    foot: [['Gross pay', money(payslip.grossPay)]],
+                    styles: { fontSize: 8, cellPadding: 1.5 },
+                    headStyles: { fillColor: [37, 99, 235] },
+                    footStyles: { fillColor: [226, 232, 240], textColor: 20, fontStyle: 'bold' },
+                });
+
+                let deductionsStartY = ((doc as any).lastAutoTable?.finalY || 70) + 6;
+                if (deductionsStartY > 220) {
+                    doc.addPage();
+                    deductionsStartY = 20;
+                }
+
+                (doc as any).autoTable({
+                    startY: deductionsStartY,
+                    head: [['Deductions', 'Amount']],
+                    body: [
+                        ['SSS', money(payslip.sssContribution)],
+                        ['PhilHealth', money(payslip.philhealthContribution)],
+                        ['Pag-IBIG', money(payslip.pagibigContribution)],
+                        ['Withholding tax', money(payslip.withholdingTax)],
+                        ['Late', money(payslip.lateDeductions)],
+                        ['Early leaving', money(payslip.earlyLeavingDeductions)],
+                        ...((payslip.otherDeductions || []) as any[]).map((item) => [item.name, money(item.amount)]),
+                        ...((payslip.loanPayments || []) as any[]).map((item) => [`Loan - ${item.name}`, money(item.amount)]),
+                    ],
+                    foot: [['Total deductions', money(payslip.totalDeductions)]],
+                    styles: { fontSize: 8, cellPadding: 1.5 },
+                    headStyles: { fillColor: [220, 38, 38] },
+                    footStyles: { fillColor: [254, 226, 226], textColor: 20, fontStyle: 'bold' },
+                });
+
+                let netPayY = ((doc as any).lastAutoTable?.finalY || 150) + 10;
+                if (netPayY > 270) {
+                    doc.addPage();
+                    netPayY = 20;
+                }
+
+                doc.setFontSize(12);
+                doc.text(`Net pay: ${money(payslip.netPay)}`, 14, netPayY);
+                doc.setFontSize(8);
+                doc.text(
+                    `Days worked: ${payslip.daysWorked ?? 0}   Hours: ${Number(payslip.totalWorkHours || 0).toFixed(2)}   Paid leave: ${payslip.paidLeaveDays ?? 0}`,
+                    14,
+                    netPayY + 6
+                );
+            });
+
+            doc.save(
+                `Payslips_${employeeName.replace(/\s+/g, '_')}${payslipYear === 'all' ? '' : `_${payslipYear}`}.pdf`
+            );
+        } catch (error) {
+            console.error('Payslip PDF export failed', error);
+            toast({
+                variant: 'destructive',
+                title: 'Download Failed',
+                description: 'Could not build the payslip PDF. Please try again.',
+            });
+        }
+    };
     const handleCreateLeaveRequest = async () => {
         if (!currentUserEmployeeData || !newRequestData.leaveTypeId || !newRequestData.dateRange?.from || !newRequestData.dateRange?.to) {
           toast({ variant: "destructive", title: "Incomplete Information", description: "Please select a leave type and date range." });
@@ -396,22 +524,27 @@ export default function EmployeePage() {
         <>
             <div className="space-y-6">
                 <Card>
-                    <CardHeader className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                        <div className="flex items-center gap-4">
-                            <Avatar className="h-20 w-20 border">
+                    <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 sm:p-6">
+                        <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                            <Avatar className="h-14 w-14 sm:h-20 sm:w-20 border shrink-0">
                                 <AvatarImage src={currentUserEmployeeData.profilePicture} alt={currentUserEmployeeData.name} data-ai-hint="person face" />
                                 <AvatarFallback>{currentUserEmployeeData.name?.split(' ').map((n:string)=>n[0]).join('')}</AvatarFallback>
                             </Avatar>
-                            <div>
-                                <CardTitle className="text-2xl">Welcome, {currentUserEmployeeData.name}!</CardTitle>
-                                <CardDescription>
-                                    This is your personal dashboard. View your records and manage your requests.
+                            <div className="min-w-0 flex-1">
+                                <CardTitle className="text-lg sm:text-2xl font-bold tracking-tight leading-tight break-words line-clamp-2">
+                                    Welcome, {currentUserEmployeeData.name}!
+                                </CardTitle>
+                                <CardDescription className="text-xs sm:text-sm text-muted-foreground line-clamp-2 mt-0.5">
+                                    This is your Profile Dashboard. View your records and manage your requests.
                                 </CardDescription>
                             </div>
                         </div>
-                        <Button onClick={() => setIsLeaveDialogOpen(true)}>
-                            Apply for Leave
-                        </Button>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0 mt-3 sm:mt-0">
+                            <Button onClick={() => setIsLeaveDialogOpen(true)} className="gap-1.5 h-9 text-xs sm:text-sm">
+                                <CalendarPlus className="h-4 w-4" />
+                                Apply for Leave
+                            </Button>
+                        </div>
                     </CardHeader>
                 </Card>
 
@@ -430,60 +563,119 @@ export default function EmployeePage() {
                     </div>
                 )}
 
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Present this month</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">{monthAttendance.present}</p>
-                            <p className="text-xs text-muted-foreground">{monthAttendance.late} late arrival{monthAttendance.late === 1 ? '' : 's'}</p>
-                        </CardContent>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    {/* Card 1: Attendance */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-emerald-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Present this month</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
+                                <CalendarCheck className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">{monthAttendance.present}</p>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                {monthAttendance.late} late arrival{monthAttendance.late === 1 ? '' : 's'} recorded
+                            </p>
+                        </div>
                     </Card>
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Leave credits</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">{totalLeaveBalance}</p>
-                            <p className="text-xs text-muted-foreground">days across {Object.keys(currentUserEmployeeData.leaveBalances || {}).length} leave types</p>
-                        </CardContent>
+
+                    {/* Card 2: Leave Credits */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-sky-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Leave credits</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0">
+                                <CalendarDays className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">{totalLeaveBalance}</p>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                Available days across {Object.keys(currentUserEmployeeData.leaveBalances || {}).length} types
+                            </p>
+                        </div>
                     </Card>
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Pending leave requests</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">{pendingLeaveCount}</p>
-                            <p className="text-xs text-muted-foreground">awaiting approval</p>
-                        </CardContent>
+
+                    {/* Card 3: Pending Leave */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-amber-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Pending leave</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
+                                <Hourglass className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight">{pendingLeaveCount}</p>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                {pendingLeaveCount === 1 ? '1 application' : `${pendingLeaveCount} applications`} awaiting
+                            </p>
+                        </div>
                     </Card>
-                    <Card>
-                        <CardHeader className="pb-2"><CardDescription>Latest net pay</CardDescription></CardHeader>
-                        <CardContent>
-                            <p className="text-2xl font-bold">
+
+                    {/* Card 4: Latest Net Pay */}
+                    <Card className="p-3.5 sm:p-4 lg:p-5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-indigo-500/30">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+                                <span className="text-xs sm:text-sm font-medium text-muted-foreground truncate">Latest net pay</span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-emerald-600 dark:text-emerald-400 w-fit">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    Live
+                                </span>
+                            </div>
+                            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0">
+                                <Banknote className="h-4 w-4 sm:h-5 sm:w-5" />
+                            </div>
+                        </div>
+                        <div className="mt-2.5 sm:mt-3">
+                            <p className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight truncate">
                                 {userPayslips[0]?.netPay != null
                                     ? `₱${Number(userPayslips[0].netPay).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
                                     : '—'}
                             </p>
-                            <p className="text-xs text-muted-foreground">{userPayslips[0]?.runPeriod || 'No payslip released yet'}</p>
-                        </CardContent>
+                            <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 leading-snug line-clamp-2">
+                                {userPayslips[0]?.runPeriod ? `Period: ${userPayslips[0].runPeriod}` : 'No released payslip yet'}
+                            </p>
+                        </div>
                     </Card>
                 </div>
 
                 <Tabs value={activeTab} onValueChange={setActiveTab}>
-                    <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 md:grid-cols-6">
-                        <TabsTrigger value="profile"><User className="mr-2 h-4 w-4"/>My Profile</TabsTrigger>
+                    <TabsList className="flex w-full overflow-x-auto no-scrollbar items-center justify-start gap-1 p-1 bg-muted/60 rounded-xl">
+                        <TabsTrigger value="profile" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><User className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>My Profile</TabsTrigger>
                         {canAccess('attendance:read:self') && (
-                            <TabsTrigger value="attendance"><Clock className="mr-2 h-4 w-4"/>My Attendance</TabsTrigger>
+                            <TabsTrigger value="attendance" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><Clock className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>My Attendance</TabsTrigger>
                         )}
                         {canAccess('leave:read:self') && (
-                            <TabsTrigger value="leaves"><CalendarIcon className="mr-2 h-4 w-4"/>My Leaves</TabsTrigger>
+                            <TabsTrigger value="leaves" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><CalendarIcon className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>My Leaves</TabsTrigger>
                         )}
                         {(canAccess('overtime:read:self') || canAccess('leave:read:self')) && (
                             <TabsTrigger value="overtime" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><Timer className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>My Overtime</TabsTrigger>
                         )}
                         {canAccess('payslip:read:self') && (
-                            <TabsTrigger value="payslips"><FileText className="mr-2 h-4 w-4"/>My Payslips</TabsTrigger>
+                            <TabsTrigger value="payslips" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><FileText className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>My Payslips</TabsTrigger>
                         )}
                         {canAccess('loans:read:self') && (
-                            <TabsTrigger value="loans"><HandCoins className="mr-2 h-4 w-4"/>Active Loans</TabsTrigger>
+                            <TabsTrigger value="loans" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><HandCoins className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Active Loans</TabsTrigger>
                         )}
-                        <TabsTrigger value="account"><ShieldCheck className="mr-2 h-4 w-4"/>Account</TabsTrigger>
+                        <TabsTrigger value="account" className="whitespace-nowrap shrink-0 px-3 py-1.5 text-xs sm:text-sm"><ShieldCheck className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4"/>Account</TabsTrigger>
                     </TabsList>
                     <TabsContent value="profile" className="space-y-6">
                         <Card>
@@ -628,12 +820,52 @@ export default function EmployeePage() {
                     </TabsContent>
                     <TabsContent value="payslips">
                         <Card>
-                            <CardHeader><CardTitle>Recent Payslips</CardTitle><CardDescription>Your last 5 payslips.</CardDescription></CardHeader>
+                            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                <div>
+                                    <CardTitle>My Payslips</CardTitle>
+                                    <CardDescription>Every payslip HR has released to you, newest first.</CardDescription>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Select
+                                        value={payslipYear}
+                                        onValueChange={(value) => {
+                                            setPayslipYear(value);
+                                            setPayslipPage(0);
+                                        }}
+                                    >
+                                        <SelectTrigger className="w-[140px]"><SelectValue placeholder="Year" /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="all">All years</SelectItem>
+                                            {payslipYears.map((year) => (
+                                                <SelectItem key={year} value={year}>{year}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={handleDownloadAllPayslips}
+                                        disabled={filteredPayslips.length === 0}
+                                    >
+                                        <Download className="mr-2 h-4 w-4" />
+                                        {payslipYear === 'all' ? 'Download all (PDF)' : `Download ${payslipYear} (PDF)`}
+                                    </Button>
+                                </div>
+                            </CardHeader>
                             <CardContent>
                                 <Table>
                                     <TableHeader><TableRow><TableHead>Pay Period</TableHead><TableHead>Run Date</TableHead><TableHead className="text-right">Net Pay</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
                                     <TableBody>
-                                        {userPayslips.map(p => (
+                                        {filteredPayslips.length === 0 && (
+                                            <TableRow>
+                                                <TableCell colSpan={4} className="text-center text-muted-foreground">
+                                                    {userPayslips.length === 0
+                                                        ? 'No payslips yet. They appear here once HR generates a payroll run.'
+                                                        : `No payslips released in ${payslipYear}.`}
+                                                </TableCell>
+                                            </TableRow>
+                                        )}
+                                        {pagedPayslips.map((p: any) => (
                                             <TableRow key={`${p.runId}-${p.numericId}`}>
                                                 <TableCell>{p.runPeriod}</TableCell>
                                                 <TableCell>{format(parseISO(p.runDate), 'yyyy-MM-dd')}</TableCell>
@@ -645,6 +877,33 @@ export default function EmployeePage() {
                                         ))}
                                     </TableBody>
                                 </Table>
+                                {filteredPayslips.length > PAYSLIPS_PER_PAGE && (
+                                    <div className="mt-3 flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+                                        <span>
+                                            Showing {currentPayslipPage * PAYSLIPS_PER_PAGE + 1}–
+                                            {Math.min((currentPayslipPage + 1) * PAYSLIPS_PER_PAGE, filteredPayslips.length)} of {filteredPayslips.length} payslips
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setPayslipPage((page) => Math.max(0, page - 1))}
+                                                disabled={currentPayslipPage === 0}
+                                            >
+                                                Previous
+                                            </Button>
+                                            <span>Page {currentPayslipPage + 1} of {payslipPageCount}</span>
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setPayslipPage((page) => Math.min(payslipPageCount - 1, page + 1))}
+                                                disabled={currentPayslipPage >= payslipPageCount - 1}
+                                            >
+                                                Next
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
                             </CardContent>
                         </Card>
                     </TabsContent>
@@ -788,7 +1047,7 @@ export default function EmployeePage() {
             </Dialog>
             
             <Dialog open={isLeaveDialogOpen} onOpenChange={setIsLeaveDialogOpen}>
-                <DialogContent>
+                <DialogContent className="max-h-[90vh] overflow-y-auto w-[calc(100vw-2rem)] sm:max-w-lg p-4 sm:p-6">
                     <DialogHeader>
                         <DialogTitle>Apply for Leave</DialogTitle>
                         <DialogDescription>Submit a new leave application for approval.</DialogDescription>
@@ -860,6 +1119,7 @@ export default function EmployeePage() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
         </>
     );
 }

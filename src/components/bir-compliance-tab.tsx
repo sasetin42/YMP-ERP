@@ -15,6 +15,7 @@ import { format, parseISO } from 'date-fns';
 import { useToast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
 import "jspdf-autotable";
+import { formatCurrency } from "@/lib/utils";
 
 type BirFormType = '1601c' | '2316' | '1604c';
 
@@ -81,13 +82,13 @@ export function BirComplianceTab() {
                 employeeData.set(p.employeeName, current);
             });
             
-            body = Array.from(employeeData.entries()).map(([name, data]) => [name, 'N/A', `₱${data.taxable.toFixed(2)}`, `₱${data.tax.toFixed(2)}`]);
+            body = Array.from(employeeData.entries()).map(([name, data]) => [name, 'N/A', formatCurrency(data.taxable), formatCurrency(data.tax)]);
             const totalTax = Array.from(employeeData.values()).reduce((sum, data) => sum + data.tax, 0);
             
             doc.text(`${title} - ${period}`, 14, 30);
             (doc as any).autoTable({
                 startY: 40, head: [headers], body,
-                foot: [['', '', 'Total Tax Withheld:', `₱${totalTax.toFixed(2)}`]],
+                foot: [['', '', 'Total Tax Withheld:', formatCurrency(totalTax)]],
                 footStyles: { fontStyle: 'bold' }
             });
 
@@ -104,13 +105,13 @@ export function BirComplianceTab() {
                 employeeData.set(p.employeeName, current);
             });
             
-            body = Array.from(employeeData.entries()).map(([name, data]) => [name, `₱${data.gross.toFixed(2)}`, '₱0.00', `₱${data.gross.toFixed(2)}`, `₱${data.tax.toFixed(2)}`]);
+            body = Array.from(employeeData.entries()).map(([name, data]) => [name, formatCurrency(data.gross), formatCurrency(0), formatCurrency(data.gross), formatCurrency(data.tax)]);
             const totalTax = Array.from(employeeData.values()).reduce((sum, data) => sum + data.tax, 0);
 
             doc.text(`${title} - ${period}`, 14, 30);
             (doc as any).autoTable({
                 startY: 40, head: [headers], body,
-                foot: [['', '', '', 'Total Tax Withheld:', `₱${totalTax.toFixed(2)}`]],
+                foot: [['', '', '', 'Total Tax Withheld:', formatCurrency(totalTax)]],
                 footStyles: { fontStyle: 'bold' }
             });
         }

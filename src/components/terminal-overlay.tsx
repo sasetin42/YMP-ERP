@@ -1,4 +1,3 @@
-
 'use client';
 
 import * as React from 'react';
@@ -14,30 +13,26 @@ export function TerminalOverlay({ isFullScreen }: TerminalOverlayProps) {
 
     return (
         <div className="fixed inset-0 pointer-events-none z-[200] overflow-hidden">
-            {/* Corner Brackets */}
+            {/* Corner Indicators & Labels */}
             <div className="absolute top-8 left-8">
-                <div className="w-12 h-12 border-t-2 border-l-2 border-foreground/20" />
-                <div className="absolute top-2 left-2 font-mono text-[8px] text-foreground/15 uppercase tracking-[0.2em]">SEC_01</div>
+                <div className="font-mono text-[8px] text-foreground/15 uppercase tracking-[0.2em]">SEC_01</div>
             </div>
             
             <div className="absolute top-8 right-8 flex flex-col items-end gap-4">
-                <div className="w-12 h-12 border-t-2 border-r-2 border-foreground/20" />
-                <div className="absolute top-2 right-2 font-mono text-[8px] text-foreground/15 uppercase tracking-[0.2em]">SYS_ACTIVE</div>
-                <div className="flex items-center gap-2 px-3 py-1 bg-background/40 backdrop-blur-md rounded-full border border-border/40 mt-14">
+                <div className="font-mono text-[8px] text-foreground/15 uppercase tracking-[0.2em]">SYS_ACTIVE</div>
+                <div className="flex items-center gap-2 px-3 py-1 bg-background/40 backdrop-blur-md rounded-full border border-border/40">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
                 </div>
             </div>
 
             <div className="absolute bottom-8 left-8 flex flex-col gap-4">
-                <div className="w-12 h-12 border-b-2 border-l-2 border-foreground/20" />
-                <div className="absolute bottom-14 left-0">
+                <div>
                     <BiometricWaveform />
                 </div>
             </div>
 
             <div className="absolute bottom-8 right-8">
-                <div className="w-12 h-12 border-b-2 border-r-2 border-foreground/20" />
-                <div className="absolute bottom-2 right-2 font-mono text-[8px] text-foreground/15 uppercase tracking-[0.2em]">TRM_ID_88</div>
+                <div className="font-mono text-[8px] text-foreground/15 uppercase tracking-[0.2em]">TRM_ID_88</div>
             </div>
 
             {/* Edge Sub-ticks */}

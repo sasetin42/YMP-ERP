@@ -47,28 +47,38 @@ if (typeof window !== 'undefined' && !useEmulator) {
 }
 
 // Lazy-loaded Firestore instance
-let db: Firestore;
+let db: Firestore | undefined;
 
 /**
- * Gets the Firestore instance, initializing it if necessary with persistent cache.
- * Emulator mode uses a memory cache so production data cached by a previous
- * session can never leak into the local demo.
- * @returns The Firestore database instance.
+ * IndexedDB-backed cache so reads survive a reload and writes queue while the
+ * terminal is offline. Emulator mode and server rendering use memory: production
+ * data cached by a previous session must never reach the local demo, and there
+ * is no IndexedDB during SSR.
  */
+function createLocalCache() {
+  return useEmulator || typeof window === 'undefined'
+    ? memoryLocalCache()
+    : persistentLocalCache({ tabManager: persistentMultipleTabManager() });
+}
+
 function getDb(): Firestore {
   if (!db) {
-    db = initializeFirestore(app, {
-      localCache: useEmulator
-        ? memoryLocalCache()
-        : persistentLocalCache({
-            tabManager: persistentMultipleTabManager()
-          })
-    });
-    console.log(useEmulator
-      ? "Firebase emulator mode: using an in-memory Firestore cache."
-      : "Firebase offline persistence enabled via persistentLocalCache.");
+    db = initializeFirestore(app, { localCache: createLocalCache() });
+    // Re-applied on every new instance, e.g. after a sign-out cache purge.
+    if (useEmulator && typeof window !== 'undefined') {
+      connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    }
   }
   return db;
+}
+
+/**
+ * Drops the in-memory handle after the local cache was cleared on sign-out, so
+ * the next sign-in starts a fresh persistent client instead of using the
+ * terminated one.
+ */
+export function resetDb(): void {
+  db = undefined;
 }
 
 
@@ -89,9 +99,9 @@ if (useEmulator && typeof window !== 'undefined') {
   if (!globalScope[globalKey]) {
     globalScope[globalKey] = true;
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-    connectFirestoreEmulator(getDb(), '127.0.0.1', 8080);
     connectStorageEmulator(storage, '127.0.0.1', 9199);
-    console.info('[firebase] Connected to local Auth (9099), Firestore (8080) and Storage (9199) emulators.');
+    // Firestore connects to the emulator inside getDb(), on first use.
+    console.info('[firebase] Connected to local Auth (9099) and Storage (9199) emulators.');
   }
 }
 

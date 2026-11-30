@@ -14,7 +14,7 @@ import { CheckCircle2, CloudOff, RefreshCw, Wifi, WifiOff } from 'lucide-react';
  * Header chip that always shows the connection state and how many records
  * are waiting on this device, with a manual sync action.
  */
-export function OfflineSyncIndicator() {
+export function OfflineSyncIndicator({ className }: { className?: string } = {}) {
   const { online, attendanceCount, mutationCount, pendingCount, syncing, lastSyncedAt, flush } =
     useOfflineSync();
   const { toast } = useToast();
@@ -52,7 +52,8 @@ export function OfflineSyncIndicator() {
           variant="outline"
           size="sm"
           className={cn(
-            'h-9 gap-1.5 px-2.5',
+            'h-8 px-2 sm:h-9 sm:px-2.5 gap-1 sm:gap-1.5',
+            className,
             !online && 'border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/10',
             online && pendingCount > 0 && 'border-warning/30 bg-warning/5 text-warning hover:bg-warning/10'
           )}

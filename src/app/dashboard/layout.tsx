@@ -58,6 +58,7 @@ import {
   LayoutDashboard,
   Users,
   Banknote,
+  Timer,
   ShieldCheck,
   LogOut,
   Briefcase,
@@ -106,7 +107,6 @@ import {
   CheckCheck,
   Trash2,
   Clock,
-  Timer,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -131,7 +131,7 @@ import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { getEmployeePermalink } from '@/lib/employeePermalink';
 
 const personalDashboardItem = [
-  { href: '/dashboard/employee-page', label: 'Personal Dashboard', icon: User, permission: 'dashboard:personal:read' },
+  { href: '/dashboard/employee-page', label: 'Profile Dashboard', icon: User, permission: 'dashboard:personal:read' },
 ];
 
 const coreOperationItems = [
@@ -282,7 +282,7 @@ function SidebarAutoClose() {
 
 function DashboardLayoutContent({ children }: { children: ReactNode }) {
   const { user, loading: authLoading, handleSignOut } = useAuthSession();
-  const { notifications, unreadCount, addNotification, markAsRead, markAllAsRead, clearAll, deleteNotification } = useNotification();
+  const { notifications, unreadCount, addNotification, markAsRead, markAllAsRead, clearAll, deleteNotification, enablePushNotifications, isPushEnabled } = useNotification();
   const [isSyncing, setIsSyncing] = useState(false);
   const { data: currentUserData, loading: loadingUsersCollection } = useCurrentUserDoc<any>();
   const { data: roles } = useCollection<any>('roles');
@@ -363,7 +363,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
     const items = [
       {
         href: currentEmployeePermalink,
-        label: 'Personal Dashboard',
+        label: 'Profile Dashboard',
         icon: User,
         permission: 'dashboard:personal:read'
       },
@@ -542,23 +542,13 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
   }, [user, currentUserData, profileFormData, toast]);
 
   const handleLogout = async () => {
-    if (currentUserData) {
-      const displayName = currentUserData.displayName || currentUserData.email || 'User';
-      const avatarFallback = displayName.split(' ').map((n: string) => n[0]).join('');
-      addNotification({
-        user: displayName,
-        action: 'has logged out.',
-        avatar: avatarFallback,
-        userId: 'all',
-        profilePicture: currentUserData.profilePicture || ''
-      });
-    }
+    // Only audit logout in securityLogs if needed, no broadcast notification spam to all employees
     await handleSignOut();
   };
 
   const pageTitles: { [key: string]: string } = useMemo(() => ({
     '/dashboard': 'Dashboard',
-    '/dashboard/employee-page': 'Personal Dashboard',
+    '/dashboard/employee-page': 'Profile Dashboard',
     '/dashboard/employees': 'Employee Database',
     '/dashboard/payroll': 'Payroll Management',
     '/dashboard/payroll/13th-month': '13th Month Pay Calculation',
@@ -717,7 +707,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
         ) : (
           <SidebarMenuButton
             asChild
-            isActive={(pathname ?? '') === item.href || (item.label === 'Personal Dashboard' && (pathname === '/dashboard/employee-page' || (pathname ?? '').startsWith('/dashboard/employees/')))}
+            isActive={(pathname ?? '') === item.href || (item.label === 'Profile Dashboard' && (pathname === '/dashboard/employee-page' || (pathname ?? '').startsWith('/dashboard/employees/')))}
             className="transition-all duration-200 hover:translate-x-0.5 active:scale-[0.99]"
           >
             <Link
@@ -854,7 +844,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
-        <header className="sticky top-0 z-20 flex h-14 min-w-0 items-center gap-1.5 border-b border-border/70 bg-background/85 px-2 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70 sm:h-16 sm:gap-2 sm:px-3 md:gap-3 md:px-6">
+        <header className="sticky top-0 z-20 flex h-14 min-w-0 items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-6 border-b border-border/70 bg-background/85 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70">
           <SidebarTrigger className="h-9 w-9 shrink-0 rounded-lg border border-border/70 bg-card text-foreground shadow-xs hover:bg-muted" />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground md:text-base">{currentPageTitle}</h1>
@@ -886,16 +876,20 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
             </div>
           )}
 
-          <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1.5 md:gap-2">
-            <ThemeToggle />
-            <OfflineSyncIndicator />
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-1.5 md:gap-2">
+            <div className="hidden sm:flex items-center">
+              <ThemeToggle className="h-9 w-9" />
+            </div>
+            <div className="hidden sm:flex items-center">
+              <OfflineSyncIndicator />
+            </div>
             <Button
               variant="outline"
               size="icon"
               onClick={handleSync}
               disabled={isSyncing}
               title="Realtime Sync & Cache Optimization"
-              className="h-9 w-9 rounded-lg border-border/70 hover:border-primary/40 hover:bg-card"
+              className="hidden sm:inline-flex h-9 w-9 rounded-lg border-border/70 hover:border-primary/40 hover:bg-card"
             >
               <RefreshCw className={cn("h-4 w-4 text-foreground/80 transition-transform", isSyncing && "animate-spin text-primary")} />
               <span className="sr-only">Realtime Sync</span>
@@ -905,19 +899,19 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                 <Button variant="ghost" size="icon" className="relative h-9 w-9 rounded-lg border border-transparent hover:border-border/70 hover:bg-card">
                   <Bell className="h-[18px] w-[18px]" />
                   {unreadCount > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground ring-2 ring-background">
+                    <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground ring-2 ring-background animate-pulse">
                       {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
                   <span className="sr-only">Open notifications</span>
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-[min(390px,calc(100vw-1rem))] overflow-hidden p-0 shadow-lg">
+              <PopoverContent align="end" className="w-[min(400px,calc(100vw-1rem))] overflow-hidden p-0 shadow-xl border-border/80">
                 <div className="flex items-center justify-between border-b border-border/70 bg-card px-4 py-2.5">
                   <div className="flex items-center gap-2">
                     <h3 className="text-[13px] font-semibold tracking-tight text-foreground">Notifications</h3>
                     <Badge variant={unreadCount > 0 ? "default" : "secondary"} className="h-5 px-1.5 text-[10px] font-medium">
-                      {unreadCount > 0 ? `${unreadCount} new` : 'Live'}
+                      {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
                     </Badge>
                   </div>
                   <div className="flex items-center gap-1">
@@ -930,7 +924,7 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                         className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                       >
                         <CheckCheck className="mr-1 h-3.5 w-3.5 text-primary" />
-                        Mark read
+                        Mark all read
                       </Button>
                     )}
                     {notifications.length > 0 && (
@@ -942,17 +936,32 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                         className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="mr-1 h-3.5 w-3.5 text-destructive" />
-                        Clear all
+                        Clear
                       </Button>
                     )}
                   </div>
                 </div>
 
-                <div className="max-h-[380px] divide-y divide-border/50 overflow-y-auto">
+                {!isPushEnabled && (
+                  <div className="flex items-center justify-between border-b border-border/50 bg-primary/[0.04] px-3.5 py-2 text-[11px]">
+                    <span className="text-muted-foreground">Get live push alerts on mobile/desktop</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => enablePushNotifications()}
+                      className="h-6 px-2 text-[10px] font-medium border-primary/30 text-primary hover:bg-primary hover:text-primary-foreground"
+                    >
+                      Enable FCM
+                    </Button>
+                  </div>
+                )}
+
+                <div className="max-h-[390px] divide-y divide-border/50 overflow-y-auto">
                   {notifications.length > 0 ? (
                     notifications.map((notification) => {
                       const categoryColors: Record<string, string> = {
                         leave: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300',
+                        overtime: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300',
                         auth: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300',
                         payroll: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300',
                         hr: 'border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-purple-300',
@@ -966,9 +975,14 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                           key={notification.id}
                           className={cn(
                             "group relative flex items-start gap-3 p-3.5 transition-colors hover:bg-muted/60 cursor-pointer",
-                            !notification.read && "bg-primary/[0.035]"
+                            !notification.read && "bg-primary/[0.04] dark:bg-primary/[0.07]"
                           )}
-                          onClick={() => markAsRead(notification.id)}
+                          onClick={() => {
+                            markAsRead(notification.id);
+                            if (notification.link) {
+                              router.push(notification.link);
+                            }
+                          }}
                         >
                           <Avatar className="h-9 w-9 shrink-0 ring-1 ring-border/60">
                             {notification.profilePicture ? (
@@ -1044,9 +1058,9 @@ function DashboardLayoutContent({ children }: { children: ReactNode }) {
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
-                    className="group h-10 gap-2 rounded-full border border-border/70 bg-card/70 py-1 pl-1 pr-2.5 shadow-xs transition-all hover:border-primary/25 hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-primary/30"
+                    className="group h-9 w-9 sm:h-10 sm:w-auto p-0 sm:py-1 sm:pl-1 sm:pr-2.5 gap-0 sm:gap-2 rounded-full border border-border/70 bg-card/70 shadow-xs transition-all hover:border-primary/25 hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-primary/30"
                   >
-                    <Avatar className="h-8 w-8 shrink-0 ring-2 ring-primary/15">
+                    <Avatar className="h-8 w-8 sm:h-8 sm:w-8 shrink-0 ring-2 ring-primary/15">
                       <AvatarImage src={currentUserData.profilePicture || undefined} alt={profileDisplayName} data-ai-hint="person portrait" />
                       <AvatarFallback className="text-[11px] font-semibold">{profileInitials || 'U'}</AvatarFallback>
                     </Avatar>

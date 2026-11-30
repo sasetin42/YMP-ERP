@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Download, ChevronDown, ChevronRight as ChevronRightIcon } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency as utilFormatCurrency } from '@/lib/utils';
 import type { Account } from '@/lib/chartOfAccountsData';
 import type { JournalEntry } from '@/lib/journalData';
 import { startOfMonth, endOfMonth, startOfYear, parseISO, isWithinInterval, subMonths } from 'date-fns';

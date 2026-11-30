@@ -7,7 +7,8 @@
 
 import * as React from 'react';
 import { useNetworkStatus } from '@/hooks/use-network-status';
-import { setDocument } from '@/lib/firestore';
+import { getDb } from '@/lib/firebase/config';
+import { createPunchWriter } from '@/lib/scan-wiring';
 import {
   flushQueuedAttendance,
   getQueuedCount,
@@ -47,9 +48,8 @@ export function useOfflineSync() {
 
     setSyncing(true);
     try {
-      const attendance = await flushQueuedAttendance((dateKey, record) =>
-        setDocument('dailyAttendance', dateKey, record)
-      );
+      // Each queued scan replays through the same transaction as a live punch.
+      const attendance = await flushQueuedAttendance(createPunchWriter(getDb()));
       const others = await flushQueuedMutations();
       const total = attendance + others;
       if (total > 0) setLastSyncedAt(Date.now());

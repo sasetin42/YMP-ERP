@@ -17,7 +17,7 @@ export function OfflineIndicator() {
         if (!isOnline) {
             return {
                 icon: WifiOff,
-                text: 'You are offline. Changes will save automatically when reconnected.',
+                text: 'Offline mode — changes are saved on this device and sync automatically when the connection returns.',
                 bgColor: 'bg-destructive',
                 textColor: 'text-destructive-foreground',
             };

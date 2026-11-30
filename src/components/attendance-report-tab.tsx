@@ -4,8 +4,7 @@
 import NextImage from 'next/image';
 import * as React from 'react';
 import type { DateRange } from "react-day-picker";
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import { buildAttendanceSummaryPdf, formatDuration } from '@/lib/pdf/attendance-summary-pdf';
 import {
     Table,
     TableBody,
@@ -20,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Calendar as CalendarIcon, FileDown, Check, ChevronsUpDown } from 'lucide-react';
+import { Calendar as CalendarIcon, FileDown, FileSpreadsheet, Bookmark, BookmarkPlus, Trash2, Check, ChevronsUpDown, User, Users } from 'lucide-react';
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, eachDayOfInterval } from "date-fns"
 import { cn } from "@/lib/utils"
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -34,7 +33,7 @@ import {
     CommandList,
 } from "@/components/ui/command"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { subMonths, startOfYear, endOfYear, getYear, getMonth, setDate } from "date-fns"
+import { subMonths, startOfYear, endOfYear, getYear, getMonth, setDate, addDays, subDays } from "date-fns"
 
 import {
     Tooltip,
@@ -44,11 +43,40 @@ import {
 } from "@/components/ui/tooltip"
 import { HelpCircle, ScrollText } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useToast } from '@/hooks/use-toast';
+import { useCollection, setDocument, deleteDocument } from '@/lib/firestore';
+import { calculateSessionsMetrics, employeeShiftWindow, sessionsFromRecord, splitShiftDayAcrossDates } from '@/lib/attendance-logic';
+import { resolveShiftDayKey } from '@/lib/time-utils';
+import { formatShiftDayLabel, isNightShiftName } from '@/lib/terminal-roster';
+
+interface PayrollShiftDay {
+    dateKey: string;
+    label: string;
+    clockIn: string;
+    clockOut: string;
+    netMinutes: number;
+    overtimeMinutes: number;
+    /** False for the carry-in shift that started before the period opened. */
+    inPeriod: boolean;
+    /** Prorated cutoff note when the shift crossed midnight. */
+    portionNote: string;
+}
 
 // Define the structure for employee summary
 interface EmployeeSummary {
     id: string;
     name: string;
+    /** Effective scheduled window: employee override → shift template → company default. */
+    shiftWindow: string;
+    /** Date this employee's shift belongs to, e.g. "Nov 9". */
+    shiftDay: string;
+    /** Payroll only: prorated hours at the cutoff, e.g. "3h 33m in · 4h 27m outside". */
+    cutoffSplit: string;
+    /** Payroll only: which shifts were split, e.g. "Nov 15→Nov 16". */
+    cutoffDetail: string;
+    /** Payroll only: per-shift-day rows behind this employee's totals. */
+    shiftDays: PayrollShiftDay[];
     absent: number;
     late: number; // minutes
     undertime: number; // minutes
@@ -70,19 +98,7 @@ interface PrintableReportData {
     summaries: EmployeeSummary[];
 }
 
-const formatDuration = (minutes: number): string => {
-    if (minutes <= 0) return '—';
-    const hours = Math.floor(minutes / 60);
-    const mins = Math.round(minutes % 60);
-
-    const parts = [];
-    if (hours > 0) parts.push(`${hours}h`);
-    if (mins > 0) parts.push(`${mins}m`);
-
-    return parts.join(' ') || '—';
-};
-
-const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | null, onViewRemarks: (name: string, remarks: string) => void }) => {
+const PrintableReport = ({ data, onViewRemarks, includeCutoffSplit, onViewBreakdown }: { data: PrintableReportData | null, onViewRemarks: (name: string, remarks: string) => void, includeCutoffSplit?: boolean, onViewBreakdown?: (summary: EmployeeSummary) => void }) => {
     if (!data) return null;
 
     return (
@@ -109,6 +125,34 @@ const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | 
                         <TableHeader>
                             <TableRow className="h-8">
                                 <TableHead className="w-[150px] py-1 px-2 h-8 text-[10px]">Employees Name</TableHead>
+                                <TableHead className="text-center py-1 px-2 h-8 text-[10px]">
+                                    <Tooltip>
+                                        <TooltipTrigger className="flex items-center gap-1 justify-center">
+                                            Shift Window <HelpCircle className="h-3 w-3" />
+                                        </TooltipTrigger>
+                                        <TooltipContent>Scheduled hours for this employee (custom override, template, or company default)</TooltipContent>
+                                    </Tooltip>
+                                </TableHead>
+                                <TableHead className="text-center py-1 px-2 h-8 text-[10px]">
+                                    <Tooltip>
+                                        <TooltipTrigger className="flex items-center gap-1 justify-center">
+                                            Shift Day <HelpCircle className="h-3 w-3" />
+                                        </TooltipTrigger>
+                                        <TooltipContent>Date the shift belongs to — a 20:00–05:00 night shift stays on the date it started</TooltipContent>
+                                    </Tooltip>
+                                </TableHead>
+                                {includeCutoffSplit && (
+                                    <TableHead className="text-center py-1 px-2 h-8 text-[10px]">
+                                        <Tooltip>
+                                            <TooltipTrigger className="flex items-center gap-1 justify-center">
+                                                Cutoff Split <HelpCircle className="h-3 w-3" />
+                                            </TooltipTrigger>
+                                            <TooltipContent>
+                                                Night-shift hours prorated at the payroll cutoff: what landed inside this period and what spills outside it
+                                            </TooltipContent>
+                                        </Tooltip>
+                                    </TableHead>
+                                )}
                                 <TableHead className="text-center py-1 px-2 h-8 text-[10px]">
                                     <Tooltip>
                                         <TooltipTrigger className="flex items-center gap-1 justify-center">
@@ -204,6 +248,26 @@ const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | 
                             {data.summaries.map((summary) => (
                                 <TableRow key={summary.id} className="h-8">
                                     <TableCell className="font-medium py-1 px-2 text-[10px]">{summary.name}</TableCell>
+                                    <TableCell className="text-center py-1 px-2 text-[10px] font-mono">{summary.shiftWindow}</TableCell>
+                                    <TableCell className="text-center py-1 px-2 text-[10px] font-mono">{summary.shiftDay}</TableCell>
+                                    {includeCutoffSplit && (
+                                        <TableCell
+                                            title={summary.cutoffDetail || 'No cross-midnight shift split in this period'}
+                                            className="text-center py-1 px-2 text-[9px] font-mono"
+                                        >
+                                            {onViewBreakdown && summary.shiftDays.length > 0 ? (
+                                                <Button
+                                                    variant="ghost"
+                                                    className="h-6 px-1.5 text-[9px] font-mono text-primary hover:bg-primary/5"
+                                                    onClick={() => onViewBreakdown(summary)}
+                                                >
+                                                    {summary.cutoffSplit}
+                                                </Button>
+                                            ) : (
+                                                summary.cutoffSplit
+                                            )}
+                                        </TableCell>
+                                    )}
                                     <TableCell className="text-center py-1 px-2 text-[10px]">{summary.absent > 0 ? summary.absent : '—'}</TableCell>
                                     <TableCell className="text-center py-1 px-2 text-[10px]">{summary.late > 0 ? summary.late : '—'}</TableCell>
                                     <TableCell className="text-center py-1 px-2 text-[10px]">{formatDuration(summary.undertime)}</TableCell>
@@ -231,7 +295,7 @@ const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | 
                             ))}
                             {data.summaries.length === 0 && (
                                 <TableRow>
-                                    <TableCell colSpan={13} className="text-center py-4 text-muted-foreground text-[10px]">
+                                    <TableCell colSpan={includeCutoffSplit ? 16 : 15} className="text-center py-4 text-muted-foreground text-[10px]">
                                         No employees found for this period.
                                     </TableCell>
                                 </TableRow>
@@ -245,11 +309,28 @@ const PrintableReport = ({ data, onViewRemarks }: { data: PrintableReportData | 
 };
 
 
+interface ReportPreset {
+    id: string;
+    name: string;
+    reportPeriod: 'daily' | 'weekly' | 'monthly' | 'payroll' | 'custom';
+    reportDate: string;
+    customFrom?: string;
+    customTo?: string;
+    payrollPeriod: string;
+    employeeId: string | null;
+    shiftScope: 'all' | 'day' | 'night';
+    /** ISO timestamp — presets are listed newest first. */
+    createdAt?: string;
+}
+
 interface AttendanceReportTabProps {
     employees: any[];
     attendanceRecords: any;
     getAttendanceMetricsForEmployee: (employee: any, attendance: any, dateKey: string) => any;
     onUpdateRecord: (dateKey: string, employeeId: string, updates: any) => Promise<void>;
+    /** Shift templates + salary config resolve each employee's scheduled window. */
+    shiftTemplates?: any[];
+    salaryConfig?: any;
 }
 
 const generatePayrollPeriods = () => {
@@ -261,21 +342,23 @@ const generatePayrollPeriods = () => {
 
     for (let year = endYear; year >= startYear; year--) {
         for (let month = 11; month >= 0; month--) {
-            // Second period: 16th to End
-            const secondPeriodEnd = endOfMonth(new Date(year, month, 1));
+            const currentMonthDate = new Date(year, month, 1);
+            const prevMonthDate = subMonths(currentMonthDate, 1);
+
+            // Second period (2nd Cutoff): 11th to 25th of current month
             periods.push({
-                label: `Dec 16 - ${format(secondPeriodEnd, 'dd')}, ${year}`,
+                label: `${format(currentMonthDate, 'MMM')} 11 - 25, ${year}`,
                 value: `${year}-${String(month + 1).padStart(2, '0')}-2`, // YYYY-MM-2 indicates 2nd period
-                start: new Date(year, month, 16),
-                end: secondPeriodEnd
+                start: new Date(year, month, 11),
+                end: new Date(year, month, 25)
             });
 
-            // First period: 1st to 15th
+            // First period (1st Cutoff): 26th of previous month to 10th of current month
             periods.push({
-                label: `${format(new Date(year, month, 1), 'MMM')} 01 - 15, ${year}`,
+                label: `${format(prevMonthDate, 'MMM')} 26 - ${format(currentMonthDate, 'MMM')} 10, ${year}`,
                 value: `${year}-${String(month + 1).padStart(2, '0')}-1`, // YYYY-MM-1 indicates 1st period
-                start: new Date(year, month, 1),
-                end: new Date(year, month, 15)
+                start: setDate(prevMonthDate, 26),
+                end: new Date(year, month, 10)
             });
         }
     }
@@ -285,13 +368,117 @@ const generatePayrollPeriods = () => {
 }
 
 export function AttendanceReportTab(props: AttendanceReportTabProps) {
-    const { employees, attendanceRecords, getAttendanceMetricsForEmployee } = props;
+    const { employees, attendanceRecords, getAttendanceMetricsForEmployee, shiftTemplates, salaryConfig } = props;
     const [reportPeriod, setReportPeriod] = React.useState<'daily' | 'weekly' | 'monthly' | 'payroll' | 'custom'>('daily');
-    const [customReportDate, setCustomReportDate] = React.useState<DateRange | undefined>();
+    const [shiftScope, setShiftScope] = React.useState<'all' | 'day' | 'night'>('all');
+    const [customReportDate, setCustomReportDate] = React.useState<DateRange | undefined>(() => ({
+        from: startOfWeek(new Date()),
+        to: new Date(),
+    }));
     const [printableData, setPrintableData] = React.useState<PrintableReportData | null>(null);
     const [reportDate, setReportDate] = React.useState<Date>(new Date());
     const [selectedEmployeeId, setSelectedEmployeeId] = React.useState<string | null>(null);
     const [isComboboxOpen, setIsComboboxOpen] = React.useState(false);
+    const { toast } = useToast();
+
+    // Saved report presets live in Firestore (`reportPresets`) so every HR device
+    // sees the same views. The collection is read in realtime and shared org-wide.
+    const { data: presetDocs } = useCollection<ReportPreset>('reportPresets');
+    const presets = React.useMemo(
+        () =>
+            [...(presetDocs || [])].sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+            ),
+        [presetDocs]
+    );
+    const [isPresetDialogOpen, setIsPresetDialogOpen] = React.useState(false);
+    const [presetName, setPresetName] = React.useState('');
+
+    const applyPreset = (preset: ReportPreset) => {
+        setReportPeriod(preset.reportPeriod);
+        setReportDate(new Date(preset.reportDate));
+        setCustomReportDate(
+            preset.customFrom
+                ? {
+                    from: new Date(preset.customFrom),
+                    to: preset.customTo ? new Date(preset.customTo) : undefined,
+                }
+                : undefined
+        );
+        setSelectedPayrollPeriod(preset.payrollPeriod);
+        setSelectedEmployeeId(preset.employeeId);
+        setShiftScope(preset.shiftScope);
+        toast({ title: 'Preset applied', description: preset.name });
+    };
+
+    const savePreset = async () => {
+        const name = presetName.trim();
+        if (!name) return;
+
+        const id = `preset-${Date.now()}`;
+        const preset: ReportPreset = {
+            id,
+            name,
+            reportPeriod,
+            reportDate: reportDate.toISOString(),
+            customFrom: customReportDate?.from ? customReportDate.from.toISOString() : undefined,
+            customTo: customReportDate?.to ? customReportDate.to.toISOString() : undefined,
+            payrollPeriod: selectedPayrollPeriod,
+            employeeId: selectedEmployeeId,
+            shiftScope,
+            createdAt: new Date().toISOString(),
+        };
+
+        try {
+            await setDocument('reportPresets', id, preset);
+            setPresetName('');
+            setIsPresetDialogOpen(false);
+            toast({ title: 'Report preset saved', description: `${name} is now available to every user.` });
+        } catch (error) {
+            console.error('Failed to save report preset', error);
+            toast({
+                variant: 'destructive',
+                title: 'Could not save preset',
+                description: 'The reportPresets collection needs the updated Firestore rules.',
+            });
+        }
+    };
+
+    const deletePreset = async (id: string) => {
+        try {
+            await deleteDocument('reportPresets', id);
+        } catch (error) {
+            console.error('Failed to delete report preset', error);
+            toast({ variant: 'destructive', title: 'Could not delete preset' });
+        }
+    };
+
+    // Per-shift-day breakdown of a payroll row.
+    const [breakdownSummary, setBreakdownSummary] = React.useState<EmployeeSummary | null>(null);
+
+    const exportBreakdownCsv = () => {
+        if (!breakdownSummary) return;
+        const header = ['Shift Day', 'In', 'Out', 'Hours', 'Overtime', 'In Period', 'Cutoff Split'];
+        const rows: Array<Array<string>> = breakdownSummary.shiftDays.map((day) => [
+            day.dateKey,
+            day.clockIn,
+            day.clockOut,
+            formatDuration(day.netMinutes),
+            day.overtimeMinutes > 0 ? formatDuration(day.overtimeMinutes) : '-',
+            day.inPeriod ? 'Yes' : 'No',
+            day.portionNote || '-',
+        ]);
+        const csv = [header, ...rows]
+            .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+            .join('\r\n');
+        const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `shift-day-breakdown-${breakdownSummary.name.replace(/\s+/g, '_')}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+    };
 
     const payrollPeriods = React.useMemo(() => generatePayrollPeriods(), []);
     const [selectedPayrollPeriod, setSelectedPayrollPeriod] = React.useState<string>(payrollPeriods[0]?.value || '');
@@ -309,14 +496,65 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
     const [adjHdnd, setAdjHdnd] = React.useState('');
     const [adjRemarks, setAdjRemarks] = React.useState('');
 
-    const handleViewRemarks = (employeeId: string, name: string) => {
+    const activeDateBounds = React.useMemo(() => {
+        switch (reportPeriod) {
+            case 'daily':
+                return { startDate: reportDate, endDate: reportDate };
+            case 'weekly':
+                return { startDate: startOfWeek(reportDate), endDate: endOfWeek(reportDate) };
+            case 'monthly':
+                return { startDate: startOfMonth(reportDate), endDate: endOfMonth(reportDate) };
+            case 'payroll': {
+                const period = payrollPeriods.find(p => p.value === selectedPayrollPeriod);
+                return period
+                    ? { startDate: period.start, endDate: period.end }
+                    : { startDate: reportDate, endDate: reportDate };
+            }
+            case 'custom':
+                return customReportDate?.from
+                    ? { startDate: customReportDate.from, endDate: customReportDate.to || customReportDate.from }
+                    : null;
+        }
+    }, [reportPeriod, reportDate, payrollPeriods, selectedPayrollPeriod, customReportDate]);
+
+    const handleViewRemarks = (employeeId: string, _name: string) => {
         const emp = employees.find(e => e.id === employeeId);
         if (!emp) return;
         setSelectedEmployeeForView(emp);
-        // Default to first day of period or today
-        setViewDate(new Date());
+        const defaultDate = activeDateBounds?.startDate || reportDate;
+        setViewDate(defaultDate);
         setViewRemarksOpen(true);
     };
+
+    const viewDateKey = format(viewDate, 'yyyy-MM-dd');
+    const selectedViewRecord = selectedEmployeeForView
+        ? attendanceRecords[viewDateKey]?.[selectedEmployeeForView.id] || {}
+        : {};
+
+    const periodRemarks = React.useMemo(() => {
+        if (!selectedEmployeeForView || !activeDateBounds) return [];
+        return eachDayOfInterval({ start: activeDateBounds.startDate, end: activeDateBounds.endDate })
+            .map((day) => {
+                const dayKey = format(day, 'yyyy-MM-dd');
+                const rec = attendanceRecords[dayKey]?.[selectedEmployeeForView.id];
+                if (!rec) return null;
+                const hasAdj = Boolean(
+                    rec.manualRgot || rec.manualRdot || rec.manualRdnot || rec.manualHdot || rec.manualHdnd
+                );
+                if (!rec.remarks && !hasAdj) return null;
+                return {
+                    day,
+                    dayKey,
+                    label: format(day, 'MMM d, yyyy'),
+                    remarks: rec.remarks || '',
+                    manualRgot: rec.manualRgot ? Number((rec.manualRgot / 60).toFixed(2)) : 0,
+                    manualRdot: rec.manualRdot ? Number((rec.manualRdot / 60).toFixed(2)) : 0,
+                    manualRdnot: rec.manualRdnot ? Number((rec.manualRdnot / 60).toFixed(2)) : 0,
+                    manualHdot: rec.manualHdot ? Number((rec.manualHdot / 60).toFixed(2)) : 0,
+                };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null);
+    }, [selectedEmployeeForView, activeDateBounds, attendanceRecords]);
 
     const handleAddAdjustment = async () => {
         if (!selectedEmployeeForView || !props.onUpdateRecord) return;
@@ -349,7 +587,14 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
         let title = '';
         let range = '';
 
-        let targetEmployees = employees.filter(e => e.status === 'Active' || e.status === 'On Leave');
+        // Shift scope narrows the roster; the Shift Day column then shows which
+        // date each row's shift belongs to.
+        let targetEmployees = employees.filter(e => {
+            if (e.status !== 'Active' && e.status !== 'On Leave') return false;
+            if (shiftScope === 'all') return true;
+            const isNight = isNightShiftName(e.shift || e.schedule);
+            return shiftScope === 'night' ? isNight : !isNight;
+        });
         const selectedEmployee = employees.find(e => e.id === selectedEmployeeId);
         if (selectedEmployee) {
             targetEmployees = [selectedEmployee];
@@ -401,6 +646,17 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                 break;
         }
 
+        // Make the shift scope explicit in the printed heading and range.
+        if (shiftScope !== 'all') {
+            title = `${title} · ${shiftScope === 'night' ? 'Night Shift' : 'Day Shift'}`;
+        }
+        if (shiftScope === 'night' && startDate && endDate) {
+            range = `${range} · night shift closes ${format(addDays(endDate, 1), 'MMM d')}`;
+        }
+        if (reportPeriod === 'payroll') {
+            range = `${range} · cross-midnight hours split at the cutoff`;
+        }
+
         // Calculate summaries for each employee
         const summaries: EmployeeSummary[] = targetEmployees.map(emp => {
             let totalAbsent = 0;
@@ -412,6 +668,11 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
             let total_hdot = 0;
             let total_hdnd = 0;
             const collectedRemarks: string[] = [];
+            let latestAttendanceDate: Date | null = null;
+            let cutoffInMinutes = 0;
+            let cutoffSpillMinutes = 0;
+            const cutoffSegments: string[] = [];
+            const payrollShiftDays: PayrollShiftDay[] = [];
             const interval = eachDayOfInterval({ start: startDate!, end: endDate! });
 
             interval.forEach(day => {
@@ -430,7 +691,12 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
 
                 if (metrics.lateMinutes) totalLate += metrics.lateMinutes;
                 if (metrics.earlyLeavingMinutes) totalUndertime += metrics.earlyLeavingMinutes;
-                if (metrics.overtimeMinutes) totalRgot += metrics.overtimeMinutes;
+                // Payroll totals are prorated at the cutoff below instead.
+                if (reportPeriod !== 'payroll' && metrics.overtimeMinutes) totalRgot += metrics.overtimeMinutes;
+
+                if (attendance.clockIn || attendance.clockOut || metrics.status === 'Present') {
+                    latestAttendanceDate = day;
+                }
 
                 // Add Manual Adjustments
                 if (attendance.manualRgot) totalRgot += (attendance.manualRgot || 0);
@@ -444,9 +710,102 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                 }
             });
 
+            // Payroll cutoff: a night shift that starts inside the period but
+            // closes after the cutoff is split at midnight, so only the hours (and
+            // OT) rendered inside the period land in it. The shift that began the
+            // night before the period is read too, for its post-midnight share.
+            if (reportPeriod === 'payroll' && startDate && endDate) {
+                const requiredWorkMinutes = (salaryConfig?.workHoursPerDay || 8) * 60;
+                const periodStartKey = format(startDate, 'yyyy-MM-dd');
+                const periodEndKey = format(endDate, 'yyyy-MM-dd');
+                const employeeShift = emp.shift || emp.schedule || '';
+
+                for (
+                    let cursor = subDays(startDate, 1);
+                    format(cursor, 'yyyy-MM-dd') <= periodEndKey;
+                    cursor = addDays(cursor, 1)
+                ) {
+                    const shiftDayKey = format(cursor, 'yyyy-MM-dd');
+                    const record = (attendanceRecords[shiftDayKey] || {})[emp.id];
+                    if (!record) continue;
+
+                    const sessions = sessionsFromRecord(record, employeeShift, salaryConfig);
+                    if (!sessions.length) continue;
+
+                    const dayMetrics = calculateSessionsMetrics(sessions, salaryConfig, employeeShift);
+                    const shiftDayInPeriod =
+                        shiftDayKey >= periodStartKey && shiftDayKey <= periodEndKey;
+
+                    // Day-level split: OT is a whole-day figure and is allocated
+                    // across the portions by paid minutes.
+                    const portions = splitShiftDayAcrossDates(sessions, shiftDayKey, requiredWorkMinutes);
+                    let dayInMinutes = 0;
+                    let dayOutsideMinutes = 0;
+
+                    portions.forEach((portion) => {
+                        const inPeriod =
+                            portion.dateKey >= periodStartKey && portion.dateKey <= periodEndKey;
+                        if (inPeriod) {
+                            cutoffInMinutes += portion.netMinutes;
+                            dayInMinutes += portion.netMinutes;
+                            totalRgot += portion.overtimeMinutes;
+                        } else {
+                            cutoffSpillMinutes += portion.netMinutes;
+                            dayOutsideMinutes += portion.netMinutes;
+                        }
+                    });
+
+                    if (portions.length > 1) {
+                        const segment = `${formatShiftDayLabel(portions[0].dateKey)}→${formatShiftDayLabel(portions[1].dateKey)}`;
+                        if (!cutoffSegments.includes(segment)) cutoffSegments.push(segment);
+                    }
+
+                    payrollShiftDays.push({
+                        dateKey: shiftDayKey,
+                        label: formatShiftDayLabel(shiftDayKey),
+                        clockIn: sessions[0]?.clockIn || '—',
+                        clockOut: dayMetrics.clockOut || '—',
+                        netMinutes: dayMetrics.netWorkMinutes,
+                        overtimeMinutes: dayMetrics.overtimeMinutes,
+                        inPeriod: shiftDayInPeriod,
+                        portionNote: portions.length > 1
+                            ? `${dayInMinutes ? formatDuration(dayInMinutes) : '0m'} in period · ${dayOutsideMinutes ? formatDuration(dayOutsideMinutes) : '0m'} outside`
+                            : '',
+                    });
+                }
+            }
+
+            // Shift-day indicator: a single-day report resolves each employee's
+            // shift day; a range reports the latest day they actually worked.
+            const singleDayReport = startDate!.getTime() === endDate!.getTime();
+            const shiftDayKey = singleDayReport
+                ? resolveShiftDayKey(
+                      new Date(),
+                      emp.shift || emp.schedule || '',
+                      startDate!,
+                      employeeShiftWindow(emp, shiftTemplates, salaryConfig),
+                      salaryConfig?.gracePeriodInMinutes
+                  )
+                : latestAttendanceDate
+                    ? format(latestAttendanceDate, 'yyyy-MM-dd')
+                    : '';
+
             return {
                 id: emp.id,
                 name: emp.name,
+                shiftWindow: (() => {
+                    const window = employeeShiftWindow(emp, shiftTemplates, salaryConfig);
+                    return `${window.start}–${window.end}`;
+                })(),
+                shiftDay: shiftDayKey ? formatShiftDayLabel(shiftDayKey) : '—',
+                cutoffSplit:
+                    cutoffInMinutes || cutoffSpillMinutes
+                        ? `${cutoffInMinutes ? formatDuration(cutoffInMinutes) : '0m'} in · ${cutoffSpillMinutes ? formatDuration(cutoffSpillMinutes) : '0m'} outside`
+                        : '—',
+                cutoffDetail: cutoffSegments.length
+                    ? `Split shifts: ${cutoffSegments.slice(0, 4).join(', ')}`
+                    : '',
+                shiftDays: payrollShiftDays,
                 absent: totalAbsent,
                 late: totalLate,
                 undertime: totalUndertime,
@@ -472,7 +831,7 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
         });
 
         setPrintableData({ title, range, summaries });
-    }, [reportDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, customReportDate, reportPeriod, selectedEmployeeId, payrollPeriods, selectedPayrollPeriod]);
+    }, [reportDate, employees, attendanceRecords, getAttendanceMetricsForEmployee, customReportDate, reportPeriod, selectedEmployeeId, payrollPeriods, selectedPayrollPeriod, shiftTemplates, salaryConfig, shiftScope]);
 
     React.useEffect(() => {
         preparePrintData();
@@ -480,67 +839,122 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
 
     const handleDownloadPdf = () => {
         if (!printableData) return;
-        const doc = new jsPDF('l'); // Landscape for more columns
-        const data = printableData;
-
-        doc.setFontSize(18);
-        doc.text(data.title, 14, 22);
-        doc.setFontSize(11);
-        doc.setTextColor(100);
-        doc.text(data.range, 14, 30);
-
-        let yPos = 40;
-
-        (doc as any).autoTable({
-            startY: yPos,
-            head: [['Employee Name', 'Absent', 'Late', 'UT', 'RGOT', 'RGND', 'RGOTND', 'RD/RDOT', 'RDND', 'RDNOT', 'HDOT', 'HDND', 'Remarks']],
-            body: data.summaries.map((s: EmployeeSummary) => [
-                s.name,
-                s.absent > 0 ? s.absent : '-',
-                s.late > 0 ? s.late : '-',
-                formatDuration(s.undertime),
-                formatDuration(s.rgot),
-                formatDuration(s.rgnd),
-                formatDuration(s.rgotnd),
-                formatDuration(s.rd_rdot),
-                formatDuration(s.rdnd),
-                formatDuration(s.rdnot),
-                formatDuration(s.hdot),
-                formatDuration(s.hdnd),
-                s.remarks
-            ]),
-            theme: 'striped',
-            headStyles: { fillColor: [37, 99, 235], fontSize: 8 },
-            styles: {
-                cellPadding: 2,
-                fontSize: 8,
-                valign: 'middle',
-                halign: 'center'
-            },
-            columnStyles: {
-                0: { halign: 'left', cellWidth: 40 }, // Name column
-            },
+        const { doc, fileName } = buildAttendanceSummaryPdf(printableData, {
+            includeCutoffSplit: reportPeriod === 'payroll',
         });
-
-        const fileName = `attendance-summary-${data.range.replace(/[ ,]/g, '_')}.pdf`;
         doc.save(fileName);
+    };
+
+    const handleDownloadCsv = () => {
+        if (!printableData) return;
+        const includeCutoffSplit = reportPeriod === 'payroll';
+        const header = [
+            'Employee Name', 'Shift Window', 'Shift Day', 'Absent', 'Late', 'UT',
+            'RGOT', 'RGND', 'RGOTND', 'RD/RDOT', 'RDND', 'RDNOT', 'HDOT', 'HDND',
+            ...(includeCutoffSplit ? ['Cutoff Split'] : []),
+            'Remarks',
+        ];
+        const rows: Array<Array<string | number>> = printableData.summaries.map((s: EmployeeSummary) => [
+            s.name,
+            s.shiftWindow,
+            s.shiftDay,
+            s.absent,
+            s.late,
+            formatDuration(s.undertime),
+            formatDuration(s.rgot),
+            formatDuration(s.rgnd),
+            formatDuration(s.rgotnd),
+            formatDuration(s.rd_rdot),
+            formatDuration(s.rdnd),
+            formatDuration(s.rdnot),
+            formatDuration(s.hdot),
+            formatDuration(s.hdnd),
+            ...(includeCutoffSplit ? [s.cutoffSplit] : []),
+            s.remarks,
+        ]);
+
+        const csv = [header, ...rows]
+            .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+            .join('\r\n');
+        const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `attendance-summary-${printableData.range.replace(/[ ,/]/g, '_')}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
     };
 
     return (
         <Card>
-            <CardHeader>
-                <CardTitle>Attendance Report</CardTitle>
-                <CardDescription>View and download attendance reports. Select a period below.</CardDescription>
-                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-4">
-                    <Tabs value={reportPeriod} onValueChange={(value) => setReportPeriod(value as any)}>
-                        <TabsList>
-                            <TabsTrigger value="daily">Daily</TabsTrigger>
-                            <TabsTrigger value="weekly">Weekly</TabsTrigger>
-                            <TabsTrigger value="monthly">Monthly</TabsTrigger>
-                            <TabsTrigger value="payroll">Payroll Period</TabsTrigger>
-                            <TabsTrigger value="custom">Custom</TabsTrigger>
+            <CardHeader className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <CardTitle>Attendance Report</CardTitle>
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                Live
+                            </span>
+                        </div>
+                        <CardDescription className="mt-1">
+                            View and download realtime attendance reports. Select a period and filters below.
+                        </CardDescription>
+                    </div>
+                </div>
+
+                {/* Row 1: Period tabs + export actions */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Tabs value={reportPeriod} onValueChange={(value) => setReportPeriod(value as any)} className="w-full sm:w-auto">
+                        <TabsList className="inline-flex h-9 w-auto max-w-full flex-nowrap overflow-x-auto">
+                            <TabsTrigger value="daily" className="whitespace-nowrap">Daily</TabsTrigger>
+                            <TabsTrigger value="weekly" className="whitespace-nowrap">Weekly</TabsTrigger>
+                            <TabsTrigger value="monthly" className="whitespace-nowrap">Monthly</TabsTrigger>
+                            <TabsTrigger value="payroll" className="whitespace-nowrap">Payroll Period</TabsTrigger>
+                            <TabsTrigger value="custom" className="whitespace-nowrap">Custom</TabsTrigger>
                         </TabsList>
                     </Tabs>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                        <Button variant="outline" onClick={handleDownloadCsv} disabled={!printableData}>
+                            <FileSpreadsheet className="mr-2 h-4 w-4" />
+                            CSV
+                        </Button>
+                        <Button onClick={handleDownloadPdf} disabled={!printableData}>
+                            <FileDown className="mr-2 h-4 w-4" />
+                            Download Report
+                        </Button>
+                    </div>
+                </div>
+
+                {/* Row 2: Shift scope, date/period picker, employee filter & presets */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <div
+                        role="group"
+                        aria-label="Shift scope"
+                        className="inline-flex shrink-0 items-center rounded-lg border border-border/70 bg-muted/40 p-0.5"
+                    >
+                        {([
+                            { value: 'all' as const, label: 'All shifts' },
+                            { value: 'day' as const, label: 'Day' },
+                            { value: 'night' as const, label: 'Night' },
+                        ]).map((option) => (
+                            <button
+                                key={option.value}
+                                type="button"
+                                onClick={() => setShiftScope(option.value)}
+                                aria-pressed={shiftScope === option.value}
+                                className={cn(
+                                    'whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                    shiftScope === option.value
+                                        ? 'bg-card text-foreground shadow-sm'
+                                        : 'text-muted-foreground hover:text-foreground',
+                                )}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
                     {reportPeriod === 'custom' ? (
                         <Popover>
                             <PopoverTrigger asChild>
@@ -548,35 +962,27 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                                     id="date-range-picker"
                                     variant={"outline"}
                                     className={cn(
-                                        "w-full sm:w-[260px] justify-start text-left font-normal",
+                                        "w-full sm:w-[240px] justify-start text-left font-normal",
                                         !customReportDate && "text-muted-foreground"
                                     )}
                                 >
-                                    <CalendarIcon className="mr-2 h-4 w-4" />
-                                    {customReportDate?.from ? (
-                                        customReportDate.to ? (
-                                            <>
-                                                {format(customReportDate.from, "LLL dd, y")} -{" "}
-                                                {format(customReportDate.to, "LLL dd, y")}
-                                            </>
+                                    <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
+                                    <span className="truncate">
+                                        {customReportDate?.from ? (
+                                            customReportDate.to ? (
+                                                <>
+                                                    {format(customReportDate.from, "LLL dd, y")} -{" "}
+                                                    {format(customReportDate.to, "LLL dd, y")}
+                                                </>
+                                            ) : (
+                                                format(customReportDate.from, "LLL dd, y")
+                                            )
                                         ) : (
-                                            format(customReportDate.from, "LLL dd, y")
-                                        )
-                                    ) : (
-                                        <span>Pick a date range</span>
-                                    )}
+                                            <span>Pick a date range</span>
+                                        )}
+                                    </span>
                                 </Button>
                             </PopoverTrigger>
-                            <PopoverContent className="w-auto p-0" align="start">
-                                <Calendar
-                                    initialFocus
-                                    mode="range"
-                                    defaultMonth={customReportDate?.from}
-                                    selected={customReportDate}
-                                    onSelect={setCustomReportDate}
-                                    numberOfMonths={2}
-                                />
-                            </PopoverContent>
                             <PopoverContent className="w-auto p-0" align="start">
                                 <Calendar
                                     initialFocus
@@ -590,7 +996,7 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                         </Popover>
                     ) : reportPeriod === 'payroll' ? (
                         <Select value={selectedPayrollPeriod} onValueChange={setSelectedPayrollPeriod} disabled={payrollPeriods.length === 0}>
-                            <SelectTrigger className="w-full sm:w-[260px]">
+                            <SelectTrigger className="w-full sm:w-[240px]">
                                 <SelectValue placeholder="Select payroll period" />
                             </SelectTrigger>
                             <SelectContent className="max-h-[300px]">
@@ -606,13 +1012,15 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                             <PopoverTrigger asChild>
                                 <Button
                                     variant={"outline"}
-                                    className={cn("w-full sm:w-[260px] justify-start text-left font-normal", !reportDate && "text-muted-foreground")}
+                                    className={cn("w-full sm:w-[240px] justify-start text-left font-normal", !reportDate && "text-muted-foreground")}
                                 >
-                                    <CalendarIcon className="mr-2 h-4 w-4" />
-                                    {reportDate ? format(reportDate, "PPP") : <span>Pick a date</span>}
+                                    <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
+                                    <span className="truncate">
+                                        {reportDate ? format(reportDate, "PPP") : <span>Pick a date</span>}
+                                    </span>
                                 </Button>
                             </PopoverTrigger>
-                            <PopoverContent className="w-auto p-0">
+                            <PopoverContent className="w-auto p-0" align="start">
                                 <Calendar mode="single" selected={reportDate} onSelect={(d) => d && setReportDate(d)} initialFocus />
                             </PopoverContent>
                         </Popover>
@@ -623,15 +1031,17 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                                 variant="outline"
                                 role="combobox"
                                 aria-expanded={isComboboxOpen}
-                                className="w-full sm:w-[250px] justify-between"
+                                className="w-full sm:w-[220px] justify-between"
                             >
-                                {selectedEmployeeId
-                                    ? employees.find((employee) => employee.id === selectedEmployeeId)?.name
-                                    : "Select employee..."}
+                                <span className="truncate">
+                                    {selectedEmployeeId
+                                        ? employees.find((employee) => employee.id === selectedEmployeeId)?.name
+                                        : "All employees"}
+                                </span>
                                 <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                             </Button>
                         </PopoverTrigger>
-                        <PopoverContent className="w-[250px] p-0">
+                        <PopoverContent className="w-[240px] p-0" align="start">
                             <Command>
                                 <CommandInput placeholder="Search employee..." />
                                 <CommandList>
@@ -639,6 +1049,7 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                                     <CommandGroup>
                                         <CommandItem
                                             value="all"
+                                            icon={Users}
                                             onSelect={() => {
                                                 setSelectedEmployeeId(null)
                                                 setIsComboboxOpen(false)
@@ -656,7 +1067,8 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                                             <CommandItem
                                                 key={employee.id}
                                                 value={employee.name}
-                                                onSelect={(currentValue) => {
+                                                icon={User}
+                                                onSelect={() => {
                                                     setSelectedEmployeeId(employee.id)
                                                     setIsComboboxOpen(false)
                                                 }}
@@ -675,15 +1087,67 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                             </Command>
                         </PopoverContent>
                     </Popover>
-                    <Button onClick={handleDownloadPdf} disabled={!printableData}>
-                        <FileDown className="mr-2 h-4 w-4" />
-                        Download Report
-                    </Button>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="outline" className="shrink-0">
+                                <Bookmark className="mr-2 h-4 w-4" />
+                                Presets{presets.length > 0 ? ` (${presets.length})` : ''}
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-72">
+                            <DropdownMenuLabel className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                                Saved views
+                            </DropdownMenuLabel>
+                            {presets.length === 0 ? (
+                                <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                                    No presets yet — save this view below.
+                                </div>
+                            ) : (
+                                presets.map((preset) => (
+                                    <DropdownMenuItem
+                                        key={preset.id}
+                                        className="flex items-center justify-between gap-2"
+                                        onSelect={() => applyPreset(preset)}
+                                    >
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-sm">{preset.name}</span>
+                                            <span className="block truncate text-[10px] uppercase tracking-wide text-muted-foreground">
+                                                {preset.reportPeriod} · {preset.shiftScope === 'all' ? 'all shifts' : `${preset.shiftScope} shift`}
+                                                {preset.employeeId ? ' · one employee' : ''}
+                                            </span>
+                                        </span>
+                                        <button
+                                            type="button"
+                                            aria-label={`Delete preset ${preset.name}`}
+                                            className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
+                                            onPointerDown={(event) => event.stopPropagation()}
+                                            onClick={(event) => {
+                                                event.stopPropagation();
+                                                deletePreset(preset.id);
+                                            }}
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                    </DropdownMenuItem>
+                                ))
+                            )}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => setIsPresetDialogOpen(true)}>
+                                <BookmarkPlus className="mr-2 h-4 w-4" />
+                                Save current view…
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </CardHeader>
             <CardContent>
                 <div className="rounded-md border my-4 bg-muted/20 p-4">
-                    <PrintableReport data={printableData} onViewRemarks={handleViewRemarks} />
+                    <PrintableReport
+                        data={printableData}
+                        onViewRemarks={handleViewRemarks}
+                        includeCutoffSplit={reportPeriod === 'payroll'}
+                        onViewBreakdown={setBreakdownSummary}
+                    />
                 </div>
             </CardContent>
             <Dialog open={viewRemarksOpen} onOpenChange={setViewRemarksOpen}>
@@ -691,58 +1155,193 @@ export function AttendanceReportTab(props: AttendanceReportTabProps) {
                     <DialogHeader>
                         <DialogTitle>Adjustments for {selectedEmployeeForView?.name}</DialogTitle>
                         <DialogDescription>
-                            View manual overtime or remarks for a specific date. Edits can be made in Daily Attendance.
+                            Live manual overtime and remarks from attendance records. Edits can be made in Daily Attendance.
                         </DialogDescription>
                     </DialogHeader>
 
                     <div className="grid gap-4 py-4">
                         <div className="flex flex-col gap-2">
-                            <Label>Date</Label>
+                            <Label htmlFor="remarks-view-date">Date</Label>
                             <input
+                                id="remarks-view-date"
                                 type="date"
-                                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                                value={format(viewDate, 'yyyy-MM-dd')}
-                                disabled
+                                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                value={viewDateKey}
+                                onChange={(e) => {
+                                    if (e.target.value) {
+                                        setViewDate(new Date(`${e.target.value}T00:00:00`));
+                                    }
+                                }}
                             />
                         </div>
 
                         <div className="grid grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label>RGOT (Hours)</Label>
-                                <Input type="number" value={adjRgot} readOnly className="bg-muted" placeholder="-" />
+                                <Input
+                                    type="number"
+                                    value={selectedViewRecord.manualRgot ? (selectedViewRecord.manualRgot / 60).toFixed(2) : ''}
+                                    readOnly
+                                    className="bg-muted"
+                                    placeholder="-"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label>RD/RDOT (Hours)</Label>
-                                <Input type="number" value={adjRdot} readOnly className="bg-muted" placeholder="-" />
+                                <Input
+                                    type="number"
+                                    value={selectedViewRecord.manualRdot ? (selectedViewRecord.manualRdot / 60).toFixed(2) : ''}
+                                    readOnly
+                                    className="bg-muted"
+                                    placeholder="-"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label>RDNOT (Hours)</Label>
-                                <Input type="number" value={adjRdnot} readOnly className="bg-muted" placeholder="-" />
+                                <Input
+                                    type="number"
+                                    value={selectedViewRecord.manualRdnot ? (selectedViewRecord.manualRdnot / 60).toFixed(2) : ''}
+                                    readOnly
+                                    className="bg-muted"
+                                    placeholder="-"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label>HDOT (Hours)</Label>
-                                <Input type="number" value={adjHdot} readOnly className="bg-muted" placeholder="-" />
+                                <Input
+                                    type="number"
+                                    value={selectedViewRecord.manualHdot ? (selectedViewRecord.manualHdot / 60).toFixed(2) : ''}
+                                    readOnly
+                                    className="bg-muted"
+                                    placeholder="-"
+                                />
                             </div>
                         </div>
 
                         <div className="space-y-2">
                             <Label>Note / Remarks</Label>
-                            <Textarea value={adjRemarks} readOnly className="bg-muted" placeholder="No remarks..." />
+                            <Textarea
+                                value={selectedViewRecord.remarks || ''}
+                                readOnly
+                                className="bg-muted"
+                                placeholder="No remarks..."
+                            />
+                        </div>
+                    </div>
+
+                    <div className="border-t pt-4">
+                        <h4 className="text-sm font-semibold mb-2">Remarks in Period ({periodRemarks.length})</h4>
+                        <div className="max-h-[160px] overflow-y-auto space-y-2">
+                            {periodRemarks.length === 0 ? (
+                                <p className="text-xs text-muted-foreground">No remarks or manual adjustments recorded in this period.</p>
+                            ) : (
+                                periodRemarks.map((item) => (
+                                    <button
+                                        key={item.dayKey}
+                                        type="button"
+                                        onClick={() => setViewDate(item.day)}
+                                        className={cn(
+                                            "w-full rounded-md border p-2 text-left text-xs transition-colors hover:bg-muted/50",
+                                            item.dayKey === viewDateKey && "border-primary/50 bg-primary/5"
+                                        )}
+                                    >
+                                        <div className="font-semibold text-foreground">{item.label}</div>
+                                        {item.remarks && <div className="mt-0.5 text-muted-foreground">{item.remarks}</div>}
+                                    </button>
+                                ))
+                            )}
                         </div>
                     </div>
 
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setViewRemarksOpen(false)}>Close</Button>
                     </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
-                    {/* Show existing remarks for the selected period if any */}
-                    <div className="mt-4 border-t pt-4">
-                        <h4 className="text-sm font-semibold mb-2">Remarks in Period:</h4>
-                        <div className="max-h-[150px] overflow-y-auto space-y-2">
-                            {/* Logic to show existing remarks would go here, maybe passed stored in selectedEmployeeForView? */}
-                            {/* For now, just simplistic list */}
-                        </div>
+            <Dialog
+                open={!!breakdownSummary}
+                onOpenChange={(open) => {
+                    if (!open) setBreakdownSummary(null);
+                }}
+            >
+                <DialogContent className="sm:max-w-2xl">
+                    <DialogHeader>
+                        <DialogTitle>Shift-day breakdown</DialogTitle>
+                        <DialogDescription>
+                            {breakdownSummary?.name} — hours and overtime per shift day, prorated at midnight when a night shift crosses the payroll cutoff.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="max-h-[55vh] overflow-y-auto rounded-md border">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead className="text-[10px]">Shift Day</TableHead>
+                                    <TableHead className="text-[10px]">In</TableHead>
+                                    <TableHead className="text-[10px]">Out</TableHead>
+                                    <TableHead className="text-[10px]">Hours</TableHead>
+                                    <TableHead className="text-[10px]">OT</TableHead>
+                                    <TableHead className="text-[10px]">Cutoff</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {(breakdownSummary?.shiftDays || []).map((day) => (
+                                    <TableRow key={day.dateKey} className={cn(!day.inPeriod && 'opacity-60')}>
+                                        <TableCell className="text-[11px] font-mono">{day.label}</TableCell>
+                                        <TableCell className="text-[11px] font-mono">{day.clockIn}</TableCell>
+                                        <TableCell className="text-[11px] font-mono">{day.clockOut}</TableCell>
+                                        <TableCell className="text-[11px]">{formatDuration(day.netMinutes)}</TableCell>
+                                        <TableCell className="text-[11px] font-semibold text-amber-600">
+                                            {day.overtimeMinutes > 0 ? `+${formatDuration(day.overtimeMinutes)}` : '—'}
+                                        </TableCell>
+                                        <TableCell className="text-[10px] text-muted-foreground">
+                                            {day.portionNote
+                                                ? day.portionNote
+                                                : day.inPeriod ? 'In period' : 'Outside period'}
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                                {(breakdownSummary?.shiftDays || []).length === 0 && (
+                                    <TableRow>
+                                        <TableCell colSpan={6} className="text-center py-4 text-xs text-muted-foreground">
+                                            No shift days recorded in this period.
+                                        </TableCell>
+                                    </TableRow>
+                                )}
+                            </TableBody>
+                        </Table>
                     </div>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setBreakdownSummary(null)}>Close</Button>
+                        <Button onClick={exportBreakdownCsv} disabled={!breakdownSummary}>Export CSV</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={isPresetDialogOpen} onOpenChange={setIsPresetDialogOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Save report preset</DialogTitle>
+                        <DialogDescription>
+                            Saves the period, date, shift scope, and employee filter to Firestore so all HR devices share it.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-2 py-2">
+                        <Label htmlFor="preset-name">Preset name</Label>
+                        <Input
+                            id="preset-name"
+                            value={presetName}
+                            onChange={(event) => setPresetName(event.target.value)}
+                            placeholder="e.g. 1st cutoff night shift"
+                            onKeyDown={(event) => {
+                                if (event.key === 'Enter') savePreset();
+                            }}
+                        />
+                    </div>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setIsPresetDialogOpen(false)}>Cancel</Button>
+                        <Button onClick={savePreset} disabled={!presetName.trim()}>Save preset</Button>
+                    </DialogFooter>
                 </DialogContent>
             </Dialog>
         </Card>

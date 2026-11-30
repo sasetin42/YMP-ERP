@@ -37,7 +37,7 @@ const DialogContent = React.forwardRef<
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
-      aria-describedby={ariaDescribedBy !== undefined ? ariaDescribedBy : undefined}
+      aria-describedby={ariaDescribedBy ?? undefined}
       className={cn(
         "fixed left-[50%] top-[50%] z-[100] grid w-[calc(100%-0.75rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-elevated duration-200 sm:w-[calc(100%-1.5rem)] sm:gap-4 sm:p-6",
         "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]",
@@ -46,7 +46,7 @@ const DialogContent = React.forwardRef<
       )}
       {...props}
     >
-      <DialogPrimitive.Description className="sr-only" />
+      <DialogPrimitive.Description className="sr-only">Dialog window</DialogPrimitive.Description>
       {children}
       <DialogPrimitive.Close className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg bg-red-600 text-white shadow-sm transition-all hover:bg-red-700 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:pointer-events-none sm:right-4 sm:top-4 z-50">
         <X className="h-4 w-4 stroke-[2.5]" />

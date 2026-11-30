@@ -86,7 +86,10 @@ function createTimers() {
     };
 }
 
-function loadWorker(fetchImpl = async () => { throw new TypeError('offline'); }) {
+function loadWorker(
+    fetchImpl = async () => { throw new TypeError('offline'); },
+    navigatorOverrides = {}
+) {
     const caches = createCaches();
     const timers = createTimers();
     const listeners = new Map();
@@ -96,7 +99,7 @@ function loadWorker(fetchImpl = async () => { throw new TypeError('offline'); })
             origin: ORIGIN,
             hostname: new URL(ORIGIN).hostname,
         },
-        navigator: { onLine: true },
+        navigator: { onLine: true, ...navigatorOverrides },
         addEventListener(type, listener) {
             listeners.set(type, listener);
         },
@@ -171,17 +174,29 @@ async function dispatchAndSettle(worker, request) {
     return { response, responded: Boolean(responsePromise) };
 }
 
-function dispatchMessage(worker, data) {
+function warmPages(worker, paths) {
     const listener = worker.listeners.get('message');
     expect(listener, 'worker registered a message handler').toBeTypeOf('function');
     let pending;
     listener({
-        data,
+        data: { type: 'warm-pages', paths },
         waitUntil(promise) {
             pending = promise;
         },
     });
     return pending;
+}
+
+async function cacheMatch(worker, cacheName, path) {
+    const cache = await worker.caches.open(cacheName);
+    return cache.match(`${ORIGIN}${path}`);
+}
+
+function chunkResponse() {
+    return new Response('chunk', {
+        status: 200,
+        headers: { 'content-type': 'application/javascript' },
+    });
 }
 
 describe('service worker fetch paths', () => {
@@ -215,10 +230,7 @@ describe('service worker fetch paths', () => {
         expect(first.response.status).toBe(200);
         expect(pageFetches).toBe(1);
 
-        const cached = await (await worker.caches.open(PAGES_CACHE)).match(
-            `${ORIGIN}/dashboard/attendance`
-        );
-        expect(cached).toBeDefined();
+        expect(await cacheMatch(worker, PAGES_CACHE, '/dashboard/attendance')).toBeDefined();
 
         const second = await dispatchAndSettle(worker, navigation());
         expect(second.response.status).toBe(200);
@@ -277,31 +289,6 @@ describe('service worker fetch paths', () => {
         expect(await response.text()).toContain('Offline');
     });
 
-    it('warms the page chunks referenced by the HTML by default', async () => {
-        const worker = loadWorker(async (url) => {
-            if (url.includes('/_next/static/')) {
-                return new Response('chunk', {
-                    status: 200,
-                    headers: { 'content-type': 'application/javascript' },
-                });
-            }
-            return htmlResponse(
-                '<html><script src="/_next/static/chunks/app/dashboard/employees/page.js"></script></html>'
-            );
-        });
-
-        await dispatchMessage(worker, {
-            type: 'warm-pages',
-            paths: ['/dashboard/employees'],
-        });
-
-        expect(worker.fetch).toHaveBeenCalledTimes(2);
-        const chunk = await (await worker.caches.open(ASSETS_CACHE)).match(
-            `${ORIGIN}/_next/static/chunks/app/dashboard/employees/page.js`
-        );
-        expect(chunk).toBeDefined();
-    });
-
     it('warms page HTML and its JS/CSS chunks into the versioned caches', async () => {
         const pagePath = '/dashboard/attendance';
         const html = [
@@ -320,87 +307,88 @@ describe('service worker fetch paths', () => {
                     headers: { 'content-type': 'text/css' },
                 });
             }
-            return new Response('chunk', {
-                status: 200,
-                headers: { 'content-type': 'application/javascript' },
-            });
+            return chunkResponse();
         });
 
-        await dispatchMessage(worker, {
-            type: 'warm-pages',
-            paths: [pagePath],
-        });
+        await warmPages(worker, [pagePath]);
 
         expect(worker.fetch).toHaveBeenCalledTimes(4);
         expect(await worker.caches.keys()).toEqual(
             expect.arrayContaining([PAGES_CACHE, ASSETS_CACHE])
         );
 
-        const pages = await worker.caches.open(PAGES_CACHE);
-        const page = await pages.match(`${ORIGIN}${pagePath}`);
+        const page = await cacheMatch(worker, PAGES_CACHE, pagePath);
         expect(page, 'page HTML was cached').toBeDefined();
         expect(await page.text()).toBe(html);
 
-        const assets = await worker.caches.open(ASSETS_CACHE);
         const chunks = [
             '/_next/static/css/app/layout.css',
             '/_next/static/chunks/webpack.js',
             '/_next/static/chunks/app/dashboard/attendance/page.js',
         ];
         for (const chunk of chunks) {
-            const cached = await assets.match(`${ORIGIN}${chunk}`);
+            const cached = await cacheMatch(worker, ASSETS_CACHE, chunk);
             expect(cached, `${chunk} was cached`).toBeDefined();
         }
     });
 
-    it('warms every initial chunk even when a page references more than 30', async () => {
+    it('skips invalid page paths in a warm-pages message', async () => {
+        const worker = loadWorker(async (url) => {
+            if (url === `${ORIGIN}/dashboard/employees`) return htmlResponse('<html>employees</html>');
+            return new Response('unexpected');
+        });
+
+        await warmPages(worker, [
+            '/dashboard/employees',
+            'dashboard/employees',
+            '//evil.example/dashboard',
+            42,
+            null,
+            '',
+        ]);
+
+        expect(worker.fetch).toHaveBeenCalledTimes(1);
+        expect(worker.fetch.mock.calls[0][0]).toBe(`${ORIGIN}/dashboard/employees`);
+        expect(await cacheMatch(worker, PAGES_CACHE, '/dashboard/employees')).toBeDefined();
+    });
+
+    it('does not warm pages while offline', async () => {
+        const worker = loadWorker(undefined, { onLine: false });
+
+        await warmPages(worker, ['/dashboard/employees']);
+
+        expect(worker.fetch).not.toHaveBeenCalled();
+        expect(await worker.caches.keys()).toEqual([]);
+    });
+
+    it('does not warm pages on a metered connection', async () => {
+        const worker = loadWorker(undefined, { connection: { effectiveType: '2g' } });
+
+        await warmPages(worker, ['/dashboard/employees']);
+
+        expect(worker.fetch).not.toHaveBeenCalled();
+        expect(await worker.caches.keys()).toEqual([]);
+    });
+
+    it('warms every referenced chunk without a fixed cap', async () => {
         const scripts = Array.from(
             { length: 40 },
             (_, index) => `<script src="/_next/static/chunks/chunk-${index}.js"></script>`
         ).join('');
-        const worker = loadWorker(async (url) => {
-            if (url.includes('/_next/static/')) {
-                return new Response('chunk', {
-                    status: 200,
-                    headers: { 'content-type': 'application/javascript' },
-                });
-            }
-            return htmlResponse(`<html>${scripts}</html>`);
-        });
+        const worker = loadWorker(async (url) =>
+            url.includes('/_next/static/') ? chunkResponse() : htmlResponse(`<html>${scripts}</html>`)
+        );
 
-        await dispatchMessage(worker, {
-            type: 'warm-pages',
-            paths: ['/dashboard/employees'],
-        });
+        await warmPages(worker, ['/dashboard/employees']);
 
         expect(worker.fetch).toHaveBeenCalledTimes(41);
-        const assets = await worker.caches.open(ASSETS_CACHE);
         for (let index = 0; index < 40; index += 1) {
-            const cached = await assets.match(
-                `${ORIGIN}/_next/static/chunks/chunk-${index}.js`
+            const cached = await cacheMatch(
+                worker,
+                ASSETS_CACHE,
+                `/_next/static/chunks/chunk-${index}.js`
             );
             expect(cached, `chunk ${index} was warmed`).toBeDefined();
         }
-    });
-
-    it('warms the page HTML without fetching its chunks when assets are disabled', async () => {
-        const worker = loadWorker(async (url) => {
-            if (url.includes('/_next/static/')) throw new Error('chunks should not be warmed');
-            return htmlResponse(
-                '<html><script src="/_next/static/chunks/app/dashboard/employees/page.js"></script></html>'
-            );
-        });
-
-        await dispatchMessage(worker, {
-            type: 'warm-pages',
-            paths: ['/dashboard/employees'],
-            assets: false,
-        });
-
-        expect(worker.fetch).toHaveBeenCalledTimes(1);
-        const cached = await (await worker.caches.open(PAGES_CACHE)).match(
-            `${ORIGIN}/dashboard/employees`
-        );
-        expect(cached).toBeDefined();
     });
 });

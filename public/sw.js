@@ -151,8 +151,12 @@ if (isDevHost) {
    */
   async function warmPageAssets(html) {
     var urls = html.match(/\/_next\/static\/[^"'\\\s<>]+/g) || [];
+    // A built dashboard page references 40+ initial chunks: webpack runtime,
+    // framework, layout, page and shared UI. Capping lower than the real list
+    // silently drops the page's own chunk, which only shows up offline.
+    var MAX_PAGE_ASSETS = 80;
     var unique = [];
-    for (var i = 0; i < urls.length && unique.length < 30; i += 1) {
+    for (var i = 0; i < urls.length && unique.length < MAX_PAGE_ASSETS; i += 1) {
       if (/\.(?:js|css)$/.test(urls[i]) && unique.indexOf(urls[i]) === -1) unique.push(urls[i]);
     }
     for (var j = 0; j < unique.length; j += 1) await warmAsset(unique[j]);
@@ -176,8 +180,9 @@ if (isDevHost) {
         cache: 'no-store',
         credentials: 'same-origin',
       });
-      // Only a real page is a page shell; a JSON error body or a stale HTTP
-      // cache entry must not be stored under this route.
+      // Only a real page is a page shell; a JSON error body, a login redirect
+      // or a stale HTTP cache entry must not be stored under this route.
+      if (response.status !== 200 || response.redirected) return;
       if ((response.headers.get('content-type') || '').indexOf('text/html') !== 0) return;
       const html = withPageAssets ? await response.clone().text() : null;
       await putInCache(PAGES_CACHE, pageUrl.href, response);
@@ -230,14 +235,14 @@ if (isDevHost) {
    * Warms a short list of app routes, e.g. the attendance screens a kiosk asks
    * for after sign-in. Sequential and cache-checked so it stays background work.
    */
-  async function warmPagePaths(paths) {
+  async function warmPagePaths(paths, withPageAssets) {
     if (self.navigator && self.navigator.onLine === false) return;
     if (isMeteredConnection()) return;
     for (var i = 0; i < paths.length; i += 1) {
       var url = new URL(paths[i], self.location.origin);
       if (url.origin !== self.location.origin) continue;
       url.search = '';
-      await warmPageHtml(url, true);
+      await warmPageHtml(url, withPageAssets);
     }
   }
 
@@ -246,9 +251,11 @@ if (isDevHost) {
     if (!data || data.type !== 'warm-pages' || !Array.isArray(data.paths)) return;
     var paths = data.paths.filter(function(path) {
       return typeof path === 'string' && path.charAt(0) === '/' && path.charAt(1) !== '/';
-    }).slice(0, 8);
+    }).slice(0, 24);
     if (!paths.length) return;
-    event.waitUntil(warmPagePaths(paths));
+    // Callers warm the page's chunks by default; a caller may opt out when it
+    // only needs the HTML shell.
+    event.waitUntil(warmPagePaths(paths, data.assets !== false));
   });
 
   /** App Router navigation payload: pass through, warming the page HTML. */
